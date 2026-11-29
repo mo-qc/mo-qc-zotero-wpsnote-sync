@@ -35,3 +35,7 @@ pref("craftFolderId", "");
 pref("colorSemanticMap", "");
 pref("readingPreset", "full");
 pref("craftArchiveByTag", false);
+// paper-deconstruction 素材库目录（空 = 默认 {Zotero数据目录}/paper-materials）
+pref("paperLibraryDir", "");
+// 素材库记录是否生成 Zotero 笔记（随现有同步链进 WPS/Craft）
+pref("paperMaterialSync", true);

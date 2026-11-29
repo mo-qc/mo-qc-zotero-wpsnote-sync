@@ -209,6 +209,101 @@
           data-l10n-id="pref-tab-reading"
           >阅读</html:button
         >
+        <html:button
+          type="button"
+          class="zws-tab"
+          data-tab="ai"
+          data-l10n-id="pref-tab-ai"
+          >AI 拆解</html:button
+        >
+      </html:div>
+
+      <html:div class="zws-tab-panel" data-panel="ai">
+        <html:div class="zws-card">
+          <html:h3
+            class="zws-card-title"
+            data-l10n-id="pref-card-aiIntegration"
+          ></html:h3>
+          <html:p
+            id="zotero-prefpane-__addonRef__-aiStatus"
+            class="zws-mcp-test-result pending"
+            data-l10n-id="pref-aiStatusDetecting"
+          ></html:p>
+          <html:div class="zws-mcp-test-row">
+            <html:button
+              type="button"
+              class="zws-btn"
+              id="zotero-prefpane-__addonRef__-aiInstallSkill"
+              data-l10n-id="pref-aiInstallSkill"
+              >注册 / 更新 skill</html:button
+            >
+            <html:button
+              type="button"
+              class="zws-btn"
+              id="zotero-prefpane-__addonRef__-aiRefreshStatus"
+              data-l10n-id="pref-aiRefreshStatus"
+              >刷新状态</html:button
+            >
+          </html:div>
+          <html:p
+            id="zotero-prefpane-__addonRef__-aiSkillPath"
+            class="zws-help-text zws-mono"
+          ></html:p>
+          <html:p
+            class="zws-help-text"
+            data-l10n-id="pref-aiIntegration-help"
+          ></html:p>
+        </html:div>
+
+        <html:div class="zws-card">
+          <html:h3
+            class="zws-card-title"
+            data-l10n-id="pref-card-aiLibrary"
+          ></html:h3>
+          <html:div class="zws-form-row">
+            <html:label
+              class="zws-label"
+              for="zotero-prefpane-__addonRef__-paperLibraryDir"
+              data-l10n-id="pref-paperLibraryDir"
+            ></html:label>
+            <html:div class="zws-field">
+              <html:input
+                type="text"
+                class="zws-textinput zws-mono"
+                id="zotero-prefpane-__addonRef__-paperLibraryDir"
+                preference="paperLibraryDir"
+                data-l10n-id="pref-paperLibraryDir-placeholder"
+              ></html:input>
+            </html:div>
+          </html:div>
+          <html:p
+            class="zws-help-text"
+            data-l10n-id="pref-paperLibraryDir-help"
+          ></html:p>
+          <html:label class="zws-checkbox-row">
+            <html:input
+              type="checkbox"
+              id="zotero-prefpane-__addonRef__-paperMaterialSync"
+              preference="paperMaterialSync"
+            ></html:input>
+            <html:span data-l10n-id="pref-paperMaterialSync"></html:span>
+          </html:label>
+          <html:p
+            class="zws-help-text"
+            data-l10n-id="pref-paperMaterialSync-help"
+          ></html:p>
+        </html:div>
+
+        <html:div class="zws-card">
+          <html:h3
+            class="zws-card-title"
+            data-l10n-id="pref-card-aiUsage"
+          ></html:h3>
+          <html:p
+            class="zws-help-text"
+            data-l10n-id="pref-aiUsage-help"
+          ></html:p>
+        </html:div>
       </html:div>
 
       <html:div class="zws-tab-panel" data-panel="reading">

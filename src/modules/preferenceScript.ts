@@ -20,6 +20,8 @@ import { restartChangePoller } from "./changePoller";
 import { renderSemanticXml } from "../utils/semanticRender";
 import { extractItemData } from "./zoteroItem";
 import { TEMPLATE_PRESETS } from "../utils/template";
+import { getPaperSkillStatus, installPaperSkill } from "./paperSkill";
+import { getString } from "../utils/locale";
 
 /** 预览数据源：真实选中文献（优先）或 null（回退示例） */
 let previewData: { data: ZoteroItemData; label: string } | null = null;
@@ -29,7 +31,88 @@ export async function registerPrefsScripts(_window: Window) {
     window: _window,
   };
   bindPrefEvents();
+  bindAiTab();
   await loadSelectedForPreview();
+}
+
+/** 「AI 拆解」tab：集成状态检测 + skill 一键注册/更新。 */
+function bindAiTab(): void {
+  const statusEl = getElement<HTMLElement>(
+    `zotero-prefpane-${config.addonRef}-aiStatus`,
+  );
+  const pathEl = getElement<HTMLElement>(
+    `zotero-prefpane-${config.addonRef}-aiSkillPath`,
+  );
+  const installBtn = getElement<HTMLButtonElement>(
+    `zotero-prefpane-${config.addonRef}-aiInstallSkill`,
+  );
+  const refreshBtn = getElement<HTMLButtonElement>(
+    `zotero-prefpane-${config.addonRef}-aiRefreshStatus`,
+  );
+  if (!statusEl) return;
+
+  const setStatus = (key: string, cls: string, args?: Record<string, unknown>) => {
+    statusEl!.className = `zws-mcp-test-result ${cls}`;
+    // 移除 data-l10n-id：否则 l10n 异步翻译会覆盖状态文本
+    statusEl!.removeAttribute("data-l10n-id");
+    statusEl!.textContent = getString(key as never, { args } as never);
+  };
+
+  const render = async () => {
+    setStatus("ai-status-detecting", "pending");
+    if (pathEl) pathEl.textContent = "";
+    try {
+      const status = await getPaperSkillStatus();
+      if (pathEl) {
+        pathEl.textContent = status.skillPath
+          ? `${getString("pref-aiSkillPath-label")}: ${status.skillPath}`
+          : "";
+      }
+      if (!status.llmfzInstalled) {
+        setStatus("ai-status-no-llmfz", "error");
+      } else if (!status.skillsDirFound) {
+        setStatus("ai-status-no-dir", "pending");
+      } else if (!status.sourceAvailable) {
+        setStatus("ai-status-no-source", "error");
+      } else if (status.skillInstalled) {
+        setStatus("ai-status-installed", "ok");
+      } else {
+        setStatus("ai-status-not-registered", "pending");
+      }
+    } catch (e) {
+      setStatus(
+        "ai-install-fail",
+        "error",
+        { error: e instanceof Error ? e.message : String(e) },
+      );
+    }
+  };
+
+  refreshBtn?.addEventListener("click", () => void render());
+  installBtn?.addEventListener("click", () => {
+    void (async () => {
+      installBtn.disabled = true;
+      try {
+        const result = await installPaperSkill();
+        if (result.ok) {
+          setStatus("ai-install-ok", "ok", { n: result.filesWritten ?? 0 });
+          if (pathEl && result.path) {
+            pathEl.textContent = `${getString("pref-aiSkillPath-label")}: ${result.path}`;
+          }
+        } else if (result.error?.includes("agent-runtime")) {
+          setStatus("ai-install-no-dir", "error");
+        } else {
+          setStatus("ai-install-fail", "error", {
+            error: result.error || "unknown",
+          });
+        }
+      } finally {
+        installBtn.disabled = false;
+      }
+    })();
+  });
+
+  void render();
 }
 
 /** 取主窗口当前选中的首条文献作为预览数据源；无选中则回退示例数据 */

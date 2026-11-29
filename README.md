@@ -136,8 +136,23 @@ Common variables include `title`, `authors`, `yearOrDate`, `publicationTitle`, `
 │   └── utils/          # Shared utilities (template engine, XML helpers, prefs)
 ├── test/               # Unit tests
 ├── typings/            # TypeScript declarations
+├── vendor/             # Vendored third-party assets (see Paper Deconstruction)
 └── zotero-plugin.config.ts
 ```
+
+## Paper Deconstruction Integration
+
+This repo vendors the [paper-deconstruction](https://github.com/LunarXuan/paper-deconstruction) Agent Skill (MIT, unmodified) under [`vendor/paper-deconstruction-skills/`](./vendor/paper-deconstruction-skills/) — a methodology for reverse-engineering target-venue papers into a reusable writing-material library (structure / logic / language / detail layers).
+
+How the two fit together:
+
+- **Native skill registration**: the plugin ships the skill in its canonical layout and registers it into [llm-for-zotero](https://github.com/yilewang/llm-for-zotero)'s skill system (`llmforzotero.skills.dir`, `*.skill.md`), so the in-Zotero agent can `load_skill('paper-deconstruction')` directly. Manage it from the plugin settings → **AI Deconstruction** tab (one-click install / status self-check / material-library directory). First use auto-installs with zero configuration.
+- **One-click deconstruction**: right-click an item → _Deconstruct with LLM (llm-for-zotero)_ runs the full skill pipeline in llm-for-zotero's native standalone window (real-time progress stream), with a background `runTurn` fallback; the report is written back as a `[PaperNote]` child note via `note_write`.
+- **Data bridge (this plugin → skill)**: the plugin's local MCP endpoint (`http://127.0.0.1:23119/wpsnote/mcp`) exposes read-only tools for the skill to locate papers and fetch full context (metadata, annotations, child notes, tags, PDF paths) in-process — no SQLite lock risk, no missing annotations. Tools: `zotero_find_papers`, `zotero_get_paper_context`. The skill's own `scripts/zotero_local.py` remains as a fallback when the plugin is not installed.
+- **Context menu**: right-click an item → _Copy paper-deconstruction prompt_ to copy a ready-made prompt (title / DOI / `zotero://` link) you can paste into any Agent (XiaoAi, Claude Code, Codex) to start a deconstruction.
+- **Output flow-back**: the child note syncs with the existing pipeline — the report lands in WPS Notes / Craft alongside your annotations.
+
+The vendored skill is read-only; upstream updates are synced by overwriting `vendor/`. Its own license applies to `vendor/` (see [`vendor/paper-deconstruction-LICENSE`](./vendor/paper-deconstruction-LICENSE)).
 
 ## Acknowledgments
 
@@ -146,6 +161,7 @@ This plugin is built on top of the [Zotero Plugin Template](https://github.com/w
 - [zotero-plugin-toolkit](https://github.com/windingwind/zotero-plugin-toolkit)
 - [zotero-plugin-scaffold](https://github.com/northword/zotero-plugin-scaffold)
 - [zotero-types](https://github.com/windingwind/zotero-types)
+- [paper-deconstruction](https://github.com/LunarXuan/paper-deconstruction) by [LunarXuan](https://github.com/LunarXuan) (vendored under `vendor/`, MIT)
 
 ## License
 

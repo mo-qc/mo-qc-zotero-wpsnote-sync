@@ -33,6 +33,7 @@ import {
   type CraftBlock,
 } from "./craftClient";
 import { getSelectedItems } from "./zoteroItem";
+import { deconstructSelectionWithLlmfz } from "./llmDeconstruct";
 
 // Zotero 插件环境可能没有全局 AbortController，提供最小 polyfill
 const AbortControllerImpl =
@@ -1576,6 +1577,69 @@ function appendMenuSubmenu(
   return submenuPopupId;
 }
 
+/** 为选中条目生成 paper-deconstruction 拆解指令并复制到剪贴板（粘给任意 Agent 启动拆解） */
+function copyDeconstructionPrompt() {
+  const items = getSelectedItems();
+  if (!items.length) {
+    new ztoolkit.ProgressWindow(addon.data.config.addonName, {
+      closeOnClick: true,
+      closeTime: 4000,
+    })
+      .createLine({ text: getString("deconstruct-no-selection"), type: "fail" })
+      .show();
+    return;
+  }
+  const lines = [
+    "使用 $paper-deconstruction 拆解我本地 Zotero 库中的论文：",
+    "",
+  ];
+  for (const item of items) {
+    const title = String(item.getField("title") || item.key);
+    const doi = String(item.getField("DOI") || "");
+    lines.push(`《${title}》`);
+    if (doi) lines.push(`- DOI: ${doi}`);
+    lines.push(`- 条目 key: ${item.key}`);
+    lines.push(`- 链接: zotero://select/library/items/${item.key}`);
+    lines.push("");
+  }
+  lines.push(
+    "要求：按结构、逻辑、语言、细节四层拆解，产出 analysis.md 与素材记录；" +
+      "完成后把拆解报告写回条目的子笔记，我会通过同步把报告推到 WPS/Craft 笔记继续阅读整理。" +
+      "如本机插件 MCP（http://127.0.0.1:23119/wpsnote/mcp）可用，" +
+      "优先用 zotero_find_papers 定位条目、zotero_get_paper_context 获取批注与笔记上下文。",
+  );
+  const text = lines.join("\n");
+  let copied = false;
+  try {
+    (Zotero as any).Utilities?.Internal?.copyTextToClipboard?.(text);
+    copied = true;
+  } catch (e) {
+    ztoolkit.log("copyTextToClipboard failed", e);
+  }
+  if (!copied) {
+    try {
+      const helper = Components.classes[
+        "@mozilla.org/widget/clipboardhelper;1"
+      ].getService(Components.interfaces.nsIClipboardHelper);
+      helper.copyString(text);
+      copied = true;
+    } catch (e) {
+      ztoolkit.log("clipboardhelper failed", e);
+    }
+  }
+  new ztoolkit.ProgressWindow(addon.data.config.addonName, {
+    closeOnClick: true,
+    closeTime: 4000,
+  })
+    .createLine({
+      text: copied
+        ? getString("deconstruct-copied", { args: { count: items.length } })
+        : getString("deconstruct-copy-failed"),
+      type: copied ? "success" : "error",
+    })
+    .show();
+}
+
 export function registerMenus(win: Window) {
   const menuIcon = `chrome://${addon.data.config.addonRef}/content/icons/favicon@0.5x.png`;
   // 菜单在窗口注册时求值一次：设置页改勾选后新开窗口/重启生效
@@ -1610,6 +1674,37 @@ export function registerMenus(win: Window) {
     menuIcon,
     () => {
       runSync(true);
+    },
+  );
+  // 拆解菜单：command 事件可能被 menupopup 层捕获监听拦截（合成与平台派发皆可能），
+  // 补 click 双保险并用同一把锁防双触发。
+  let llmDecBusy = false;
+  const runLlmDec = () => {
+    if (llmDecBusy) return;
+    llmDecBusy = true;
+    void deconstructSelectionWithLlmfz().finally(() => {
+      llmDecBusy = false;
+    });
+  };
+  appendMenuItem(
+    win,
+    itemPopup,
+    "zotero-wpsnote-sync-deconstruct-llm-menuitem",
+    getString("menu-deconstruct-llm"),
+    menuIcon,
+    runLlmDec,
+  );
+  win.document
+    .getElementById("zotero-wpsnote-sync-deconstruct-llm-menuitem")
+    ?.addEventListener("click", runLlmDec);
+  appendMenuItem(
+    win,
+    itemPopup,
+    "zotero-wpsnote-sync-deconstruct-menuitem",
+    getString("menu-copy-deconstruct-prompt"),
+    menuIcon,
+    () => {
+      copyDeconstructionPrompt();
     },
   );
   appendMenuItem(

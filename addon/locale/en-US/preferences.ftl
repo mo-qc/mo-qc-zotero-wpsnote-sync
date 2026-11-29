@@ -85,3 +85,17 @@ pref-tab-sync = Sync
 pref-tab-connection = Connection
 pref-tab-template = Template & Preview
 pref-tab-reading = Reading
+pref-tab-ai = AI Deconstruction
+pref-card-aiIntegration = LLM-for-Zotero Integration
+pref-card-aiLibrary = Material Library (paper-deconstruction)
+pref-card-aiUsage = How to Use
+pref-aiStatusDetecting = Detecting integration status…
+pref-aiInstallSkill = Register / update paper-deconstruction skill
+pref-aiRefreshStatus = Refresh status
+pref-aiIntegration-help = Registering writes the bundled paper-deconstruction methodology (SKILL.md + 10 references + library scripts) into the llm-for-zotero user skills directory, so its agent can load the full workflow via load_skill. Click again to overwrite after skill updates. Restart Zotero after registering.
+pref-paperLibraryDir = Material library directory
+pref-paperLibraryDir-placeholder = Empty = default: Zotero data dir/paper-materials
+pref-paperLibraryDir-help = paper-deconstruction material records (record.json / index.json) are written here; leave empty for the default path.
+pref-paperMaterialSync = Generate Zotero notes for material records
+pref-paperMaterialSync-help = When enabled, material entries are written as a child note and flow into WPS/Craft through the existing sync chain for reuse in your note apps.
+pref-aiUsage-help = Right-click an item → "Deconstruct with LLM (llm-for-zotero)": opens the standalone LLM-for-Zotero window, focuses that paper's conversation and sends the prompt; watch live progress there. Multiple selections run sequentially. If the skill is not registered yet it is registered automatically (restart required; this run falls back to the built-in brief structure).
