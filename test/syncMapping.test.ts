@@ -138,6 +138,16 @@ describe("syncMapping", function () {
     expect(entry?.lastSuccess).to.equal(true);
   });
 
+  it("returns a defensive copy from getAllMappings", function () {
+    recordSyncResult("ITEM1", { success: true, noteId: "NOTE1" });
+    const all = getAllMappings();
+    all.ITEM1.noteId = "MUTATED";
+    delete all.ITEM1;
+    expect(getMappedEntry("ITEM1")?.noteId).to.equal("NOTE1");
+    expect(getAllMappings().ITEM1?.noteId).to.equal("NOTE1");
+    expect(Object.keys(getAllMappings())).to.include("ITEM1");
+  });
+
   it("records and preserves wpsMarkerBlockId independently of craft marker", function () {
     recordSyncResult("ITEM1", {
       success: true,

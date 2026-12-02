@@ -1,6 +1,11 @@
 import { getString, initLocale } from "./utils/locale";
 import { createZToolkit } from "./utils/ztoolkit";
 import {
+  analyzeItemsQuick,
+  openAnalysisWorkbench,
+} from "./modules/analysis/workbench";
+import { loadAnalysisPrompts } from "./modules/analysis/prompts";
+import {
   registerMenus,
   unregisterMenus,
   closeSyncHistoryWindow,
@@ -8,10 +13,12 @@ import {
   openSyncHistory,
   pullFromWps,
   pullFromCraft,
+  pullFromAllTargets,
 } from "./modules/ui";
 import {
   syncSelectedItems,
   syncItem,
+  syncItemWithLock,
   getClient,
   beginOperation,
   endOperation,
@@ -29,11 +36,15 @@ import { registerMcpServer, unregisterMcpServer } from "./modules/mcpServer";
 import { registerPrefsScripts } from "./modules/preferenceScript";
 import { htmlToWpsXml } from "./utils/htmlToWps";
 import { getPref, isAutoSyncLibrary } from "./utils/prefs";
+import { operationLock } from "./utils/operationLock";
+import { createAutoSyncQueue } from "./utils/autoSyncQueue";
 import {
   getMappedEntry,
   removeMappedNote,
   updateNoteModified,
+  initMappingPersistence,
 } from "./modules/syncMapping";
+import { flushMappingMirror } from "./utils/mappingStore";
 
 // Notifier observer ID，用于插件关闭时注销
 let notifierObserverID: string | null = null;
@@ -43,6 +54,17 @@ const syncingItems = new Set<string>();
 const autoSyncTimers = new Map<string, ReturnType<typeof setTimeout>>();
 // 每个主窗口注入的样式表，窗口卸载时清理
 const styleSheetRegistry = new WeakMap<Window, HTMLLinkElement>();
+
+/**
+ * 撞锁时不再丢弃本次变更：登记为 dirty，等全局操作锁释放后补推。
+ * 兜底定时器用于「锁异常长期不释放」的场景；达到上限后明确提醒用户，
+ * 而不是无声地丢数据。
+ */
+const pendingAutoSync = createAutoSyncQueue<Zotero.Item>(40);
+const AUTO_SYNC_FLUSH_DELAY_MS = 1500;
+let autoSyncFlushTimer: ReturnType<typeof setTimeout> | null = null;
+let flushingAutoSync = false;
+let releaseListenerOff: (() => void) | null = null;
 
 async function onStartup() {
   await Promise.all([
@@ -54,6 +76,14 @@ async function onStartup() {
   initLocale();
 
   registerPrefs();
+
+  // 映射表文件镜像：prefs 损坏/清空时从带版本号的 JSON 自动恢复
+  await initMappingPersistence();
+
+  // 全局操作锁释放时立即补推被延迟的自动同步（避免变更永久丢失）
+  releaseListenerOff = operationLock.onRelease(() => {
+    if (pendingAutoSync.size) scheduleAutoSyncFlush(0);
+  });
 
   // 注册 Zotero.Notifier，监听 item 修改事件（用于标签触发自动同步）
   notifierObserverID = Zotero.Notifier.registerObserver(
@@ -72,10 +102,14 @@ async function onStartup() {
   (addon.api as any).openSyncHistory = openSyncHistory;
   (addon.api as any).pullFromWps = pullFromWps;
   (addon.api as any).pullFromCraft = pullFromCraft;
+  (addon.api as any).pullFromAllTargets = pullFromAllTargets;
   (addon.api as any).updateNoteModified = updateNoteModified;
   (addon.api as any).readNote = (noteId: string) =>
     getClient().readNote(noteId);
-  (addon.api as any).syncItem = syncItem;
+  (addon.api as any).syncItem = syncItemWithLock;
+  (addon.api as any).analyzeItems = (items?: Zotero.Item[]) =>
+    analyzeItemsQuick(items || []);
+  (addon.api as any).openAnalysisWorkbench = openAnalysisWorkbench;
   (addon.api as any).searchNotes = (query: string, limit?: number) =>
     getClient().searchNotes(query, limit);
   (addon.api as any).pollOnce = pollOnce;
@@ -91,7 +125,7 @@ async function onStartup() {
     const created = await client.createNote(title);
     const outline = await client.getNoteOutline(created.noteId);
     const firstBlockId = outline?.blocks?.[0]?.id;
-    if (!firstBlockId) throw new Error("无法获取笔记初始 block_id");
+    if (!firstBlockId) throw new Error(getString("err-no-block-id"));
     await client.editBlock(created.noteId, "replace", {
       block_id: firstBlockId,
       content: xml,
@@ -102,6 +136,9 @@ async function onStartup() {
   // llm-for-zotero Agent 工具注册（对话式同步）+ 本插件 MCP Server（/wpsnote/mcp）
   registerAgentTools();
   registerMcpServer();
+
+  // 预置分析指令：首次启动落库，之后完全以用户保存的为准
+  loadAnalysisPrompts();
 
   addon.data.initialized = true;
 }
@@ -135,6 +172,9 @@ async function onMainWindowUnload(win: Window): Promise<void> {
 }
 
 function onShutdown(): void {
+  // 插件关闭前把尚未落盘的映射镜像立即写出
+  void flushMappingMirror();
+
   // 注销 Notifier observer
   if (notifierObserverID !== null) {
     try {
@@ -145,11 +185,18 @@ function onShutdown(): void {
     notifierObserverID = null;
   }
 
-  // 清理未执行的自动同步定时器
+  // 清理未执行的自动同步定时器与 dirty 队列
   for (const timerId of autoSyncTimers.values()) {
     clearTimeout(timerId);
   }
   autoSyncTimers.clear();
+  if (autoSyncFlushTimer) {
+    clearTimeout(autoSyncFlushTimer);
+    autoSyncFlushTimer = null;
+  }
+  pendingAutoSync.clear();
+  releaseListenerOff?.();
+  releaseListenerOff = null;
 
   // 停止 WPS 改动轮询
   stopChangePoller();
@@ -230,18 +277,39 @@ function getItemTags(item: Zotero.Item): string[] {
  * 自动同步的冲突策略：无人在场，宁可跳过不可覆盖。
  *
  * - kind = "item"（Zotero 侧变更）：这正是本次自动同步要推送的内容，直接覆盖远端；
- * - kind = "wps"/"craft"（远端被手改）：自动同步时无法弹窗征询，跳过本次并把
- *   远端改动留在原地，弹提醒由用户手动处理（手动同步/回流）。
- * 不受 promptOnConflict 偏好影响：手动同步关掉提示是用户在场时的授权，
- * 自动同步无人在场，静默覆盖的代价比多弹一条提醒高。
+ * - kind = "wps"/"craft"（远端被手改）/ "both"（双端同时改）：自动同步时
+ *   无法弹窗征询，跳过本次并把远端改动留在原地，弹提醒由用户手动处理；
+ * - 不受 promptOnConflict 偏好影响：手动同步关掉提示是用户在场时的授权，
+ *   自动同步无人在场，静默覆盖的代价比多弹一条提醒高。
  */
 export function autoSyncConflictPolicy(
   kind: ConflictKind | undefined,
   title: string,
 ): ConflictResolution {
   if (!kind || kind === "item") return "overwrite";
+  if (kind === "both") {
+    notifyAutoSyncBothConflict(title);
+    return "skip";
+  }
   notifyAutoSyncRemoteConflict(kind, title);
   return "skip";
+}
+
+function notifyAutoSyncBothConflict(title: string) {
+  try {
+    new ztoolkit.ProgressWindow(addon.data.config.addonName, {
+      closeTime: 8000,
+    })
+      .createLine({
+        text: getString("autosync-both-conflict", {
+          args: { title: title.slice(0, 40) },
+        }),
+        type: "warning",
+      })
+      .show();
+  } catch (e) {
+    ztoolkit.log("Auto-sync both-conflict notify failed", e);
+  }
 }
 
 function notifyAutoSyncRemoteConflict(kind: ConflictKind, title: string) {
@@ -251,12 +319,91 @@ function notifyAutoSyncRemoteConflict(kind: ConflictKind, title: string) {
       closeTime: 8000,
     })
       .createLine({
-        text: `检测到 ${target} 端有手改，自动同步已跳过（请手动同步或回流）：${title.slice(0, 40)}`,
+        text: getString("autosync-remote-conflict", {
+          args: { target, title: title.slice(0, 40) },
+        }),
         type: "warning",
       })
       .show();
   } catch (e) {
     ztoolkit.log("Auto-sync conflict notify failed", e);
+  }
+}
+
+/** 合并多次 flush 请求，避免锁释放事件 + 兜底定时器叠加出一堆并发任务。 */
+function scheduleAutoSyncFlush(delay = AUTO_SYNC_FLUSH_DELAY_MS): void {
+  if (autoSyncFlushTimer) return;
+  autoSyncFlushTimer = setTimeout(() => {
+    autoSyncFlushTimer = null;
+    void flushPendingAutoSync();
+  }, delay);
+}
+
+function notifyAutoSyncDeferredGiveUp(itemKey: string): void {
+  ztoolkit.log("Auto-sync deferred too long, giving up", itemKey);
+  try {
+    new ztoolkit.ProgressWindow(addon.data.config.addonName, {
+      closeTime: 10000,
+    })
+      .createLine({
+        text: getString("autosync-deferred-given-up", {
+          args: { key: itemKey },
+        }),
+        type: "warning",
+      })
+      .show();
+  } catch (e) {
+    ztoolkit.log("Auto-sync give-up notify failed", e);
+  }
+}
+
+/** 已取得全局锁的前提下执行自动同步；finally 必定释放锁并清理去重标记。 */
+async function runAutoSync(item: Zotero.Item): Promise<void> {
+  syncingItems.add(item.key);
+  try {
+    await syncItem(item, {
+      addTags: ["Zotero"],
+      updateExisting: true,
+      // 不再强制关闭增量：WPS/Craft 已改用渲染正文指纹判定，子笔记/批注
+      // 改动会改变 hash 从而正常推送，渲染等价的修改则零请求跳过。
+      // 用户主动关闭「增量同步」偏好时，仍按每次全量推送处理。
+      // 无人在场：条目自身变更是推送意图（覆盖），远端手改一律跳过并提醒
+      promptOnConflict: true,
+      onConflict: (_item, title, _mapping, kind) =>
+        Promise.resolve(autoSyncConflictPolicy(kind, title)),
+    });
+  } catch (e: any) {
+    ztoolkit.log("Auto-sync failed", item.key, e?.message || String(e));
+  } finally {
+    syncingItems.delete(item.key);
+    endOperation();
+  }
+}
+
+/** 锁空闲后把 dirty 队列里的条目逐条补推；仍撞锁则留待下一轮。 */
+async function flushPendingAutoSync(): Promise<void> {
+  if (flushingAutoSync || pendingAutoSync.size === 0) return;
+  flushingAutoSync = true;
+  try {
+    for (const entry of pendingAutoSync.snapshot()) {
+      if (syncingItems.has(entry.key)) {
+        if (pendingAutoSync.recordBusy(entry.key)) {
+          notifyAutoSyncDeferredGiveUp(entry.key);
+        }
+        continue;
+      }
+      if (!beginOperation("autosync")) {
+        if (pendingAutoSync.recordBusy(entry.key)) {
+          notifyAutoSyncDeferredGiveUp(entry.key);
+        }
+        break;
+      }
+      pendingAutoSync.done(entry.key);
+      await runAutoSync(entry.payload);
+    }
+  } finally {
+    flushingAutoSync = false;
+    if (pendingAutoSync.size) scheduleAutoSyncFlush();
   }
 }
 
@@ -268,33 +415,20 @@ function scheduleAutoSync(item: Zotero.Item, delay = 2000): void {
   }
 
   // Zotero 10 已移除 Zotero.setTimeout，使用标准全局定时器
-  const timerId = setTimeout(async () => {
+  const timerId = setTimeout(() => {
     autoSyncTimers.delete(itemKey);
-    if (syncingItems.has(itemKey)) return;
-    // 与批量同步/回流互斥：撞锁时跳过本次（下次修改或手动同步会覆盖）
-    if (!beginOperation("autosync")) {
-      ztoolkit.log("Auto-sync skipped: another operation in progress", itemKey);
+    // 与批量同步/回流互斥。旧实现撞锁直接 return（本次变更永久丢失），
+    // 现在登记为 dirty，由 onRelease 或兜底定时器在锁释放后补推。
+    if (syncingItems.has(itemKey) || !beginOperation("autosync")) {
+      pendingAutoSync.enqueue(itemKey, item);
+      ztoolkit.log(
+        "Auto-sync deferred: another operation in progress",
+        itemKey,
+      );
+      scheduleAutoSyncFlush();
       return;
     }
-    syncingItems.add(itemKey);
-    try {
-      await syncItem(item, {
-        addTags: ["Zotero"],
-        updateExisting: true,
-        // 修改事件即变更信号：子笔记/批注修改不 bump 父条目 dateModified，
-        // 走增量会被误判"未变更"而跳过，导致 AI/手动改的内容推不到 WPS
-        incrementalSync: false,
-        // 无人在场：条目自身变更是推送意图（覆盖），远端手改一律跳过并提醒
-        promptOnConflict: true,
-        onConflict: (_item, title, _mapping, kind) =>
-          Promise.resolve(autoSyncConflictPolicy(kind, title)),
-      });
-    } catch (e: any) {
-      ztoolkit.log("Auto-sync failed", item.key, e?.message || String(e));
-    } finally {
-      syncingItems.delete(itemKey);
-      endOperation();
-    }
+    void runAutoSync(item);
   }, delay);
 
   autoSyncTimers.set(itemKey, timerId);
@@ -326,8 +460,9 @@ async function onNotify(
     // 文献库范围：未配置时默认排除订阅(feed)库；配置后按白名单
     if (!isAutoSyncLibrary(item.libraryID)) continue;
 
+    // 不再因「该条目正在自动同步」直接丢弃事件：防抖 timer 会把变更
+    // 合并到 dirty 队列，正在跑的那一轮结束后补推，避免中途编辑丢失。
     const itemKey = item.key;
-    if (syncingItems.has(itemKey)) continue;
 
     // 插件自己写 extra 冗余触发的 modify：跳过，避免每次同步后再
     // 白白多跑一轮全量同步（内容未变，纯双倍请求）

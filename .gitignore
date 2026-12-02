@@ -17,3 +17,6 @@ logs
 
 # Local research / reference projects
 research/
+
+# WorkBuddy agent working notes (local only)
+.workbuddy/

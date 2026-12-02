@@ -1,9 +1,17 @@
 /**
- * 维护 Zotero itemKey ↔ WPS noteId 的映射表。
- * 存储在 Zotero 偏好中，JSON 格式。
+ * 维护 Zotero itemKey ↔ WPS noteId / Craft docId 的映射表。
+ *
+ * 同步权威源是 Zotero Prefs（公开 API 全是同步函数，被 9 个模块直接调用）；
+ * `utils/mappingStore.ts` 额外维护带 schemaVersion 的独立 JSON 文件镜像，
+ * 在 pref 损坏/清空时自动恢复，并在每次写入后异步原子落盘。
  */
 
 import { getPref, setPref } from "../utils/prefs";
+import {
+  initMappingStore,
+  parseMappingPref,
+  scheduleMappingMirror,
+} from "../utils/mappingStore";
 
 const PREF_KEY = "syncMapping";
 
@@ -12,6 +20,8 @@ export interface SyncMappingEntry {
   noteUrl?: string;
   /** Craft 目标：documentId（与 WPS noteId 并存，双目标同时同步时互不覆盖） */
   craftDocId?: string;
+  /** Craft 文档分享链接（与 WPS noteUrl 分离，双目标同时开时互不覆盖） */
+  craftNoteUrl?: string;
   title?: string;
   lastSync: number;
   itemModified?: string;
@@ -26,7 +36,12 @@ export interface SyncMappingEntry {
   /** 上次回流拉取写入的 Zotero 子笔记 id（重复拉取时更新该子笔记而非新建） */
   pullNoteId?: string;
   /** Zotero 区渲染内容指纹（不含同步脚注）：相同则零请求跳过写入 */
+  /** @deprecated 早期 WPS/Craft 共用一个字段，双目标会互相覆盖；勿再写入 */
   contentHash?: string;
+  /** 上次推给 WPS 的渲染正文指纹（与 Craft 分离） */
+  wpsContentHash?: string;
+  /** 上次推给 Craft 的渲染正文指纹（与 WPS 分离） */
+  craftContentHash?: string;
   /** Craft 分区标记块 id：标记之前为 Zotero 区（同步器独占），之后为用户笔记区（永不覆盖） */
   markerBlockId?: string;
   /** WPS 分区标记块 id：与 Craft markerBlockId 并存，双目标同时开时互不覆盖 */
@@ -44,6 +59,25 @@ export function getCraftBaseline(entry: SyncMappingEntry): string {
   return /^\d{4}-\d{2}-\d{2}T/.test(legacy) ? legacy : "";
 }
 
+/**
+ * Craft 文档链接：优先专用字段；兼容早期「只开 Craft」的条目把链接写进
+ * noteUrl 的旧数据（双目标条目不能回退，否则会误把 WPS 链接当 Craft 链接）。
+ */
+export function getCraftNoteUrl(entry: SyncMappingEntry): string {
+  if (entry.craftNoteUrl) return entry.craftNoteUrl;
+  if (entry.craftDocId && !entry.noteId) return entry.noteUrl || "";
+  return "";
+}
+
+/** 各目标独立的内容基准；旧 contentHash 只作为 Craft 的兼容回退。 */
+export function getWpsContentHash(entry: SyncMappingEntry): string {
+  return entry.wpsContentHash || "";
+}
+
+export function getCraftContentHash(entry: SyncMappingEntry): string {
+  return entry.craftContentHash || entry.contentHash || "";
+}
+
 export interface SyncMapping {
   [itemKey: string]: SyncMappingEntry;
 }
@@ -53,26 +87,47 @@ let mappingCache: SyncMapping | null = null;
 
 function loadMapping(): SyncMapping {
   if (mappingCache) return mappingCache;
-  try {
-    const raw = String(getPref(PREF_KEY) || "{}");
-    const parsed = JSON.parse(raw);
-    if (parsed && typeof parsed === "object") {
-      mappingCache = parsed as SyncMapping;
-      return mappingCache;
-    }
-  } catch (e) {
-    ztoolkit.log("Failed to parse sync mapping", e);
+  const raw = String(getPref(PREF_KEY) || "{}");
+  const parsed = parseMappingPref(raw);
+  if (parsed === null) {
+    // 坏 JSON 不就地清空：启动时 initMappingPersistence 会优先用文件镜像恢复，
+    // 并把损坏原文另存备份；这里先以空表运行，避免解析异常卡死整个模块。
+    ztoolkit.log(
+      "Failed to parse sync mapping pref; awaiting file-mirror recovery",
+    );
+    mappingCache = {};
+  } else {
+    mappingCache = parsed;
   }
-  mappingCache = {};
   return mappingCache;
 }
 
 function saveMapping(mapping: SyncMapping): void {
   try {
-    setPref(PREF_KEY, JSON.stringify(mapping));
+    setPref(PREF_KEY, JSON.stringify(mapping) as any);
     mappingCache = mapping;
+    scheduleMappingMirror(mapping);
   } catch (e) {
     ztoolkit.log("Failed to save sync mapping", e);
+  }
+}
+
+/**
+ * 启动时调用一次：校验 pref 与文件镜像、按需恢复、写出首份镜像。
+ * 由 hooks.onStartup await；store 内部已对 IO 失败降级，不影响插件启动。
+ */
+export async function initMappingPersistence(): Promise<void> {
+  try {
+    const result = await initMappingStore({
+      readPref: () => String(getPref(PREF_KEY) || "{}"),
+      writePref: (text) => setPref(PREF_KEY, text as any),
+      setMappings: (mappings) => {
+        mappingCache = mappings;
+      },
+    });
+    ztoolkit.log("sync mapping store ready", result.action, result.count);
+  } catch (e) {
+    ztoolkit.log("sync mapping store init failed (prefs-only mode)", e);
   }
 }
 
@@ -119,6 +174,7 @@ export function recordSyncResult(
     noteId?: string;
     noteUrl?: string;
     craftDocId?: string;
+    craftNoteUrl?: string;
     itemModified?: string;
     noteModified?: string;
     craftNoteModified?: string;
@@ -126,6 +182,8 @@ export function recordSyncResult(
     errorType?: string;
     errorCode?: number | string;
     contentHash?: string;
+    wpsContentHash?: string;
+    craftContentHash?: string;
     markerBlockId?: string;
     wpsMarkerBlockId?: string;
   },
@@ -151,6 +209,9 @@ export function recordSyncResult(
   if (result.craftDocId) {
     entry.craftDocId = result.craftDocId;
   }
+  if (result.craftNoteUrl) {
+    entry.craftNoteUrl = result.craftNoteUrl;
+  }
   if (result.itemModified !== undefined) {
     entry.itemModified = result.itemModified;
   }
@@ -162,6 +223,12 @@ export function recordSyncResult(
   }
   if (result.contentHash !== undefined) {
     entry.contentHash = result.contentHash;
+  }
+  if (result.wpsContentHash !== undefined) {
+    entry.wpsContentHash = result.wpsContentHash;
+  }
+  if (result.craftContentHash !== undefined) {
+    entry.craftContentHash = result.craftContentHash;
   }
   if (result.markerBlockId !== undefined) {
     entry.markerBlockId = result.markerBlockId;
@@ -214,6 +281,12 @@ export function recordPullNoteId(itemKey: string, pullNoteId: string): void {
  */
 export const PULL_NOTE_MARK = "<!--zotero-wps-sync-pull-note-->";
 
+/** 返回防御性副本：外部遍历/改写不得污染内部缓存。 */
 export function getAllMappings(): SyncMapping {
-  return loadMapping();
+  const source = loadMapping();
+  const out: SyncMapping = {};
+  for (const [key, entry] of Object.entries(source)) {
+    out[key] = { ...entry };
+  }
+  return out;
 }

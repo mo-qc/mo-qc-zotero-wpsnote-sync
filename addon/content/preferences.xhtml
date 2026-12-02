@@ -4,174 +4,23 @@
 <groupbox
   onload="Zotero.__addonInstance__.hooks.onPrefsEvent('load', { window })"
 >
-  <html:style>
-    /* 设计 token 挂在根节点上，避免污染 Zotero 全局样式 */ .zws-prefs-root { /*
-    Brand */ --zws-primary: #2563eb; --zws-primary-hover: #1d4ed8;
-    --zws-primary-subtle: #eff6ff; --zws-primary-ring: rgba(37, 99, 235, 0.25);
-    /* Neutral */ --zws-bg: #ffffff; --zws-surface: #f8fafc;
-    --zws-surface-hover: #f1f5f9; --zws-border: #e2e8f0; --zws-border-strong:
-    #cbd5e1; /* Text */ --zws-text: #0f172a; --zws-text-secondary: #475569;
-    --zws-text-muted: #64748b; /* Status */ --zws-success-subtle: #ecfdf5;
-    --zws-success-text: #047857; --zws-error: #ef4444; --zws-error-subtle:
-    #fef2f2; --zws-error-text: #b91c1c; --zws-warning-subtle: #fffbeb;
-    --zws-warning-text: #b45309; /* Radius */ --zws-radius-sm: 6px;
-    --zws-radius-md: 10px; --zws-radius-lg: 14px; /* Shadows */ --zws-shadow-sm:
-    0 1px 2px rgba(15, 23, 42, 0.04); /* Spacing */ --zws-gap-xs: 4px;
-    --zws-gap-sm: 8px; --zws-gap-md: 16px; --zws-gap-lg: 24px; /* Typography */
-    --zws-font: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto,
-    "Helvetica Neue", Arial, "PingFang SC", "Microsoft YaHei", sans-serif;
-    --zws-font-mono: "SF Mono", Monaco, "Cascadia Code", "Roboto Mono",
-    Consolas, "PingFang SC", monospace; font-family: var(--zws-font); color:
-    var(--zws-text); line-height: 1.5; box-sizing: border-box; width: 100%;
-    padding: 32px 24px; max-width: 720px; margin: 0 auto; } .zws-prefs-header {
-    display: flex; align-items: center; gap: 12px; margin-bottom: 24px; }
-    .zws-prefs-header h2 { font-size: 20px; font-weight: 600; margin: 0; color:
-    var(--zws-text); white-space: nowrap; flex-shrink: 0; } .zws-prefs-header
-    .zws-version { font-size: 12px; color: var(--zws-text-muted); margin-left:
-    auto; text-align: right; min-width: 0; } .zws-card { background:
-    var(--zws-bg); border: 1px solid var(--zws-border); border-radius:
-    var(--zws-radius-lg); box-shadow: var(--zws-shadow-sm); padding:
-    var(--zws-gap-lg); margin-bottom: 20px; } .zws-card:last-child {
-    margin-bottom: 0; } .zws-card-title { font-size: 14px; font-weight: 600;
-    color: var(--zws-text); margin: 0; padding-bottom: var(--zws-gap-sm);
-    border-bottom: 1px solid var(--zws-border); } .zws-form-row { display: flex;
-    align-items: center; gap: var(--zws-gap-md); } .zws-form-row.zws-top {
-    align-items: flex-start; } .zws-form-row.zws-top .zws-label { padding-top:
-    8px; } .zws-label { min-width: 120px; max-width: 120px; font-size: 13px;
-    font-weight: 500; color: var(--zws-text-secondary); flex-shrink: 0;
-    padding-top: 7px; } .zws-input, .zws-select, .zws-textarea { flex: 1;
-    min-width: 0; box-sizing: border-box; font-family: var(--zws-font);
-    font-size: 13px; padding: 8px 12px; color: var(--zws-text); background:
-    var(--zws-bg); border: 1px solid var(--zws-border-strong); border-radius:
-    var(--zws-radius-md); outline: none; transition: border-color 0.15s,
-    box-shadow 0.15s; } .zws-input:hover, .zws-select:hover, .zws-textarea:hover
-    { border-color: #94a3b8; } .zws-input:focus, .zws-select:focus,
-    .zws-textarea:focus { border-color: var(--zws-primary); box-shadow: 0 0 0
-    3px var(--zws-primary-ring); } .zws-textarea { width: 100%; resize:
-    vertical; line-height: 1.6; } .zws-input[type="number"] { max-width: 140px;
-    } .zws-field { flex: 1; min-width: 0; } .zws-mono { font-family:
-    var(--zws-font-mono); } .zws-menulist { flex: 1; min-width: 0; font-family:
-    var(--zws-font); font-size: 13px; } .zws-checkbox-grid { display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 24px; }
-    .zws-check-group, .zws-checkbox-stack { display: flex; flex-direction:
-    column; gap: 10px; } .zws-checkbox-row { display: flex; align-items: center;
-    gap: var(--zws-gap-sm); font-size: 13px; color: var(--zws-text-secondary);
-    cursor: pointer; user-select: none; } .zws-checkbox-row
-    input[type="checkbox"] { width: 16px; height: 16px; accent-color:
-    var(--zws-primary); cursor: pointer; flex-shrink: 0; } .zws-help-text {
-    font-size: 12px; color: var(--zws-text-muted); margin-top:
-    var(--zws-gap-xs); line-height: 1.5; } .zws-preview { background:
-    var(--zws-surface); border: 1px dashed var(--zws-border-strong);
-    border-radius: var(--zws-radius-md); padding: var(--zws-gap-md);
-    font-family: var(--zws-font-mono); font-size: 12px; color:
-    var(--zws-text-secondary); line-height: 1.6; white-space: pre-wrap;
-    overflow: auto; max-height: 240px; } .zws-preview-label { font-size: 13px;
-    font-weight: 500; color: var(--zws-text-secondary); margin: 0; display:
-    block; } .zws-hidden { display: none !important; } .zws-mcp-status {
-    font-size: 12px; margin-top: var(--zws-gap-sm); padding: 6px 10px;
-    border-radius: var(--zws-radius-sm); line-height: 1.5; } .zws-mcp-status.ok
-    { color: var(--zws-success-text); background: var(--zws-success-subtle); }
-    .zws-mcp-status.error { color: var(--zws-error-text); background:
-    var(--zws-error-subtle); } .zws-mcp-status.fallback { color:
-    var(--zws-warning-text); background: var(--zws-warning-subtle); }
-    .zws-mcp-test-row { display: flex; align-items: center; gap:
-    var(--zws-gap-sm); margin-top: var(--zws-gap-sm); flex-wrap: wrap; }
-    .zws-btn { font-family: var(--zws-font); font-size: 13px; font-weight: 500;
-    padding: 7px 16px; color: #ffffff; background: var(--zws-primary); border:
-    1px solid var(--zws-primary); border-radius: var(--zws-radius-md); cursor:
-    pointer; transition: background 0.15s; } .zws-btn:hover:not(:disabled) {
-    background: var(--zws-primary-hover); } .zws-btn:disabled { opacity: 0.6;
-    cursor: default; } .zws-mcp-test-result { font-size: 12px; line-height: 1.5;
-    } .zws-mcp-test-result.ok { color: var(--zws-success-text); }
-    .zws-mcp-test-result.error { color: var(--zws-error-text); }
-    .zws-mcp-test-result.pending { color: var(--zws-text-muted); }
-    .zws-var-chips { display: flex; flex-wrap: wrap; gap: 6px; } .zws-chip {
-    font-family: var(--zws-font-mono); font-size: 12px; padding: 3px 10px;
-    color: var(--zws-text-secondary); background: var(--zws-surface); border:
-    1px solid var(--zws-border-strong); border-radius: 999px; cursor: pointer;
-    transition: all 0.15s; } .zws-chip:hover { color: var(--zws-primary);
-    border-color: var(--zws-primary); background: var(--zws-primary-ring); }
-    .zws-preset-hint { font-family: var(--zws-font); font-size: 12px; color:
-    var(--zws-text-secondary); align-self: center; margin-right: 2px; }
-    .zws-view-bar { display: flex; align-items: center; gap: 8px; margin: 0; }
-    .zws-view-bar .zws-preview-label { margin: 0; flex: 1; white-space: nowrap;
-    } .zws-preview-source { font-size: 11px; color: var(--zws-text-secondary);
-    max-width: 260px; min-width: 0; overflow: hidden; text-overflow: ellipsis;
-    white-space: nowrap; } .zws-view-switch { display: flex; gap: 0; border: 1px
-    solid var(--zws-border-strong); border-radius: var(--zws-radius-md);
-    overflow: hidden; flex-shrink: 0; } .zws-view-btn { font-family:
-    var(--zws-font); font-size: 12px; padding: 4px 12px; color:
-    var(--zws-text-secondary); background: var(--zws-bg); border: none; cursor:
-    pointer; transition: all 0.15s; flex-shrink: 0; } .zws-view-btn +
-    .zws-view-btn { border-left: 1px solid var(--zws-border-strong); }
-    .zws-view-btn.active { color: #ffffff; background: var(--zws-primary); }
-    .zws-render-view { background: var(--zws-bg); border: 1px solid
-    var(--zws-border-strong); border-radius: var(--zws-radius-md); padding: 12px
-    14px; font-family: var(--zws-font); font-size: 13px; color: var(--zws-text);
-    line-height: 1.7; overflow: auto; max-height: 360px; min-height: 120px; }
-    .zws-render-view .rv-h { margin: 10px 0 6px 0; font-weight: 600; color:
-    var(--zws-text); } .zws-render-view h1.rv-h { font-size: 18px; }
-    .zws-render-view h2.rv-h { font-size: 16px; } .zws-render-view h3.rv-h,
-    .zws-render-view h4.rv-h, .zws-render-view h5.rv-h, .zws-render-view h6.rv-h
-    { font-size: 14px; } .zws-render-view .rv-p { margin: 4px 0; }
-    .zws-render-view .rv-li { position: relative; } .zws-render-view .rv-marker
-    { position: absolute; left: 0; color: var(--zws-text-muted); }
-    .zws-render-view .rv-quote { margin: 6px 0; padding: 4px 12px; border-left:
-    3px solid var(--zws-primary); color: var(--zws-text-secondary); background:
-    var(--zws-surface); } .zws-render-view .rv-code { font-family:
-    var(--zws-font-mono); font-size: 12px; background: var(--zws-surface);
-    padding: 1px 5px; border-radius: 4px; } .zws-render-view .rv-a { color:
-    var(--zws-primary); } .zws-render-view .rv-hl { display: flex; gap: 8px;
-    border: 1px solid; border-radius: var(--zws-radius-md); padding: 8px 10px;
-    margin: 6px 0; } .zws-render-view .rv-hl-body { flex: 1; min-width: 0; }
-    .zws-render-view .rv-hr { border: none; border-top: 1px solid
-    var(--zws-border); margin: 8px 0; } .zws-render-view .rv-table {
-    border-collapse: collapse; margin: 6px 0; } .zws-render-view .rv-td {
-    border: 1px solid var(--zws-border-strong); padding: 4px 8px; }
-    .zws-render-view .rv-cols { display: flex; gap: 8px; margin: 6px 0; }
-    .zws-render-view .rv-col { flex: 1; min-width: 0; padding: 6px; border: 1px
-    dashed var(--zws-border-strong); border-radius: var(--zws-radius-sm); }
-    .zws-render-view .rv-pre { font-family: var(--zws-font-mono); font-size:
-    12px; background: var(--zws-surface); padding: 8px 10px; border-radius:
-    var(--zws-radius-sm); overflow: auto; white-space: pre-wrap; }
-    .zws-render-view .rv-img, .zws-render-view .rv-ainote { color:
-    var(--zws-text-muted); font-size: 12px; } .zws-render-empty { color:
-    var(--zws-text-muted); font-size: 12px; } .zws-tabs { display: flex;
-    flex-direction: column; gap: 14px; } .zws-tab-bar { display: flex; gap: 4px;
-    border-bottom: 1px solid var(--zws-border); } .zws-tab { appearance: none;
-    background: none; border: none; border-bottom: 2px solid transparent;
-    height: auto; min-height: 40px; padding: 9px 16px; font-size: 13.5px;
-    font-weight: 500; color: var(--zws-text-secondary); cursor: pointer;
-    border-radius: 6px 6px 0 0; } .zws-tab:hover { color: var(--zws-text);
-    background: var(--zws-surface); } .zws-tab.active { color:
-    var(--zws-primary); border-bottom-color: var(--zws-primary); font-weight:
-    600; } .zws-tab-panel { display: none; flex-direction: column; gap: 14px; }
-    .zws-tab-panel.active { display: flex; } /* 卡片内相邻块统一 16px
-    间距（置于末尾以覆盖旧 margin） */ .zws-card > * + * { margin-top:
-    var(--zws-gap-md); } /* help 紧贴所属控件： 表单行后 8px
-    且对齐控件列；复选组后 8px 顶格 */ .zws-form-row + .zws-help-text {
-    margin-top: 8px; margin-left: calc(120px + var(--zws-gap-md)); }
-    .zws-check-group + .zws-help-text { margin-top: 8px; } /*
-    预览标签/视图栏紧贴其预览区 */ .zws-preview-label + .zws-textarea,
-    .zws-preview-label + .zws-render-view, .zws-view-bar + .zws-render-view,
-    .zws-view-bar + .zws-textarea { margin-top: 6px; }
-  </html:style>
-
   <html:div class="zws-prefs-root">
     <html:div class="zws-prefs-header">
       <svg
-        width="24"
-        height="24"
+        width="20"
+        height="20"
         viewBox="0 0 24 24"
         fill="none"
-        stroke="#2563eb"
-        stroke-width="2"
+        style="stroke: var(--zws-primary)"
+        stroke-width="1.5"
+        stroke-linecap="round"
+        stroke-linejoin="round"
       >
-        <path d="M12 2L2 7l10 5 10-5-10-5z" />
-        <path d="M2 17l10 5 10-5" />
-        <path d="M2 12l10 5 10-5" />
+        <path d="M12 3 3 7.5l9 4.5 9-4.5L12 3Z" />
+        <path d="M3 12l9 4.5 9-4.5" />
+        <path d="M3 16.5 12 21l9-4.5" />
       </svg>
-      <html:h2 data-l10n-id="pref-title"></html:h2>
+      <html:p class="zws-subtitle" data-l10n-id="pref-subtitle"></html:p>
       <html:span
         class="zws-version"
         data-l10n-id="pref-help"
@@ -184,129 +33,258 @@
         <html:button
           type="button"
           class="zws-tab active"
-          data-tab="sync"
-          data-l10n-id="pref-tab-sync"
-          >同步</html:button
+          data-tab="draft"
+          data-l10n-id="pref-tab-draft"
+          >成稿</html:button
         >
         <html:button
           type="button"
           class="zws-tab"
-          data-tab="connection"
-          data-l10n-id="pref-tab-connection"
-          >连接</html:button
+          data-tab="process"
+          data-l10n-id="pref-tab-process"
+          >加工</html:button
         >
         <html:button
           type="button"
           class="zws-tab"
-          data-tab="template"
-          data-l10n-id="pref-tab-template"
-          >模板与预览</html:button
+          data-tab="align"
+          data-l10n-id="pref-tab-align"
+          >对齐</html:button
         >
         <html:button
           type="button"
           class="zws-tab"
-          data-tab="reading"
-          data-l10n-id="pref-tab-reading"
-          >阅读</html:button
-        >
-        <html:button
-          type="button"
-          class="zws-tab"
-          data-tab="ai"
-          data-l10n-id="pref-tab-ai"
-          >AI 拆解</html:button
+          data-tab="export"
+          data-l10n-id="pref-tab-export"
+          >沉淀</html:button
         >
       </html:div>
 
-      <html:div class="zws-tab-panel" data-panel="ai">
+      <html:div class="zws-tab-panel active" data-panel="draft">
         <html:div class="zws-card">
           <html:h3
             class="zws-card-title"
-            data-l10n-id="pref-card-aiIntegration"
+            data-l10n-id="pref-syncInclude-title"
           ></html:h3>
-          <html:p
-            id="zotero-prefpane-__addonRef__-aiStatus"
-            class="zws-mcp-test-result pending"
-            data-l10n-id="pref-aiStatusDetecting"
-          ></html:p>
-          <html:div class="zws-mcp-test-row">
-            <html:button
-              type="button"
-              class="zws-btn"
-              id="zotero-prefpane-__addonRef__-aiInstallSkill"
-              data-l10n-id="pref-aiInstallSkill"
-              >注册 / 更新 skill</html:button
-            >
-            <html:button
-              type="button"
-              class="zws-btn"
-              id="zotero-prefpane-__addonRef__-aiRefreshStatus"
-              data-l10n-id="pref-aiRefreshStatus"
-              >刷新状态</html:button
-            >
+          <html:div class="zws-checkbox-grid">
+            <html:label class="zws-checkbox-row">
+              <html:input
+                type="checkbox"
+                id="zotero-prefpane-__addonRef__-syncIncludeAbstract"
+                preference="syncIncludeAbstract"
+              ></html:input>
+              <html:span data-l10n-id="pref-syncIncludeAbstract"></html:span>
+            </html:label>
+
+            <html:label class="zws-checkbox-row">
+              <html:input
+                type="checkbox"
+                id="zotero-prefpane-__addonRef__-syncIncludeAttachments"
+                preference="syncIncludeAttachments"
+              ></html:input>
+              <html:span data-l10n-id="pref-syncIncludeAttachments"></html:span>
+            </html:label>
+
+            <html:label class="zws-checkbox-row">
+              <html:input
+                type="checkbox"
+                id="zotero-prefpane-__addonRef__-syncIncludeAnnotations"
+                preference="syncIncludeAnnotations"
+              ></html:input>
+              <html:span data-l10n-id="pref-syncIncludeAnnotations"></html:span>
+            </html:label>
+
+            <html:label class="zws-checkbox-row">
+              <html:input
+                type="checkbox"
+                id="zotero-prefpane-__addonRef__-syncIncludeTags"
+                preference="syncIncludeTags"
+              ></html:input>
+              <html:span data-l10n-id="pref-syncIncludeTags"></html:span>
+            </html:label>
+
+            <html:label class="zws-checkbox-row">
+              <html:input
+                type="checkbox"
+                id="zotero-prefpane-__addonRef__-syncIncludeNotes"
+                preference="syncIncludeNotes"
+              ></html:input>
+              <html:span data-l10n-id="pref-syncIncludeNotes"></html:span>
+            </html:label>
           </html:div>
-          <html:p
-            id="zotero-prefpane-__addonRef__-aiSkillPath"
-            class="zws-help-text zws-mono"
-          ></html:p>
-          <html:p
-            class="zws-help-text"
-            data-l10n-id="pref-aiIntegration-help"
-          ></html:p>
         </html:div>
 
         <html:div class="zws-card">
           <html:h3
             class="zws-card-title"
-            data-l10n-id="pref-card-aiLibrary"
+            data-l10n-id="pref-card-template"
           ></html:h3>
+
+          <html:div
+            class="zws-var-chips"
+            id="zotero-prefpane-__addonRef__-presetBar"
+          >
+            <html:span class="zws-preset-hint">快速模板：</html:span>
+            <html:button type="button" class="zws-chip" data-preset="minimal"
+              >极简卡片</html:button
+            >
+            <html:button type="button" class="zws-chip" data-preset="full"
+              >富文本全量</html:button
+            >
+            <html:button type="button" class="zws-chip" data-preset="annotation"
+              >批注研读版</html:button
+            >
+            <html:button type="button" class="zws-chip" data-preset="notes"
+              >读书笔记版</html:button
+            >
+            <html:button type="button" class="zws-chip" data-preset="papernote"
+              >PaperNote 风格</html:button
+            >
+          </html:div>
+
           <html:div class="zws-form-row">
             <html:label
               class="zws-label"
-              for="zotero-prefpane-__addonRef__-paperLibraryDir"
-              data-l10n-id="pref-paperLibraryDir"
+              for="zotero-prefpane-__addonRef__-titleTemplate"
+              data-l10n-id="pref-titleTemplate"
             ></html:label>
-            <html:div class="zws-field">
-              <html:input
-                type="text"
-                class="zws-textinput zws-mono"
-                id="zotero-prefpane-__addonRef__-paperLibraryDir"
-                preference="paperLibraryDir"
-                data-l10n-id="pref-paperLibraryDir-placeholder"
-              ></html:input>
-            </html:div>
+            <html:textarea
+              class="zws-textarea"
+              id="zotero-prefpane-__addonRef__-titleTemplate"
+              preference="titleTemplate"
+              rows="1"
+            ></html:textarea>
+          </html:div>
+
+          <html:div class="zws-form-row zws-top">
+            <html:label
+              class="zws-label"
+              for="zotero-prefpane-__addonRef__-bodyTemplate"
+              data-l10n-id="pref-bodyTemplate"
+            ></html:label>
+            <html:textarea
+              class="zws-textarea zws-mono"
+              id="zotero-prefpane-__addonRef__-bodyTemplate"
+              preference="bodyTemplate"
+              rows="12"
+            ></html:textarea>
           </html:div>
           <html:p
             class="zws-help-text"
-            data-l10n-id="pref-paperLibraryDir-help"
+            data-l10n-id="pref-bodyTemplate-help"
           ></html:p>
-          <html:label class="zws-checkbox-row">
-            <html:input
-              type="checkbox"
-              id="zotero-prefpane-__addonRef__-paperMaterialSync"
-              preference="paperMaterialSync"
-            ></html:input>
-            <html:span data-l10n-id="pref-paperMaterialSync"></html:span>
-          </html:label>
-          <html:p
-            class="zws-help-text"
-            data-l10n-id="pref-paperMaterialSync-help"
-          ></html:p>
+          <html:div
+            class="zws-var-chips"
+            id="zotero-prefpane-__addonRef__-varChips"
+          >
+            <html:button type="button" class="zws-chip" data-var="title"
+              >title</html:button
+            >
+            <html:button type="button" class="zws-chip" data-var="authors"
+              >authors</html:button
+            >
+            <html:button type="button" class="zws-chip" data-var="yearOrDate"
+              >yearOrDate</html:button
+            >
+            <html:button
+              type="button"
+              class="zws-chip"
+              data-var="publicationTitle"
+              >publicationTitle</html:button
+            >
+            <html:button type="button" class="zws-chip" data-var="DOI"
+              >DOI</html:button
+            >
+            <html:button type="button" class="zws-chip" data-var="url"
+              >url</html:button
+            >
+            <html:button type="button" class="zws-chip" data-var="citeKey"
+              >citeKey</html:button
+            >
+            <html:button type="button" class="zws-chip" data-var="itemType"
+              >itemType</html:button
+            >
+            <html:button
+              type="button"
+              class="zws-chip"
+              data-var="abstractParagraph"
+              >abstractParagraph</html:button
+            >
+            <html:button
+              type="button"
+              class="zws-chip"
+              data-var="hasAnnotations"
+              >hasAnnotations</html:button
+            >
+            <html:button type="button" class="zws-chip" data-var="hasNotes"
+              >hasNotes</html:button
+            >
+            <html:button type="button" class="zws-chip" data-var="hasTags"
+              >hasTags</html:button
+            >
+          </html:div>
+
+          <html:label
+            class="zws-preview-label"
+            for="zotero-prefpane-__addonRef__-titlePreview"
+            data-l10n-id="pref-titlePreview"
+          ></html:label>
+          <html:textarea
+            class="zws-textarea zws-preview"
+            id="zotero-prefpane-__addonRef__-titlePreview"
+            rows="1"
+            readonly="readonly"
+          ></html:textarea>
+
+          <html:div class="zws-view-bar">
+            <html:label
+              class="zws-preview-label"
+              for="zotero-prefpane-__addonRef__-bodyPreview"
+              data-l10n-id="pref-bodyPreview"
+            ></html:label>
+            <html:span
+              class="zws-preview-source"
+              id="zotero-prefpane-__addonRef__-previewSourceLabel"
+              >示例数据</html:span
+            >
+            <html:button
+              type="button"
+              class="zws-view-btn"
+              id="zotero-prefpane-__addonRef__-previewRefreshBtn"
+              >用选中文献预览</html:button
+            >
+            <html:div
+              class="zws-view-switch"
+              id="zotero-prefpane-__addonRef__-viewSwitch"
+            >
+              <html:button
+                type="button"
+                class="zws-view-btn active"
+                data-view="render"
+                data-l10n-id="pref-previewRender"
+                >渲染预览</html:button
+              >
+              <html:button
+                type="button"
+                class="zws-view-btn"
+                data-view="source"
+                data-l10n-id="pref-previewSource"
+                >源码</html:button
+              >
+            </html:div>
+          </html:div>
+          <html:div
+            class="zws-render-view"
+            id="zotero-prefpane-__addonRef__-bodyPreviewRender"
+          ></html:div>
+          <html:textarea
+            class="zws-textarea zws-preview zws-hidden"
+            id="zotero-prefpane-__addonRef__-bodyPreview"
+            rows="10"
+            readonly="readonly"
+          ></html:textarea>
         </html:div>
 
-        <html:div class="zws-card">
-          <html:h3
-            class="zws-card-title"
-            data-l10n-id="pref-card-aiUsage"
-          ></html:h3>
-          <html:p
-            class="zws-help-text"
-            data-l10n-id="pref-aiUsage-help"
-          ></html:p>
-        </html:div>
-      </html:div>
-
-      <html:div class="zws-tab-panel" data-panel="reading">
         <html:div class="zws-card">
           <html:h3
             class="zws-card-title"
@@ -361,9 +339,72 @@
             data-l10n-id="pref-colorSemanticMap-help"
           ></html:p>
         </html:div>
+
+        <html:div class="zws-card">
+          <html:h3
+            class="zws-card-title"
+            data-l10n-id="pref-card-analysis"
+          ></html:h3>
+          <html:p
+            class="zws-help-text"
+            data-l10n-id="pref-analysis-help"
+          ></html:p>
+          <html:div
+            id="zotero-prefpane-__addonRef__-analysisPromptList"
+          ></html:div>
+          <html:div class="zws-mcp-test-row">
+            <html:button
+              type="button"
+              class="zws-btn"
+              id="zotero-prefpane-__addonRef__-analysisPromptAdd"
+              data-l10n-id="pref-analysisPromptAdd"
+              >新增分析指令</html:button
+            >
+            <html:button
+              type="button"
+              class="zws-btn"
+              id="zotero-prefpane-__addonRef__-analysisOpenWorkbench"
+              data-l10n-id="pref-analysisOpenWorkbench"
+              >打开分析工作台</html:button
+            >
+          </html:div>
+          <html:p
+            class="zws-help-text"
+            data-l10n-id="pref-analysis-shortcut"
+          ></html:p>
+        </html:div>
       </html:div>
 
-      <html:div class="zws-tab-panel" data-panel="connection">
+      <html:div class="zws-tab-panel" data-panel="process">
+        <html:div class="zws-card">
+          <html:h3
+            class="zws-card-title"
+            data-l10n-id="pref-syncTarget"
+          ></html:h3>
+          <html:div class="zws-check-group">
+            <html:label class="zws-checkbox-row">
+              <html:input
+                type="checkbox"
+                id="zotero-prefpane-__addonRef__-syncTargetWps"
+                preference="syncTargetWps"
+              ></html:input>
+              <html:span data-l10n-id="pref-syncTarget-wps"></html:span>
+            </html:label>
+            <html:label class="zws-checkbox-row">
+              <html:input
+                type="checkbox"
+                id="zotero-prefpane-__addonRef__-syncTargetCraft"
+                preference="syncTargetCraft"
+              ></html:input>
+              <html:span data-l10n-id="pref-syncTarget-craft"></html:span>
+            </html:label>
+          </html:div>
+          <html:p
+            class="zws-help-text"
+            data-l10n-id="pref-syncTarget-help"
+          ></html:p>
+        </html:div>
+
         <html:div class="zws-card">
           <html:h3
             class="zws-card-title"
@@ -549,74 +590,6 @@
         <html:div class="zws-card">
           <html:h3
             class="zws-card-title"
-            data-l10n-id="pref-card-mcpServer"
-          ></html:h3>
-
-          <html:div class="zws-check-group">
-            <html:label class="zws-checkbox-row">
-              <html:input
-                type="checkbox"
-                id="zotero-prefpane-__addonRef__-mcpServerWriteEnabled"
-                preference="mcpServerWriteEnabled"
-              ></html:input>
-              <html:span data-l10n-id="pref-mcpServerWriteEnabled"></html:span>
-            </html:label>
-          </html:div>
-
-          <html:div class="zws-form-row">
-            <html:label
-              class="zws-label"
-              for="zotero-prefpane-__addonRef__-mcpServerToken"
-              data-l10n-id="pref-mcpServerToken"
-            ></html:label>
-            <html:input
-              class="zws-input"
-              type="text"
-              id="zotero-prefpane-__addonRef__-mcpServerToken"
-              preference="mcpServerToken"
-              placeholder="留空则不校验"
-            ></html:input>
-          </html:div>
-          <html:p
-            class="zws-help-text"
-            data-l10n-id="pref-mcpServer-help"
-          ></html:p>
-        </html:div>
-      </html:div>
-
-      <html:div class="zws-tab-panel active" data-panel="sync">
-        <html:div class="zws-card">
-          <html:h3
-            class="zws-card-title"
-            data-l10n-id="pref-syncTarget"
-          ></html:h3>
-          <html:div class="zws-check-group">
-            <html:label class="zws-checkbox-row">
-              <html:input
-                type="checkbox"
-                id="zotero-prefpane-__addonRef__-syncTargetWps"
-                preference="syncTargetWps"
-              ></html:input>
-              <html:span data-l10n-id="pref-syncTarget-wps"></html:span>
-            </html:label>
-            <html:label class="zws-checkbox-row">
-              <html:input
-                type="checkbox"
-                id="zotero-prefpane-__addonRef__-syncTargetCraft"
-                preference="syncTargetCraft"
-              ></html:input>
-              <html:span data-l10n-id="pref-syncTarget-craft"></html:span>
-            </html:label>
-          </html:div>
-          <html:p
-            class="zws-help-text"
-            data-l10n-id="pref-syncTarget-help"
-          ></html:p>
-        </html:div>
-
-        <html:div class="zws-card">
-          <html:h3
-            class="zws-card-title"
             data-l10n-id="pref-card-syncOptions"
           ></html:h3>
           <html:div class="zws-form-row">
@@ -653,7 +626,7 @@
             data-l10n-id="pref-syncConcurrency-help"
           ></html:p>
 
-          <html:div class="zws-checkbox-grid">
+          <html:div class="zws-check-group">
             <html:label class="zws-checkbox-row">
               <html:input
                 type="checkbox"
@@ -662,7 +635,17 @@
               ></html:input>
               <html:span data-l10n-id="pref-updateExisting"></html:span>
             </html:label>
+          </html:div>
+        </html:div>
+      </html:div>
 
+      <html:div class="zws-tab-panel" data-panel="align">
+        <html:div class="zws-card">
+          <html:h3
+            class="zws-card-title"
+            data-l10n-id="pref-card-increment"
+          ></html:h3>
+          <html:div class="zws-check-group">
             <html:label class="zws-checkbox-row">
               <html:input
                 type="checkbox"
@@ -679,59 +662,6 @@
                 preference="promptOnConflict"
               ></html:input>
               <html:span data-l10n-id="pref-promptOnConflict"></html:span>
-            </html:label>
-          </html:div>
-        </html:div>
-
-        <html:div class="zws-card">
-          <html:h3
-            class="zws-card-title"
-            data-l10n-id="pref-syncInclude-title"
-          ></html:h3>
-          <html:div class="zws-checkbox-grid">
-            <html:label class="zws-checkbox-row">
-              <html:input
-                type="checkbox"
-                id="zotero-prefpane-__addonRef__-syncIncludeAbstract"
-                preference="syncIncludeAbstract"
-              ></html:input>
-              <html:span data-l10n-id="pref-syncIncludeAbstract"></html:span>
-            </html:label>
-
-            <html:label class="zws-checkbox-row">
-              <html:input
-                type="checkbox"
-                id="zotero-prefpane-__addonRef__-syncIncludeAttachments"
-                preference="syncIncludeAttachments"
-              ></html:input>
-              <html:span data-l10n-id="pref-syncIncludeAttachments"></html:span>
-            </html:label>
-
-            <html:label class="zws-checkbox-row">
-              <html:input
-                type="checkbox"
-                id="zotero-prefpane-__addonRef__-syncIncludeAnnotations"
-                preference="syncIncludeAnnotations"
-              ></html:input>
-              <html:span data-l10n-id="pref-syncIncludeAnnotations"></html:span>
-            </html:label>
-
-            <html:label class="zws-checkbox-row">
-              <html:input
-                type="checkbox"
-                id="zotero-prefpane-__addonRef__-syncIncludeTags"
-                preference="syncIncludeTags"
-              ></html:input>
-              <html:span data-l10n-id="pref-syncIncludeTags"></html:span>
-            </html:label>
-
-            <html:label class="zws-checkbox-row">
-              <html:input
-                type="checkbox"
-                id="zotero-prefpane-__addonRef__-syncIncludeNotes"
-                preference="syncIncludeNotes"
-              ></html:input>
-              <html:span data-l10n-id="pref-syncIncludeNotes"></html:span>
             </html:label>
           </html:div>
         </html:div>
@@ -832,176 +762,42 @@
         </html:div>
       </html:div>
 
-      <html:div class="zws-tab-panel" data-panel="template">
+      <html:div class="zws-tab-panel" data-panel="export">
         <html:div class="zws-card">
           <html:h3
             class="zws-card-title"
-            data-l10n-id="pref-card-template"
+            data-l10n-id="pref-card-mcpServer"
           ></html:h3>
 
-          <html:div
-            class="zws-var-chips"
-            id="zotero-prefpane-__addonRef__-presetBar"
-          >
-            <html:span class="zws-preset-hint">快速模板：</html:span>
-            <html:button type="button" class="zws-chip" data-preset="minimal"
-              >极简卡片</html:button
-            >
-            <html:button type="button" class="zws-chip" data-preset="full"
-              >富文本全量</html:button
-            >
-            <html:button type="button" class="zws-chip" data-preset="annotation"
-              >批注研读版</html:button
-            >
-            <html:button type="button" class="zws-chip" data-preset="notes"
-              >读书笔记版</html:button
-            >
-            <html:button type="button" class="zws-chip" data-preset="papernote"
-              >PaperNote 风格</html:button
-            >
+          <html:div class="zws-check-group">
+            <html:label class="zws-checkbox-row">
+              <html:input
+                type="checkbox"
+                id="zotero-prefpane-__addonRef__-mcpServerWriteEnabled"
+                preference="mcpServerWriteEnabled"
+              ></html:input>
+              <html:span data-l10n-id="pref-mcpServerWriteEnabled"></html:span>
+            </html:label>
           </html:div>
 
           <html:div class="zws-form-row">
             <html:label
               class="zws-label"
-              for="zotero-prefpane-__addonRef__-titleTemplate"
-              data-l10n-id="pref-titleTemplate"
+              for="zotero-prefpane-__addonRef__-mcpServerToken"
+              data-l10n-id="pref-mcpServerToken"
             ></html:label>
-            <html:textarea
-              class="zws-textarea"
-              id="zotero-prefpane-__addonRef__-titleTemplate"
-              preference="titleTemplate"
-              rows="1"
-            ></html:textarea>
-          </html:div>
-
-          <html:div class="zws-form-row zws-top">
-            <html:label
-              class="zws-label"
-              for="zotero-prefpane-__addonRef__-bodyTemplate"
-              data-l10n-id="pref-bodyTemplate"
-            ></html:label>
-            <html:textarea
-              class="zws-textarea zws-mono"
-              id="zotero-prefpane-__addonRef__-bodyTemplate"
-              preference="bodyTemplate"
-              rows="12"
-            ></html:textarea>
+            <html:input
+              class="zws-input"
+              type="text"
+              id="zotero-prefpane-__addonRef__-mcpServerToken"
+              preference="mcpServerToken"
+              placeholder="留空则不校验"
+            ></html:input>
           </html:div>
           <html:p
             class="zws-help-text"
-            data-l10n-id="pref-bodyTemplate-help"
+            data-l10n-id="pref-mcpServer-help"
           ></html:p>
-          <html:div
-            class="zws-var-chips"
-            id="zotero-prefpane-__addonRef__-varChips"
-          >
-            <html:button type="button" class="zws-chip" data-var="title"
-              >title</html:button
-            >
-            <html:button type="button" class="zws-chip" data-var="authors"
-              >authors</html:button
-            >
-            <html:button type="button" class="zws-chip" data-var="yearOrDate"
-              >yearOrDate</html:button
-            >
-            <html:button
-              type="button"
-              class="zws-chip"
-              data-var="publicationTitle"
-              >publicationTitle</html:button
-            >
-            <html:button type="button" class="zws-chip" data-var="DOI"
-              >DOI</html:button
-            >
-            <html:button type="button" class="zws-chip" data-var="url"
-              >url</html:button
-            >
-            <html:button type="button" class="zws-chip" data-var="citeKey"
-              >citeKey</html:button
-            >
-            <html:button type="button" class="zws-chip" data-var="itemType"
-              >itemType</html:button
-            >
-            <html:button
-              type="button"
-              class="zws-chip"
-              data-var="abstractParagraph"
-              >abstractParagraph</html:button
-            >
-            <html:button
-              type="button"
-              class="zws-chip"
-              data-var="hasAnnotations"
-              >hasAnnotations</html:button
-            >
-            <html:button type="button" class="zws-chip" data-var="hasNotes"
-              >hasNotes</html:button
-            >
-            <html:button type="button" class="zws-chip" data-var="hasTags"
-              >hasTags</html:button
-            >
-          </html:div>
-
-          <html:label
-            class="zws-preview-label"
-            for="zotero-prefpane-__addonRef__-titlePreview"
-            data-l10n-id="pref-titlePreview"
-          ></html:label>
-          <html:textarea
-            class="zws-textarea zws-preview"
-            id="zotero-prefpane-__addonRef__-titlePreview"
-            rows="1"
-            readonly="readonly"
-          ></html:textarea>
-
-          <html:div class="zws-view-bar">
-            <html:label
-              class="zws-preview-label"
-              for="zotero-prefpane-__addonRef__-bodyPreview"
-              data-l10n-id="pref-bodyPreview"
-            ></html:label>
-            <html:span
-              class="zws-preview-source"
-              id="zotero-prefpane-__addonRef__-previewSourceLabel"
-              >示例数据</html:span
-            >
-            <html:button
-              type="button"
-              class="zws-view-btn"
-              id="zotero-prefpane-__addonRef__-previewRefreshBtn"
-              >用选中文献预览</html:button
-            >
-            <html:div
-              class="zws-view-switch"
-              id="zotero-prefpane-__addonRef__-viewSwitch"
-            >
-              <html:button
-                type="button"
-                class="zws-view-btn active"
-                data-view="render"
-                data-l10n-id="pref-previewRender"
-                >渲染预览</html:button
-              >
-              <html:button
-                type="button"
-                class="zws-view-btn"
-                data-view="source"
-                data-l10n-id="pref-previewSource"
-                >源码</html:button
-              >
-            </html:div>
-          </html:div>
-          <html:div
-            class="zws-render-view"
-            id="zotero-prefpane-__addonRef__-bodyPreviewRender"
-          ></html:div>
-          <html:textarea
-            class="zws-textarea zws-preview zws-hidden"
-            id="zotero-prefpane-__addonRef__-bodyPreview"
-            rows="10"
-            readonly="readonly"
-          ></html:textarea>
         </html:div>
       </html:div>
     </html:div>

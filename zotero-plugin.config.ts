@@ -16,7 +16,8 @@ export default defineConfig({
     "https://github.com/mo-qc/mo-qc-zotero-wpsnote-sync/releases/download/v{{version}}/{{xpiName}}.xpi",
 
   build: {
-    assets: ["addon/**/*.*"],
+    // `*.*` 不会匹配无扩展名的 LICENSE；显式加入，确保 MIT 许可文本随 xpi 分发
+    assets: ["addon/**/*.*", "addon/**/LICENSE"],
     define: {
       ...pkg.config,
       author: pkg.author,

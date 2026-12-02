@@ -19,6 +19,8 @@ import {
 import { clearCraftDocIdFromExtra } from "./craftSync";
 import { runWithConcurrency } from "../utils/concurrencyHelper";
 import { pullFromCraft, pullFromWps } from "./ui";
+import { applyFluentDialogStyles } from "../utils/winui3";
+import { getString } from "../utils/locale";
 
 type ChangedEntry = { key: string; wpsTime: string; target: "wps" | "craft" };
 
@@ -346,30 +348,27 @@ async function showChangeDialog(changed: ChangedEntry[]): Promise<void> {
   const esc = (s: string) => Zotero.Utilities.htmlSpecialChars(s);
   const shown = titles
     .slice(0, 8)
-    .map(
-      (t) =>
-        `<li style="margin:4px 0;color:#334155;font-size:13px;">${esc(t.slice(0, 50))}</li>`,
-    )
+    .map((t) => `<li>${esc(t.slice(0, 50))}</li>`)
     .join("");
   const more =
     titles.length > 8
-      ? `<li style="margin:4px 0;color:#64748b;font-size:13px;">…共 ${titles.length} 篇</li>`
+      ? `<li class="zws-dialog-more">${getString("poll-more", { args: { n: titles.length } })}</li>`
       : "";
 
   const hasWps = changed.some((c) => c.target === "wps");
   const hasCraft = changed.some((c) => c.target === "craft");
   const headline =
     hasWps && hasCraft
-      ? "同步目标有新改动"
+      ? getString("poll-headline-both")
       : hasCraft
-        ? "Craft 文档有新改动"
-        : "WPS 笔记有新改动";
+        ? getString("poll-headline-craft")
+        : getString("poll-headline-wps");
   const desc =
     hasWps && hasCraft
-      ? "检测到以下条目在 WPS/Craft 端被修改过。拉取会把最新内容更新到回流子笔记（重复拉取不会产生重复笔记）；也可稍后在条目右键菜单「从 WPS 拉取 / 从 Craft 拉取」处理。"
+      ? getString("poll-desc-both")
       : hasCraft
-        ? "检测到以下文档在 Craft 端被修改过。拉取会把 Craft 最新内容更新到回流子笔记（重复拉取不会产生重复笔记）；也可稍后在条目右键菜单「从 Craft 拉取」处理。"
-        : "检测到以下笔记在 WPS 端被修改过。拉取会把 WPS 最新内容更新到回流子笔记（重复拉取不会产生重复笔记）；也可稍后在条目右键菜单「从 WPS 拉取」处理。";
+        ? getString("poll-desc-craft")
+        : getString("poll-desc-wps");
 
   const dialogData: {
     _lastButtonId?: string;
@@ -382,19 +381,19 @@ async function showChangeDialog(changed: ChangedEntry[]): Promise<void> {
       namespace: "html",
       properties: {
         innerHTML: `
-          <div style="font-size:16px;font-weight:600;color:#0f172a;margin:0 0 8px 0;">${headline}</div>
-          <p style="font-size:13px;line-height:1.6;margin:0 0 8px 0;color:#475569;">
-            ${desc}
-          </p>
-          <ul style="margin:0;padding:0 0 0 18px;max-height:180px;overflow-y:auto;">${shown}${more}</ul>
+          <div class="zws-fluent-dialog">
+            <div class="zws-dialog-title">${headline}</div>
+            <p class="zws-dialog-body">${desc}</p>
+            <ul class="zws-dialog-list">${shown}${more}</ul>
+          </div>
         `,
       },
     })
-    .addButton("全部拉取", "pull")
-    .addButton("稍后处理", "later")
+    .addButton(getString("poll-btn-pull"), "pull")
+    .addButton(getString("poll-btn-later"), "later")
     .setDialogData(dialogData);
 
-  dialog.open("Zotero → WPS/Craft 笔记同步", {
+  dialog.open(getString("dialog-generic-title"), {
     width: 480,
     height: 340,
     centerscreen: true,
@@ -402,6 +401,7 @@ async function showChangeDialog(changed: ChangedEntry[]): Promise<void> {
     fitContent: true,
     noDialogMode: true,
   });
+  applyFluentDialogStyles(dialog, dialogData);
 
   await dialog.dialogData.unloadLock!.promise;
 

@@ -2,14 +2,13 @@
  * Zotero → WPS/Craft 笔记同步引擎。
  */
 
-import { WpsMcpClient, McpInterfaceType, NoteOutline } from "./wpsMcpClient";
+import { WpsMcpClient, NoteOutline } from "./wpsMcpClient";
 import {
   getSelectedItems,
   getSelectedCollectionItems,
   extractItemData,
   getAttachmentDataUrl,
   getItemModifiedTime,
-  ExtractOptions,
 } from "./zoteroItem";
 import {
   buildNoteTitle,
@@ -18,76 +17,42 @@ import {
   ZoteroNoteImage,
 } from "../utils/xmlBuilder";
 import { getPref, getMcpConfig, getSyncTargets } from "../utils/prefs";
+import { getString } from "../utils/locale";
 import { syncItemCraft } from "./craftSync";
 import { PARTITION_PHRASE } from "../utils/partition";
 import {
   getMappedEntry,
   getAllMappings,
+  getWpsContentHash,
   recordSyncResult,
   removeMappedNote,
-  SyncMappingEntry,
 } from "./syncMapping";
+import { computeContentHash, classifySyncChange } from "../utils/contentHash";
 import { runWithConcurrency } from "../utils/concurrencyHelper";
+import { operationLock, withOperationLock } from "../utils/operationLock";
+import { getDefaultExtractOptions } from "../utils/extractOptions";
+import { checkCancelled } from "../utils/cancellation";
+import { markSelfSave, isSelfSave } from "../utils/selfSave";
+import type {
+  ConflictResolution,
+  ConflictKind,
+  SyncOptions,
+  SyncErrorType,
+  TargetSyncResult,
+  SyncResult,
+} from "./syncTypes";
 
-export type ConflictResolution = "overwrite" | "skip" | "create-copy";
-
-/** 冲突来源：item = Zotero 侧文献变更；wps = WPS 端笔记被手工修改；craft = Craft 端文档被手工修改 */
-export type ConflictKind = "item" | "wps" | "craft";
-
-export interface SyncOptions {
-  interfaceType?: McpInterfaceType;
-  endpoint?: string;
-  apiKey?: string;
-  addTags?: string[];
-  updateExisting?: boolean;
-  incrementalSync?: boolean;
-  promptOnConflict?: boolean;
-  titleTemplate?: string;
-  bodyTemplate?: string;
-  include?: ExtractOptions;
-  concurrency?: number;
-  onProgress?: (current: number, total: number, title: string) => void;
-  onConflict?: (
-    item: Zotero.Item,
-    title: string,
-    mapping: SyncMappingEntry,
-    kind?: ConflictKind,
-  ) => Promise<ConflictResolution>;
-  signal?: AbortSignal;
-}
-
-function getDefaultExtractOptions(): ExtractOptions {
-  const read = (key: keyof ExtractOptions) => {
-    // prefs.js 中存储的键带 sync 前缀
-    const prefKey = `sync${key.charAt(0).toUpperCase()}${key.slice(1)}` as any;
-    const val = getPref(prefKey);
-    // 首次安装时偏好不存在，默认全部开启
-    return val === undefined ? true : Boolean(val);
-  };
-  return {
-    includeAbstract: read("includeAbstract"),
-    includeAttachments: read("includeAttachments"),
-    includeAnnotations: read("includeAnnotations"),
-    includeTags: read("includeTags"),
-    includeNotes: read("includeNotes"),
-  };
-}
-
-export type SyncErrorType = "network" | "mcp" | "image" | "other";
-
-export interface SyncResult {
-  success: boolean;
-  itemKey: string;
-  title: string;
-  noteId?: string;
-  noteUrl?: string;
-  noteModified?: string;
-  error?: string;
-  errorType?: SyncErrorType;
-  errorCode?: number | string;
-  /** WPS 分区 marker 块 id（本次写入后记录，随 recordSyncResult 落映射） */
-  wpsMarkerBlockId?: string;
-}
+// 协议类型与自写标记：定义已迁至 syncTypes / utils/selfSave，
+// 此处 re-export 保持既有 import 路径（hooks、ui、agentTools、测试）不变。
+export type {
+  ConflictResolution,
+  ConflictKind,
+  SyncOptions,
+  SyncErrorType,
+  TargetSyncResult,
+  SyncResult,
+} from "./syncTypes";
+export { markSelfSave, isSelfSave };
 
 /** WPS 分区 marker（语义 XML 段落）：短语与 Craft 端一致，标记前 = Zotero 区 */
 const WPS_MARKER_XML = `<p>✍️ ${PARTITION_PHRASE}（Zotero 同步不会覆盖此区域）</p>`;
@@ -185,22 +150,34 @@ async function syncNoteImages(
   }
 }
 
-// 操作互斥锁：同步 / 回流 / 轮询检测共用一个槽位，
+// 操作互斥锁：同步 / 回流 / 轮询检测 / 外部 API 共用一个槽位，
 // 防止并发写同一篇笔记或轮询读到同步中途的基准造成误报。
-let operationLock: string | null = null;
-
+// 状态机在 utils/operationLock.ts（纯函数，便于单测），此处仅做代理。
 export function beginOperation(kind: string): boolean {
-  if (operationLock) return false;
-  operationLock = kind;
-  return true;
+  return operationLock.begin(kind);
 }
 
 export function endOperation(): void {
-  operationLock = null;
+  operationLock.end();
 }
 
 export function currentOperation(): string | null {
-  return operationLock;
+  return operationLock.current();
+}
+
+/**
+ * 供外部 API（addon.api.syncItem）使用的带锁单条同步入口。
+ *
+ * 注意：绝不能给 syncItem 本体加锁——syncSelectedItems / agentTools /
+ * UI 重试路径都是在已持锁状态下调用它，内层再加锁会立即自锁。
+ */
+export async function syncItemWithLock(
+  item: Zotero.Item,
+  options?: SyncOptions,
+): Promise<SyncResult> {
+  return withOperationLock(operationLock, "api.syncItem", () =>
+    syncItem(item, options),
+  );
 }
 
 export function getClient(options?: SyncOptions): WpsMcpClient {
@@ -211,8 +188,11 @@ export function getClient(options?: SyncOptions): WpsMcpClient {
   const apiKey = options?.apiKey || config.apiKey;
 
   if (!apiKey) {
-    const label = interfaceType === "local" ? "本地 MCP Token" : "云端 API Key";
-    throw new Error(`未配置 WPS 笔记 ${label}，请在插件首选项中设置。`);
+    const label =
+      interfaceType === "local"
+        ? getString("err-auth-local")
+        : getString("err-auth-cloud");
+    throw new Error(getString("err-not-configured-wps", { args: { label } }));
   }
 
   return new WpsMcpClient({ interfaceType, endpoint, apiKey });
@@ -270,12 +250,6 @@ export function pickWpsSearchMatch(
     (dataTitle && available.find((c) => norm(c.title).includes(dataTitle))) ||
     undefined
   );
-}
-
-function checkCancelled(signal?: AbortSignal): void {
-  if (signal?.aborted) {
-    throw new Error("同步已取消");
-  }
 }
 
 export function classifyError(err: any): SyncErrorType {
@@ -374,7 +348,7 @@ export async function syncItem(
       success: false,
       itemKey: item.key,
       title: String(item.getField("title") || ""),
-      error: "该文献正在同步中，已跳过本次并发请求",
+      error: getString("err-item-busy"),
       errorType: "other",
     };
   }
@@ -386,22 +360,47 @@ export async function syncItem(
   }
 }
 
-/** 双目标结果聚合：全成功取首个结果；有失败则 success=false 并按目标名拼接错误 */
-function mergeSyncResults(
+/**
+ * 双目标结果聚合：
+ * - 无论成功失败都保留每个目标的独立结果（docId / URL / 错误明细）；
+ * - 兼容字段 noteId / noteUrl 取 WPS 结果（保持单目标与旧消费者行为不变）；
+ * - 任一目标失败则整体 success=false，并按目标名拼接错误。
+ */
+export function mergeSyncResults(
   results: SyncResult[],
   targets: ("wps" | "craft")[],
 ): SyncResult {
+  const targetResults: TargetSyncResult[] = results.map((r, i) => ({
+    target: targets[i],
+    success: r.success,
+    noteId: r.noteId,
+    noteUrl: r.noteUrl,
+    error: r.error,
+  }));
   const failedIdx = results
     .map((r, i) => (r.success ? -1 : i))
     .filter((i) => i >= 0);
-  if (!failedIdx.length) return results[0];
+  const wpsIdx = targets.indexOf("wps");
+  const primary = results[wpsIdx >= 0 ? wpsIdx : 0];
+  if (!failedIdx.length) {
+    return { ...primary, success: true, targetResults };
+  }
   const errText = failedIdx
-    .map(
-      (i) =>
-        `${targets[i] === "wps" ? "WPS" : "Craft"}：${results[i].error || "未知错误"}`,
+    .map((i) =>
+      getString("err-target-failed", {
+        args: {
+          target: targets[i] === "wps" ? "WPS" : "Craft",
+          error: results[i].error || getString("err-unknown"),
+        },
+      }),
     )
     .join("；");
-  return { ...results[failedIdx[0]], success: false, error: errText };
+  return {
+    ...results[failedIdx[0]],
+    success: false,
+    error: errText,
+    targetResults,
+  };
 }
 
 async function syncItemUnlocked(
@@ -437,6 +436,8 @@ async function syncItemWps(
     title: String(item.getField("title") || ""),
   };
   const itemModified = getItemModifiedTime(item);
+  // 在 try 外声明：末尾的 recordSyncResult 位于 try/catch 之后，仍需读它
+  let contentHash = "";
 
   try {
     const titleTemplate =
@@ -448,6 +449,9 @@ async function syncItemWps(
     const data = extractItemData(item, include);
     const title = buildNoteTitle(data, titleTemplate);
     const xml = buildNoteXml(data, bodyTemplate);
+    // 内容级基准：子笔记/批注修改不会 bump 父条目 dateModified，只有渲染正文
+    // 的指纹才能真正判断"本次有没有需要推送的变化"。
+    contentHash = computeContentHash(xml);
 
     result.title = data.title;
 
@@ -527,19 +531,21 @@ async function syncItemWps(
       }
     }
 
-    // 增量同步：文献未变更且上次同步成功，则直接跳过。
-    // 要求 noteModified 基准存在（与 Craft 侧对称）：老映射基准缺失时跳过会让
-    // 轮询永远无法检测该条（轮询 filter 要求基准），走一次完整同步补上基准后恢复
+    // 增量同步：渲染正文与上次推送一致且上次同步成功 → 零写入跳过。
+    // 用内容指纹而非 itemModified：子笔记/批注修改不 bump 父条目时间，旧判定
+    // 会把这类变更误判为"未变更"而永久漏推。仍要求 noteModified 基准存在：
+    // 老映射基准缺失时走一次完整同步补基准，否则 changePoller 会永远跳过该条。
     const incrementalSync =
       options?.incrementalSync ?? Boolean(getPref("incrementalSync"));
+    const wpsBaseHash = mappedEntry ? getWpsContentHash(mappedEntry) : "";
     if (
       incrementalSync &&
       mappedEntry?.lastSuccess &&
-      mappedEntry.itemModified &&
       mappedEntry.noteModified &&
-      mappedEntry.itemModified === itemModified
+      wpsBaseHash &&
+      wpsBaseHash === contentHash
     ) {
-      ztoolkit.log("Incremental sync: skip unchanged item", item.key);
+      ztoolkit.log("Content-hash WPS sync: skip unchanged render", item.key);
       result.success = true;
       result.noteId = mappedEntry.noteId;
       result.noteUrl = mappedEntry.noteUrl;
@@ -549,55 +555,23 @@ async function syncItemWps(
         noteId: mappedEntry.noteId,
         noteUrl: mappedEntry.noteUrl,
         itemModified,
+        wpsContentHash: wpsBaseHash,
       });
       // 补写 extra 冗余（老条目可能缺失）
       await writeNoteIdToExtra(item, mappedEntry.noteId!);
       return result;
     }
 
-    // 冲突检测：映射存在且 Zotero 侧文献已修改
+    // ── 三方冲突判定：上次推送内容 / 本次渲染 / 远端现状 ──────────────────
+    // 旧实现按 itemModified 与 update_time 各自独立判断，双端同时修改时会
+    // 连弹两次并最终静默覆盖。现在统一成一次决策，并显式产出 "both"。
     const promptOnConflict =
       options?.promptOnConflict ?? Boolean(getPref("promptOnConflict"));
-    if (
-      mappedEntry?.lastSuccess &&
-      mappedEntry.itemModified &&
-      mappedEntry.itemModified !== itemModified
-    ) {
-      if (promptOnConflict && options?.onConflict) {
-        const resolution = await options.onConflict(
-          item,
-          data.title,
-          mappedEntry,
-          "item",
-        );
-        if (resolution === "skip") {
-          result.success = true;
-          result.noteId = mappedEntry.noteId;
-          result.noteUrl = mappedEntry.noteUrl;
-          // skip 后对齐 itemModified（已知晓条目变更并选择跳过），
-          // 否则条目时间恒晚于基准，每次同步重复弹同一处冲突
-          recordSyncResult(item.key, {
-            success: true,
-            title: data.title,
-            noteId: mappedEntry.noteId,
-            noteUrl: mappedEntry.noteUrl,
-            itemModified,
-          });
-          return result;
-        }
-        if (resolution === "create-copy") {
-          noteId = undefined;
-          noteUrl = undefined;
-          mapped = undefined;
-          mappedEntry = undefined;
-        }
-      }
-    }
 
-    // WPS 端改动检测：上次同步后 WPS 笔记被手工修改（update_time 晚于记录的基准）。
-    // 分区就绪（wpsMarkerBlockId 存在）时跳过：marker 后的用户区手改是预期行为
-    // （分区同步本就保留），marker 前的 Zotero 区以 Zotero 为准——与 Craft
-    // 分区就绪跳过检测的语义对等。
+    // WPS 端改动信号：update_time 晚于记录基准。分区就绪时 marker 后的
+    // 用户区手改是预期行为（分区同步本就保留），不构成冲突。
+    let wpsModified = "";
+    let remoteChanged = false;
     if (
       mapped &&
       mappedEntry?.lastSuccess &&
@@ -606,11 +580,11 @@ async function syncItemWps(
     ) {
       try {
         const info = await client.getNoteInfo(mapped.noteId);
-        const wpsModified = String(info.updateTime || "");
-        if (
-          wpsModified &&
-          Number(wpsModified) > Number(mappedEntry.noteModified)
-        ) {
+        wpsModified = String(info.updateTime || "");
+        remoteChanged =
+          Boolean(wpsModified) &&
+          Number(wpsModified) > Number(mappedEntry.noteModified);
+        if (remoteChanged) {
           ztoolkit.log(
             "WPS-side modification detected",
             item.key,
@@ -618,42 +592,71 @@ async function syncItemWps(
             "->",
             wpsModified,
           );
-          if (promptOnConflict && options?.onConflict) {
-            const resolution = await options.onConflict(
-              item,
-              data.title,
-              mappedEntry,
-              "wps",
-            );
-            if (resolution === "skip") {
-              result.success = true;
-              result.noteId = mappedEntry.noteId;
-              result.noteUrl = mappedEntry.noteUrl;
-              // skip 后对齐 noteModified 到 WPS 端现状：不更新会让
-              // update_time 恒晚于基准，每次同步重复弹同一处冲突
-              recordSyncResult(item.key, {
-                success: true,
-                title: data.title,
-                noteId: mappedEntry.noteId,
-                noteUrl: mappedEntry.noteUrl,
-                itemModified,
-                noteModified: wpsModified,
-              });
-              return result;
-            }
-            if (resolution === "create-copy") {
-              noteId = undefined;
-              noteUrl = undefined;
-              mapped = undefined;
-              mappedEntry = undefined;
-            }
-          }
-          // overwrite（或未开启冲突提示）→ 覆盖 WPS 端继续
         }
       } catch (e) {
-        // 检测失败不阻断同步
+        // 检测失败不阻断同步，保守按「远端未变」处理
         ztoolkit.log("WPS-side modification check failed (non-fatal)", e);
       }
+    }
+
+    const verdict = classifySyncChange({
+      baseHash: wpsBaseHash,
+      localHash: contentHash,
+      remoteChanged,
+    });
+    // 老映射没有内容基准：退回 itemModified 判定，避免升级后把每条都
+    // 当成「本地已改」而弹一堆冲突；完整同步成功后即写入新基准。
+    const localChanged = verdict.hasBaseline
+      ? verdict.localChanged
+      : Boolean(
+          mappedEntry?.itemModified &&
+          mappedEntry.itemModified !== itemModified,
+        );
+    const conflictKind: ConflictKind | undefined =
+      localChanged && remoteChanged
+        ? "both"
+        : localChanged
+          ? "item"
+          : remoteChanged
+            ? "wps"
+            : undefined;
+
+    if (
+      conflictKind &&
+      mappedEntry?.lastSuccess &&
+      promptOnConflict &&
+      options?.onConflict
+    ) {
+      const resolution = await options.onConflict(
+        item,
+        data.title,
+        mappedEntry,
+        conflictKind,
+      );
+      if (resolution === "skip") {
+        result.success = true;
+        result.noteId = mappedEntry.noteId;
+        result.noteUrl = mappedEntry.noteUrl;
+        // 对齐已处理过的基准：itemModified 永远对齐；远端基准仅在本端确实
+        // 检测到改动时更新，避免用空值/过期值覆盖旧基准。
+        recordSyncResult(item.key, {
+          success: true,
+          title: data.title,
+          noteId: mappedEntry.noteId,
+          noteUrl: mappedEntry.noteUrl,
+          itemModified,
+          ...(remoteChanged ? { noteModified: wpsModified } : {}),
+          ...(verdict.hasBaseline ? { wpsContentHash: wpsBaseHash } : {}),
+        });
+        return result;
+      }
+      if (resolution === "create-copy") {
+        noteId = undefined;
+        noteUrl = undefined;
+        mapped = undefined;
+        mappedEntry = undefined;
+      }
+      // overwrite（或未开启冲突提示）→ 覆盖 WPS 端继续
     }
 
     if (mapped) {
@@ -718,7 +721,7 @@ async function syncItemWps(
 
     const firstBlockId = outline?.blocks?.[0]?.id;
     if (!firstBlockId) {
-      throw new Error("无法获取笔记初始 block_id");
+      throw new Error(getString("err-no-block-id"));
     }
 
     checkCancelled(options?.signal);
@@ -826,6 +829,8 @@ async function syncItemWps(
     itemModified,
     noteModified: result.noteModified,
     wpsMarkerBlockId: result.wpsMarkerBlockId,
+    // 只在成功且渲染成功时更新内容基准；失败必须保留旧基准，否则下次会误判"未变更"
+    wpsContentHash: result.success && contentHash ? contentHash : undefined,
     error: result.error,
     errorType: result.errorType,
     errorCode: result.errorCode,
@@ -835,38 +840,6 @@ async function syncItemWps(
 }
 
 const EXTRA_NOTE_ID_KEY = "ZWS-Note-Id";
-
-/**
- * 插件自身保存条目（写 extra 冗余）的时间戳记录。
- * saveTx 会触发 Notifier modify → 自动同步再排一轮全量同步，
- * 内容没变但白写一遍远端（双倍请求/限流压力）。hooks.onNotify
- * 在排程前用 isSelfSave 过滤掉这类自我触发；窗口期后自然失效，
- * 真实用户编辑不受影响（后续 modify 或手动同步仍会推送）。
- */
-const SELF_SAVE_WINDOW_MS = 10_000;
-const recentSelfSaves = new Map<string, number>();
-
-export function markSelfSave(itemKey: string): void {
-  recentSelfSaves.set(itemKey, Date.now());
-  // 防无界增长：超限时淘汰最早条目（Map 保插入序）。
-  // 用迭代器 done 判断空表——键可能是 undefined（调用方传入无 key 的
-  // mock 条目时），按 value!==undefined 判断会把"最旧键是 undefined"
-  // 误判为空表，导致淘汰永久卡死、集合无界增长
-  if (recentSelfSaves.size > 1000) {
-    const oldest = recentSelfSaves.keys().next();
-    if (!oldest.done) recentSelfSaves.delete(oldest.value);
-  }
-}
-
-export function isSelfSave(itemKey: string): boolean {
-  const ts = recentSelfSaves.get(itemKey);
-  if (ts === undefined) return false;
-  if (Date.now() - ts > SELF_SAVE_WINDOW_MS) {
-    recentSelfSaves.delete(itemKey);
-    return false;
-  }
-  return true;
-}
 
 /** 从条目 extra 字段读取冗余备份的 WPS noteId */
 export function readNoteIdFromExtra(item: Zotero.Item): string | undefined {
@@ -951,7 +924,7 @@ export async function syncSelectedItems(
   options?: SyncOptions,
 ): Promise<SyncResult[]> {
   if (!beginOperation("sync")) {
-    throw new Error("另一同步/回流操作正在进行，请稍后再试。");
+    throw new Error(getString("err-busy-lock"));
   }
   try {
     return await syncSelectedItemsLocked(options);
@@ -971,7 +944,7 @@ async function syncSelectedItemsLocked(
     items = getSelectedCollectionItems();
   }
   if (!items.length) {
-    throw new Error("请先在 Zotero 中选择至少一条文献条目或一个文件夹。");
+    throw new Error(getString("err-no-selection"));
   }
 
   const rawConcurrency =

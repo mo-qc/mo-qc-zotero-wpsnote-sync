@@ -44,3 +44,5 @@ jobs:
         uses: zotero-plugin-dev/workflows/setup-js@main
       - name: Run Unit Tests
         run: npm run test:unit
+      - name: Verify record.json fixture against upstream library.py
+        run: npm run test:contract

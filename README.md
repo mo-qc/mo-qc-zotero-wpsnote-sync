@@ -1,8 +1,8 @@
 # Zotero → WPS/Craft Notes Sync
 
-[![zotero target version](https://img.shields.io/badge/Zotero-7%2B-green?style=flat-square&logo=zotero&logoColor=CC2936)](https://www.zotero.org)
+[![zotero target version](https://img.shields.io/badge/Zotero-10%2B-green?style=flat-square&logo=zotero&logoColor=CC2936)](https://www.zotero.org)
 
-A Zotero 7+ plugin (verified on Zotero 10) that syncs literature items, notes, PDF links, and annotations to **WPS Notes** via the WPS MCP (Model Context Protocol) endpoint, with controlled two-way sync back into Zotero.
+A Zotero 10+ plugin that syncs literature items, notes, PDF links, and annotations to **WPS Notes** via the WPS MCP (Model Context Protocol) endpoint, with controlled two-way sync back into Zotero.
 
 [English](README.md) | [简体中文](doc/README-zhCN.md)
 
@@ -32,35 +32,43 @@ A Zotero 7+ plugin (verified on Zotero 10) that syncs literature items, notes, P
 
 ## Requirements
 
-- Zotero 7+ (developed and verified on Zotero 10)
-- Node.js LTS
-- A WPS Notes MCP API Key (cloud or local streamable_http endpoint)
+- Zotero 10+ (older 7.x code paths were removed; `strict_min_version` is `10.0`)
+- Node.js LTS (development / build only)
+- A WPS Notes MCP API key (cloud or local streamable_http endpoint) and/or a Craft API token
+- Optional: the llm-for-zotero plugin **3.9.22+** (AI analysis, and its MinerU Markdown for high-quality body text; verified against 3.9.22 on Zotero 10)
 
 ## Quick Start
 
-1. Install dependencies:
+### Install and configure
+
+1. Install dependencies and start the dev environment:
 
    ```sh
    npm install
-   ```
-
-2. Copy `.env.example` to `.env` and set the path to your Zotero binary and profile.
-
-   ```sh
    cp .env.example .env
-   ```
-
-3. Start the development server:
-
-   ```sh
    npm start
    ```
 
    This will build the plugin, launch Zotero, and watch files for hot reload.
 
-4. In Zotero, open the plugin preferences and enter your **WPS MCP API Key** and endpoint.
+2. Open **Edit → Preferences → Zotero → WPS/Craft Notes Sync → Process** and fill in
+   the WPS API key / endpoint and the Craft API link / token, then pick the sync
+   targets (WPS / Craft / both).
+3. Select items and use the **Literature Note** submenu in the right-click menu.
 
-5. Select one or more items and choose **"Sync to WPS Notes"** from the right-click menu.
+### Daily use: the four-stage lifecycle
+
+The plugin is organized around one goal — turning a paper into a maintainable
+structured note:
+
+| Stage    | Entry points                                        | What happens                                                                                        |
+| -------- | --------------------------------------------------- | --------------------------------------------------------------------------------------------------- |
+| ① Draft  | Generate / update note, Rebuild note, AI Analysis ▸ | Template rendering + annotation aggregation, pushed to the targets; optional AI analysis child note |
+| ② Refine | Keep editing in WPS / Craft                         | Notes are outsourced to WPS Notes / Craft documents                                                 |
+| ③ Align  | Pull back changes, Note Archive                     | Three-way conflict detection (Zotero / WPS / Craft) with incremental merge                          |
+| ④ Keep   | Material records to notes, MCP Server               | Material assets become [PaperMaterials] child notes; external agents use MCP                        |
+
+Right-click a collection to generate / update notes for all of its items at once.
 
 ## Build
 
@@ -73,30 +81,54 @@ The built XPI will be in `.scaffold/build/`.
 ## Test
 
 ```sh
-npm run test:unit
+npm run test:unit       # unit tests
+npm run test:contract   # upstream record contract + skill file consistency
 ```
 
 ## Configuration
 
 Open **Edit → Preferences → Zotero → WPS/Craft Notes Sync** in Zotero.
+The settings page follows the note lifecycle in four tabs:
 
-| Preference            | Description                                                         |
-| --------------------- | ------------------------------------------------------------------- |
-| MCP Endpoint          | WPS MCP endpoint, e.g. `https://ainote.kdocs.cn/mcp-svc/mcp`        |
-| API Key               | Your WPS MCP API key                                                |
-| Interface             | Cloud MCP or local streamable_http                                  |
-| Default Tags          | Tags to add to every synced note                                    |
-| Update existing notes | Update existing WPS notes instead of creating duplicates            |
-| Incremental sync      | Skip items that have not changed since last sync                    |
-| Prompt on conflict    | Ask how to handle changed items                                     |
-| Sync content switches | Include abstract, attachments, annotations, tags, child notes       |
-| Auto-sync tag         | Automatically sync items when this tag is added                     |
-| Auto-sync on modify   | Re-sync an item a few seconds after metadata/annotation edits       |
-| Sync concurrency      | Parallel workers for batch sync (recommended 1–5)                   |
-| WPS change poller     | Periodically check synced notes for WPS-side edits and prompt       |
-| MCP Server write      | Allow external MCP clients to call sync/pull tools (off by default) |
-| MCP Server token      | Optional access token required from MCP clients                     |
-| Title/Body templates  | Customize output using the template syntax below                    |
+### Draft (note content and AI)
+
+| Preference              | Description                                                        |
+| ----------------------- | ------------------------------------------------------------------ |
+| Sync content switches   | Abstract, attachments, PDF annotations, tags, child notes          |
+| Title / body templates  | Customize output using the template syntax below                   |
+| Reading preset          | Template preset (full, …)                                          |
+| Color semantic map      | Annotation colors → semantic tags                                  |
+| Analysis prompts        | Add / edit prompts, pick the default used by right-click quick run |
+| Open analysis workbench | Batch-tick papers, swap the prompt, watch per-paper progress       |
+
+### Process (targets and connections)
+
+| Preference             | Description                                |
+| ---------------------- | ------------------------------------------ |
+| Sync targets           | WPS Notes / Craft documents / both         |
+| MCP interface          | Cloud MCP or local streamable_http         |
+| Endpoint / key         | WPS MCP endpoint and API key / local token |
+| Craft API link / token | Craft access (token stored obfuscated)     |
+| Default tags           | Tags added to every synced note            |
+| Update existing notes  | Update instead of creating duplicates      |
+| Archive Craft by tag   | File Craft docs by the item's first tag    |
+
+### Align (incremental, conflicts, automation)
+
+| Preference           | Description                                                  |
+| -------------------- | ------------------------------------------------------------ |
+| Incremental sync     | Skip unchanged content via rendered-body hash                |
+| Prompt on conflict   | Ask on three-way conflicts (Zotero / remote / both)          |
+| Auto sync            | By tag / on modify / limited to selected libraries           |
+| Sync concurrency     | Parallel workers for batch sync (recommended 1–5)            |
+| Remote change poller | Detect WPS / Craft hand edits and prompt "Pull back changes" |
+
+### Keep (MCP exit)
+
+| Preference       | Description                                                   |
+| ---------------- | ------------------------------------------------------------- |
+| MCP Server write | Allow external MCP clients to call sync/pull (off by default) |
+| MCP Server token | Optional access token required from MCP clients               |
 
 ### Template Syntax
 
@@ -140,19 +172,21 @@ Common variables include `title`, `authors`, `yearOrDate`, `publicationTitle`, `
 └── zotero-plugin.config.ts
 ```
 
-## Paper Deconstruction Integration
+## AI Analysis
 
-This repo vendors the [paper-deconstruction](https://github.com/LunarXuan/paper-deconstruction) Agent Skill (MIT, unmodified) under [`vendor/paper-deconstruction-skills/`](./vendor/paper-deconstruction-skills/) — a methodology for reverse-engineering target-venue papers into a reusable writing-material library (structure / logic / language / detail layers).
+Turn a paper into a Markdown note through llm-for-zotero, and push the note to WPS / Craft.
 
-How the two fit together:
+How it works:
 
-- **Native skill registration**: the plugin ships the skill in its canonical layout and registers it into [llm-for-zotero](https://github.com/yilewang/llm-for-zotero)'s skill system (`llmforzotero.skills.dir`, `*.skill.md`), so the in-Zotero agent can `load_skill('paper-deconstruction')` directly. Manage it from the plugin settings → **AI Deconstruction** tab (one-click install / status self-check / material-library directory). First use auto-installs with zero configuration.
-- **One-click deconstruction**: right-click an item → _Deconstruct with LLM (llm-for-zotero)_ runs the full skill pipeline in llm-for-zotero's native standalone window (real-time progress stream), with a background `runTurn` fallback; the report is written back as a `[PaperNote]` child note via `note_write`.
-- **Data bridge (this plugin → skill)**: the plugin's local MCP endpoint (`http://127.0.0.1:23119/wpsnote/mcp`) exposes read-only tools for the skill to locate papers and fetch full context (metadata, annotations, child notes, tags, PDF paths) in-process — no SQLite lock risk, no missing annotations. Tools: `zotero_find_papers`, `zotero_get_paper_context`. The skill's own `scripts/zotero_local.py` remains as a fallback when the plugin is not installed.
-- **Context menu**: right-click an item → _Copy paper-deconstruction prompt_ to copy a ready-made prompt (title / DOI / `zotero://` link) you can paste into any Agent (XiaoAi, Claude Code, Codex) to start a deconstruction.
-- **Output flow-back**: the child note syncs with the existing pipeline — the report lands in WPS Notes / Craft alongside your annotations.
+- **Analysis prompts you control**: Preferences → AI Analysis keeps a list of prompts (or skill text). Each entry is "tell the AI how to handle this paper" — pick **single-call** mode to send the body and the prompt to your llm-for-zotero model in one shot, or **agent** mode to hand the task to its `runTurn` when the job needs to read figures or run scripts. The first run seeds four presets (writing-craft breakdown, Chinese abstract, review comments, deep run); edit them, pick a different default, or replace them entirely.
 
-The vendored skill is read-only; upstream updates are synced by overwriting `vendor/`. Its own license applies to `vendor/` (see [`vendor/paper-deconstruction-LICENSE`](./vendor/paper-deconstruction-LICENSE)).
+- **Body text first from MinerU Markdown**: the plugin reads llm-for-zotero's own artifact — `{data dir}/llm-for-zotero-mineru/{attachment id}/full.md` → the `[LLM for Zotero] MinerU cache ….zip` child attachment → PDF text via Zotero's PDF worker → the abstract. When no Markdown exists it quietly queues the PDF in llm-for-zotero's auto-parse queue, so the next run picks up Markdown without anyone waiting on a progress bar.
+
+- **Two entry points**: right-click an item → _AI Analyze This Paper_ runs the default prompt on the spot. For batches, or to swap the prompt for one run, open the **AI Analysis Workbench** (Preferences → AI Analysis → Open workbench, or the same submenu): tick papers, pick a prompt, hit Run, and watch per-paper progress with a stop button.
+
+- **Output as a child note**: the result is written as one `AI Analysis` child note per paper, updated in place on re-runs, then handed to the existing sync chain so it lands in WPS Notes / Craft alongside your annotations.
+
+- **Model config stays in llm-for-zotero**: single-call mode reads the model you already configured there (provider groups / last used), so switching models happens in one place.
 
 ## Acknowledgments
 
@@ -161,7 +195,6 @@ This plugin is built on top of the [Zotero Plugin Template](https://github.com/w
 - [zotero-plugin-toolkit](https://github.com/windingwind/zotero-plugin-toolkit)
 - [zotero-plugin-scaffold](https://github.com/northword/zotero-plugin-scaffold)
 - [zotero-types](https://github.com/windingwind/zotero-types)
-- [paper-deconstruction](https://github.com/LunarXuan/paper-deconstruction) by [LunarXuan](https://github.com/LunarXuan) (vendored under `vendor/`, MIT)
 
 ## License
 

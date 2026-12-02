@@ -1,8 +1,8 @@
 # Zotero → WPS/Craft 笔记同步
 
-[![zotero target version](https://img.shields.io/badge/Zotero-7%2B-green?style=flat-square&logo=zotero&logoColor=CC2936)](https://www.zotero.org)
+[![zotero target version](https://img.shields.io/badge/Zotero-10%2B-green?style=flat-square&logo=zotero&logoColor=CC2936)](https://www.zotero.org)
 
-一个 Zotero 7+ 插件（已在 Zotero 10 上验证），通过 WPS MCP（Model Context Protocol）接口将文献条目、子笔记、PDF 链接和批注同步到 **WPS 笔记**，并支持受控双向回流。
+一个 Zotero 10+ 插件，通过 WPS MCP（Model Context Protocol）接口将文献条目、子笔记、PDF 链接和批注同步到 **WPS 笔记**，并支持受控双向回流。
 
 [English](../README.md) | [简体中文](./README-zhCN.md)
 
@@ -27,40 +27,46 @@
 - **自动同步触发**：按标签自动同步；元数据/批注/子笔记修改后数秒内自动重新同步（AI 工具写入的子笔记改动也能触发）。
 - **并发控制**：批量同步支持可配置并发数，避免触发 WPS 限流。
 - **MCP Server 对外端点**：插件在本机 `http://127.0.0.1:23119/wpsnote/mcp`（Streamable HTTP）提供 MCP 端点，供 Claude、llm-for-zotero 等外部 AI 客户端读取同步状态、检出 WPS 改动，并在设置中显式开启后触发同步/回流。写工具默认关闭，可选配访问令牌。
-- **AI 对话式同步**：向 llm-for-zotero 注册 `wps_sync_status`、`wps_poll_changes`、`wps_sync_item`、`wps_pull_note` 四个 agent 工具，可在对话中让 AI 代为同步或回流（写操作需聊天内确认卡）。
+- **AI 对话式同步**：向 llm-for-zotero 注册 `wps_sync_status`、`wps_poll_changes`、`wps_sync_item`、`wps_pull_note` 四个 agent 工具，可在对话中让 AI 代为同步或回流（写操作需聊天内确认卡）。注册以对方 `listTools()` 为准并自动对账补注册。
 - **Better Notes 笔记链接转换**：子笔记中的 Better Notes `zotero://note/u/<KEY>/` 链接自动改写为目标笔记的 WPS 可点击链接；未同步或死链降级为纯文本。
 
 ## 环境要求
 
 - Zotero 7+（开发与验证环境为 Zotero 10）
-- Node.js LTS
-- WPS 笔记 MCP API Key（云端或本地 streamable_http 端点）
+- Node.js LTS（仅开发 / 构建需要）
+- WPS 笔记 MCP API Key（云端或本地 streamable_http 端点）和/或 Craft API Token
+- 可选：llm-for-zotero 插件 **3.9.22+**（AI 分析，以及它转出的 MinerU Markdown 作为高质量正文；已在 Zotero 10 + 3.9.22 上验证）
 
 ## 快速开始
 
-1. 安装依赖：
+### 安装与配置
+
+1. 安装依赖并启动开发环境：
 
    ```sh
    npm install
-   ```
-
-2. 复制环境变量文件并配置 Zotero 路径：
-
-   ```sh
    cp .env.example .env
-   ```
-
-3. 启动开发服务器：
-
-   ```sh
    npm start
    ```
 
    该命令会自动构建插件、启动 Zotero 并开启热重载。
 
-4. 在 Zotero 插件首选项中填入 **WPS MCP API Key** 和端点。
+2. 在 **编辑 → 首选项 → Zotero → WPS/Craft 笔记同步 → 加工** 标签页填入
+   WPS API Key / 端点、Craft API Link / Token，并勾选同步目标（WPS / Craft / 双目标）。
+3. 选中条目，右键 **文献笔记** 子菜单即可开始。
 
-5. 选中一个或多个条目，右键选择 **"同步到 WPS 笔记"**。
+### 日常使用：四阶段生命周期
+
+插件围绕「把一篇文献变成一份可持续维护的结构化笔记」组织菜单与设置：
+
+| 阶段   | 入口                                     | 说明                                                                        |
+| ------ | ---------------------------------------- | --------------------------------------------------------------------------- |
+| ① 成稿 | 生成 / 更新笔记、强制重建笔记、AI 分析 ▸ | 模板渲染 + 批注聚合生成结构化笔记并推送；AI 分析产出「AI 分析」子笔记并推送 |
+| ② 加工 | 在 WPS / Craft 中继续编辑                | 笔记外派到 WPS 笔记 / Craft 文档续写                                        |
+| ③ 对齐 | 取回修改、笔记档案                       | Zotero / WPS / Craft 三方冲突检测与增量合并；档案窗口一览成稿与对齐状态     |
+| ④ 开放 | MCP Server                               | 外部 Agent 经 MCP 读写笔记                                                  |
+
+文件夹右键可批量生成 / 更新该文件夹下全部条目的笔记。
 
 ## 构建
 
@@ -73,30 +79,55 @@ npm run build
 ## 测试
 
 ```sh
-npm run test:unit
+npm run test:unit       # 单元测试
+npm run test:contract   # 上游 record 契约与 skill 文件一致性
 ```
 
 ## 配置说明
 
-在 Zotero 中打开 **编辑 → 首选项 → Zotero → WPS/Craft 笔记同步**。
+在 Zotero 中打开 **编辑 → 首选项 → Zotero → WPS/Craft 笔记同步**，
+设置页按笔记生命周期分为四个标签页：
 
-| 首选项            | 说明                                                     |
-| ----------------- | -------------------------------------------------------- |
-| MCP 端点          | WPS MCP 端点，例如 `https://ainote.kdocs.cn/mcp-svc/mcp` |
-| API Key           | WPS MCP API 密钥                                         |
-| 接口类型          | 云端 MCP 或本地 streamable_http                          |
-| 默认标签          | 每次同步时附加的标签                                     |
-| 更新已存在的笔记  | 更新已有 WPS 笔记，而非创建新笔记                        |
-| 增量同步          | 跳过自上次同步以来未变化的条目                           |
-| 冲突时提示        | 条目变更时询问处理方式                                   |
-| 同步内容开关      | 摘要、附件、PDF 批注、标签、子笔记                       |
-| 自动同步标签      | 添加该标签后自动同步                                     |
-| 修改时自动同步    | 元数据/批注变更后数秒内自动重新同步                      |
-| 同步并发数        | 批量同步并行数（建议 1–5）                               |
-| WPS 改动轮询      | 定期检查已同步笔记的 WPS 端改动并提醒                    |
-| MCP Server 写操作 | 允许外部 MCP 客户端调用同步/回流工具（默认关闭）         |
-| MCP Server 令牌   | 可选：要求 MCP 客户端携带的访问令牌                      |
-| 标题/正文模板     | 使用模板语法自定义输出格式                               |
+### 成稿（笔记内容与 AI）
+
+| 首选项          | 说明                                    |
+| --------------- | --------------------------------------- |
+| 同步内容开关    | 摘要、附件、PDF 批注、标签、子笔记      |
+| 标题 / 正文模板 | 使用模板语法自定义输出格式              |
+| 阅读批注预设    | 模板预设（full 等）                     |
+| 颜色语义映射    | 批注颜色 → 语义标签                     |
+| 分析指令        | 新增 / 编辑指令，指定右键快捷用的默认项 |
+| 打开分析工作台  | 批量勾选论文、临时换指令、逐篇看进度    |
+
+### 加工（同步目标与连接）
+
+| 首选项                 | 说明                                |
+| ---------------------- | ----------------------------------- |
+| 同步目标               | WPS 笔记 / Craft 文档 / 双目标      |
+| MCP 接口类型           | 云端 MCP 或本地 streamable_http     |
+| 端点 / 密钥            | WPS MCP 端点与 API Key / 本地 Token |
+| Craft API Link / Token | Craft 接入（Token 加密存储）        |
+| 默认标签               | 每次同步时附加的标签                |
+| 更新已存在的笔记       | 更新已有笔记，而非创建新笔记        |
+| Craft 按标签归档       | 按条目首标签归档到 Craft 文件夹     |
+
+### 对齐（增量、冲突与自动同步）
+
+| 首选项       | 说明                                        |
+| ------------ | ------------------------------------------- |
+| 增量同步     | 以渲染正文 hash 跳过未变化内容              |
+| 冲突时提示   | Zotero / 远端 / 双端三方冲突时询问处理方式  |
+| 自动同步     | 标签触发 / 修改触发 / 限定文献库            |
+| 同步并发数   | 批量同步并行数（建议 1–5）                  |
+| 远端改动轮询 | 定期检测 WPS / Craft 手改并提醒「取回修改」 |
+
+### 开放（MCP 出口）
+
+| 首选项 | 说明 |
+| ------ | ---- |
+
+| MCP Server 写操作 | 允许外部 MCP 客户端调用同步 / 回流工具（默认关闭） |
+| MCP Server 令牌 | 可选：要求 MCP 客户端携带的访问令牌 |
 
 ### 模板语法
 
@@ -138,6 +169,22 @@ npm run test:unit
 ├── typings/            # TypeScript 类型声明
 └── zotero-plugin.config.ts
 ```
+
+## AI 分析
+
+把论文交给 llm-for-zotero 分析，产出 Markdown 笔记并同步到 WPS / Craft。
+
+工作机制：
+
+- **分析指令由你维护**：设置 → AI 分析里维护一份指令（prompt 或 skill 文本）。每条指令就是一句「告诉 AI 该怎么处理这篇论文」——**单轮**模式把正文和指令一次性发给你在 llm-for-zotero 里配好的模型；**Agent** 模式交给它的 `runTurn`，适合要读原图、跑脚本的任务。首次启动预置四条（写作方法拆解 / 中文摘要 + 要点 / 审稿意见式挑问题 / 深度拆解），可随意改内容、换默认项，或全部删掉自己写。
+
+- **正文优先取 MinerU Markdown**：按 llm-for-zotero 自己的读取顺序取正文——`{数据目录}/llm-for-zotero-mineru/{附件 ID}/full.md` → 条目里的 `[LLM for Zotero] MinerU cache ….zip` 子附件 → Zotero PDF 解析器抽文本 → 条目摘要。取不到 Markdown 时会顺手把这篇 PDF 排进对方的自动解析队列，**不阻塞等待**——下一次分析就有 Markdown 了，谁也不用对着进度条发呆。
+
+- **两个入口**：右键条目 → _AI 分析此论文_，用★默认指令跑单篇。要批量、或临时换一条指令，就打开**分析工作台**（设置 → AI 分析 → 打开分析工作台，或同一个子菜单）：勾选论文、挑指令、点开始，逐篇看进度，随时可停。
+
+- **产出一条子笔记**：结果写成每篇一条「AI 分析」子笔记，重复分析时原地更新而不是堆积；写完交给现有同步链，和批注一起落到 WPS 笔记 / Craft。
+
+- **模型配置只在 llm-for-zotero**：单轮模式直接读你在那边配好的模型（provider groups / last used），换模型只改一处。
 
 ## 致谢
 

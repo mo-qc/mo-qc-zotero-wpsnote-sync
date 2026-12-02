@@ -17,6 +17,7 @@ import { pollOnce } from "./changePoller";
 import { pullFromWps } from "./ui";
 import { getPref } from "../utils/prefs";
 import { extractItemData } from "./zoteroItem";
+import { missingToolNames } from "../utils/toolRegistry";
 
 export interface ToolDef {
   spec: {
@@ -384,179 +385,7 @@ function isPaperCandidate(item: Zotero.Item): boolean {
   });
 }
 
-const findPapersTool: ToolDef = {
-  spec: {
-    name: "zotero_find_papers",
-    description:
-      "在本地 Zotero 库中定位可拆解的论文候选（paper-deconstruction 数据桥）。三种模式任选其一：selector 按题名/DOI/8位key/zotero://链接精确查找；collection 按集合层级路径（如 多智能体/医疗，自动递归子集合并去重）；all=true 列全库。返回与 zotero_local.py 对齐的候选清单（含 PDF 状态/批注数/笔记数）。只读。",
-    inputSchema: {
-      type: "object",
-      properties: {
-        selector: {
-          type: "string",
-          description:
-            "论文选择器：完整或部分题名、DOI、8 位条目/附件 key、zotero://select 或 zotero://open-pdf 链接",
-        },
-        collection: {
-          type: "string",
-          description:
-            "集合选择器：集合名称或层级路径（父/子），自动包含子集合",
-        },
-        all: {
-          type: "boolean",
-          description: "true 时列出全库候选（selector 与 collection 优先）",
-        },
-        limit: {
-          type: "integer",
-          description: "返回条数上限，默认 50，最大 200",
-        },
-      },
-    },
-    executionClass: "read",
-    workCategory: "retrieval",
-  },
-  validate: (args) => {
-    const rec = (args || {}) as Record<string, unknown>;
-    if (rec.selector === undefined && rec.collection === undefined && !rec.all)
-      return fail("one of selector / collection / all=true is required");
-    if (rec.selector !== undefined && typeof rec.selector !== "string")
-      return fail("selector must be a string");
-    if (rec.collection !== undefined && typeof rec.collection !== "string")
-      return fail("collection must be a string");
-    const limit =
-      rec.limit === undefined ? 50 : Math.floor(Number(rec.limit) || 0);
-    if (limit < 1 || limit > 200) return fail("limit must be 1-200");
-    return ok({
-      selector:
-        typeof rec.selector === "string" ? rec.selector.trim() : undefined,
-      collection:
-        typeof rec.collection === "string" ? rec.collection.trim() : undefined,
-      all: Boolean(rec.all),
-      limit,
-    });
-  },
-  execute: async (input: {
-    selector?: string;
-    collection?: string;
-    all?: boolean;
-    limit: number;
-  }) => {
-    const libraryID = Zotero.Libraries.userLibraryID;
-    let items: Zotero.Item[] = [];
-    let ambiguity: string[] | undefined;
-
-    if (input.selector) {
-      items = await searchBySelector(libraryID, input.selector);
-    } else if (input.collection) {
-      const cols = findCollections(libraryID, input.collection);
-      if (cols.length > 1) {
-        ambiguity = cols.map((c) => `${collectionPath(c)}（key ${c.key}）`);
-      }
-      const ids = new Set<number>();
-      for (const c of cols.slice(0, 1)) collectCollectionItemIds(c, ids);
-      items = Zotero.Items.get(Array.from(ids)) as Zotero.Item[];
-    } else if (input.all) {
-      items = (await Zotero.Items.getAll(
-        libraryID,
-        false,
-        true,
-      )) as Zotero.Item[];
-    }
-
-    const candidates = items.filter(isPaperCandidate).slice(0, input.limit);
-    const list = [];
-    for (const item of candidates) {
-      const { status, pdfCount } = await pdfStatus(item);
-      const tags = (item.getTags?.() || []).map((t: any) => t.tag || t);
-      const noteCount = (item.getNotes?.() || []).length;
-      list.push({
-        key: item.key,
-        title: String(item.getField("title") || ""),
-        itemType: itemTypeKey(item),
-        doi: String(item.getField("DOI") || "") || undefined,
-        year:
-          String(item.getField("year") || item.getField("date") || "") ||
-          undefined,
-        publicationTitle:
-          String(item.getField("publicationTitle") || "") || undefined,
-        status,
-        pdfCount,
-        annotationCount: countPdfAnnotations(item),
-        noteCount,
-        tags,
-        zoteroLink: selectLink(item),
-      });
-    }
-
-    return {
-      matchCount: list.length,
-      truncated: items.filter(isPaperCandidate).length > input.limit,
-      ambiguity,
-      items: list,
-    };
-  },
-};
-
-const paperContextTool: ToolDef = {
-  spec: {
-    name: "zotero_get_paper_context",
-    description:
-      "取单篇论文的完整拆解上下文（paper-deconstruction 数据桥）：书目元数据、摘要、全部 PDF 批注（高亮原文/批注文本/颜色/页码）、子笔记、标签、PDF 绝对路径与 zotero:// 回链。这是 zotero_local.py（SQLite 直读）拿不到的批注语义层。只读。",
-    inputSchema: {
-      type: "object",
-      required: ["key"],
-      properties: {
-        key: {
-          type: "string",
-          description:
-            "Zotero 条目 8 位 key（zotero_find_papers 返回，或信息栏可见）",
-        },
-      },
-    },
-    executionClass: "read",
-    workCategory: "retrieval",
-  },
-  validate: (args) => {
-    const rec = (args || {}) as Record<string, unknown>;
-    const key = String(rec.key || "").trim();
-    if (!key) return fail("key is required");
-    return ok({ key });
-  },
-  execute: async (input: { key: string }) => {
-    const item = Zotero.Items.getByLibraryAndKey(
-      Zotero.Libraries.userLibraryID,
-      input.key,
-    );
-    if (!item) return { found: false, key: input.key };
-    const data = extractItemData(item, {
-      includeAbstract: true,
-      includeAttachments: true,
-      includeAnnotations: true,
-      includeTags: true,
-      includeNotes: true,
-    });
-    const pdfPaths = data.attachments
-      .filter((a: { isPDF?: boolean; path?: string }) => a.isPDF && a.path)
-      .map((a: { path?: string }) => String(a.path));
-    const { status } = await pdfStatus(item);
-    return {
-      found: true,
-      pdfStatus: status,
-      pdfPaths,
-      zoteroLink: data.zoteroLink || selectLink(item),
-      ...data,
-    };
-  },
-};
-
-export const TOOL_DEFS: ToolDef[] = [
-  statusTool,
-  pollTool,
-  syncTool,
-  pullTool,
-  findPapersTool,
-  paperContextTool,
-];
+export const TOOL_DEFS: ToolDef[] = [statusTool, pollTool, syncTool, pullTool];
 
 /** 统一执行入口：MCP tools/call 与 agent 工具共用。 */
 export async function executeTool(
@@ -594,8 +423,33 @@ export async function executeTool(
 
 // ── llm-for-zotero 注册 ────────────────────────────────────────────────────────
 
-const REGISTERED_NAMES: string[] = [];
-let waitTimer: ReturnType<typeof setInterval> | null = null;
+/**
+ * 注册成功与否以对方 `listTools()` 是否真的包含工具名为准。
+ *
+ * 3.9.22 实测：`Zotero.LLMForZotero` 对象在启动早期就存在，但 agent 子系统
+ * 尚未初始化时 `registerTool` 会抛 "Agent subsystem is not initialized"。
+ * 旧实现只要对象存在就停止重试，且重试上限 60s，导致本插件六个工具
+ * 在真机上完全缺席（AI 深化的数据桥因此失效）。另外对方插件重载会清空
+ * 注册表，必须周期性对账补注册。
+ */
+const REGISTERED_NAMES = new Set<string>();
+/** 连续注册失败次数；达到上限后不再重试该工具（避免死循环打日志）。 */
+const REGISTER_FAILURES = new Map<string, number>();
+const MAX_REGISTER_FAILURES = 6;
+
+/** 启动阶段的重试节奏：前 60s 每 2s，之后每 15s，10 分钟后每 5min 看一眼。 */
+const RETRY_FAST_MS = 2000;
+const RETRY_FAST_TRIES = 30;
+const RETRY_SLOW_MS = 15000;
+const RETRY_SLOW_TRIES = 40;
+const RETRY_IDLE_MS = 300000;
+/** 全部注册完成后，定期确认对方注册表仍包含本插件工具（对方可能重载）。 */
+const RECONCILE_MS = 60000;
+
+let retryTimer: ReturnType<typeof setTimeout> | null = null;
+let reconcileTimer: ReturnType<typeof setInterval> | null = null;
+let retryAttempts = 0;
+let disposed = false;
 
 function getAgentApi(): any | null {
   const inst = (Zotero as any).LLMForZotero;
@@ -603,9 +457,17 @@ function getAgentApi(): any | null {
   return api && typeof api.registerTool === "function" ? api : null;
 }
 
-function registerAll(api: any): void {
+function expectedToolNames(): string[] {
+  return TOOL_DEFS.map((def) => def.spec.name).filter(
+    (name) => (REGISTER_FAILURES.get(name) || 0) < MAX_REGISTER_FAILURES,
+  );
+}
+
+function registerDefs(api: any, names: readonly string[]): number {
+  let registered = 0;
   for (const def of TOOL_DEFS) {
-    if (REGISTERED_NAMES.includes(def.spec.name)) continue;
+    const name = def.spec.name;
+    if (!names.includes(name)) continue;
     try {
       api.registerTool({
         spec: def.spec,
@@ -615,45 +477,123 @@ function registerAll(api: any): void {
           : undefined,
         execute: async (input: any) => def.execute(input),
       });
-      REGISTERED_NAMES.push(def.spec.name);
-      ztoolkit.log("Agent tool registered", def.spec.name);
+      REGISTERED_NAMES.add(name);
+      REGISTER_FAILURES.delete(name);
+      registered++;
     } catch (e: any) {
-      // external_effect 类被拒或 schema 变更时记录，不阻断其余工具
+      const failures = (REGISTER_FAILURES.get(name) || 0) + 1;
+      REGISTER_FAILURES.set(name, failures);
       ztoolkit.log(
         "Agent tool registration failed",
-        def.spec.name,
+        name,
+        `${failures}/${MAX_REGISTER_FAILURES}`,
         e?.message || String(e),
       );
     }
+  }
+  if (registered) ztoolkit.log("Agent tools registered", registered);
+  return registered;
+}
+
+/** 读对方工具表；读不到时返回 null，调用方按"全部缺失"处理并尝试注册。 */
+async function listMissing(
+  api: any,
+  names: readonly string[],
+): Promise<string[]> {
+  try {
+    const listed = await api.listTools();
+    return missingToolNames(listed, names);
+  } catch (e) {
+    ztoolkit.log("Agent tool listTools failed, will try registering", e);
+    return [...names];
+  }
+}
+
+function clearRetry(): void {
+  if (retryTimer) {
+    clearTimeout(retryTimer);
+    retryTimer = null;
+  }
+}
+
+function scheduleRetry(delay: number): void {
+  if (disposed) return;
+  clearRetry();
+  retryTimer = setTimeout(() => {
+    retryTimer = null;
+    void tick();
+  }, delay);
+}
+
+async function tick(): Promise<void> {
+  if (disposed) return;
+  const api = getAgentApi();
+  const names = expectedToolNames();
+  if (api && names.length) {
+    const missing = await listMissing(api, names);
+    if (!missing.length) {
+      startReconcile();
+      return;
+    }
+    registerDefs(api, missing);
+    const after = await listMissing(api, names);
+    if (!after.length) {
+      startReconcile();
+      return;
+    }
+  }
+  retryAttempts++;
+  scheduleRetry(
+    retryAttempts <= RETRY_FAST_TRIES
+      ? RETRY_FAST_MS
+      : retryAttempts <= RETRY_FAST_TRIES + RETRY_SLOW_TRIES
+        ? RETRY_SLOW_MS
+        : RETRY_IDLE_MS,
+  );
+}
+
+function startReconcile(): void {
+  clearRetry();
+  if (disposed || reconcileTimer) return;
+  reconcileTimer = setInterval(() => {
+    void (async () => {
+      const api = getAgentApi();
+      if (!api) return;
+      const names = expectedToolNames();
+      if (!names.length) return;
+      const missing = await listMissing(api, names);
+      if (missing.length) {
+        registerDefs(api, missing);
+        const after = await listMissing(api, names);
+        // 对方重载后注册表被清空：补注册仍失败则回到重试节奏
+        if (after.length) {
+          stopReconcile();
+          retryAttempts = RETRY_FAST_TRIES;
+          scheduleRetry(RETRY_SLOW_MS);
+        }
+      }
+    })();
+  }, RECONCILE_MS);
+}
+
+function stopReconcile(): void {
+  if (reconcileTimer) {
+    clearInterval(reconcileTimer);
+    reconcileTimer = null;
   }
 }
 
 /** 等待 llm-for-zotero 就绪后注册（对方可能晚于本插件启动）。 */
 export function registerAgentTools(): void {
-  if (waitTimer) return;
-  let attempts = 0;
-  const tryRegister = () => {
-    const api = getAgentApi();
-    if (api) {
-      stopWait();
-      registerAll(api);
-      return;
-    }
-    if (++attempts > 30) stopWait(); // 60s 后放弃，对方未安装/未启用
-  };
-  waitTimer = setInterval(tryRegister, 2000);
-  tryRegister();
-}
-
-function stopWait(): void {
-  if (waitTimer) {
-    clearInterval(waitTimer);
-    waitTimer = null;
-  }
+  if (disposed) disposed = false;
+  if (retryTimer || reconcileTimer) return;
+  void tick();
 }
 
 export function unregisterAgentTools(): void {
-  stopWait();
+  disposed = true;
+  clearRetry();
+  stopReconcile();
   const api = getAgentApi();
   if (api && typeof api.unregisterTool === "function") {
     for (const name of REGISTERED_NAMES) {
@@ -664,5 +604,7 @@ export function unregisterAgentTools(): void {
       }
     }
   }
-  REGISTERED_NAMES.length = 0;
+  REGISTERED_NAMES.clear();
+  REGISTER_FAILURES.clear();
+  retryAttempts = 0;
 }

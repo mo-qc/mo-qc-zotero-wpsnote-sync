@@ -29,6 +29,8 @@
     "release": "node scripts/bump-version.mjs && zotero-plugin release",
     "test": "zotero-plugin test",
     "test:unit": "tsx node_modules/mocha/bin/mocha.js test/*.test.ts",
+    "test:contract": "node scripts/check-skill-contract.mjs",
+    "sync:skill": "node scripts/sync-paper-skill.mjs --prune",
     "update-deps": "npm update --save"
   },
   "dependencies": {

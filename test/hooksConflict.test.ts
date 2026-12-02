@@ -1,4 +1,5 @@
 import { expect } from "chai";
+import { config } from "../package.json";
 
 const storage: Record<string, any> = {};
 
@@ -41,6 +42,17 @@ const notifyLog: { text?: string; type?: string }[] = [];
   },
 };
 
+/**
+ * 通知文案已改为走 ftl（getString）。单测环境没有真的 Localization，
+ * 用共享假 locale（解析真实 zh-CN ftl 做 { $var } 插值），以便断言
+ * target / title 参数确实传到位且与 ftl 文案一致。
+ */
+import { installFakeLocale } from "./localeHelper";
+
+function mockLocale(): void {
+  installFakeLocale();
+}
+
 describe("hooks autoSyncConflictPolicy / 自动同步冲突策略", function () {
   let autoSyncConflictPolicy: any;
 
@@ -66,6 +78,7 @@ describe("hooks autoSyncConflictPolicy / 自动同步冲突策略", function () 
 
   beforeEach(function () {
     notifyLog.length = 0;
+    mockLocale();
     // 防再次被并行加载的其他套件覆盖
     if (typeof (globalThis as any).ztoolkit?.ProgressWindow !== "function") {
       (globalThis as any).ztoolkit = {
@@ -106,6 +119,13 @@ describe("hooks autoSyncConflictPolicy / 自动同步冲突策略", function () 
     expect(autoSyncConflictPolicy("craft", "某文献标题")).to.equal("skip");
     expect(notifyLog.length).to.equal(1);
     expect(notifyLog[0].text).to.include("Craft");
+  });
+
+  it("kind=both（双端同时改）：跳过并提示避免覆盖", function () {
+    expect(autoSyncConflictPolicy("both", "某文献标题")).to.equal("skip");
+    expect(notifyLog.length).to.equal(1);
+    expect(notifyLog[0].text).to.include("同时修改");
+    expect(notifyLog[0].text).to.include("避免覆盖");
   });
 
   it("超长标题被截断到 40 字符内（不撑爆通知条）", function () {

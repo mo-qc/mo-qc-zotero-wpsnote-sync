@@ -2,23 +2,24 @@
  * Zotero → Craft 文档同步（syncTarget=craft 时的执行路径）。
  *
  * Craft 特性驱动的同步方案：
- * - 内容以 Markdown 全量替换（fetch children → delete → insert），无 WPS 式块级增量
+ * - 内容以 Markdown 写入（fetch children → delete → insert）；块级 diff 先生成
+ *   最小 PUT 增量计划，命中率过低时回退全量替换（与 WPS 端分区替换策略不同）
  * - 标题搜索兜底召回已存在文档（GET /documents/search）
  * - 429 限流由 CraftClient 统一退避；空间级预算 100 req/60s
  * - 映射 craftDocId + extra 冗余 ZWS-Craft-Id 双保险
  */
 
-import type { SyncOptions, SyncResult, ConflictKind } from "./syncEngine";
-import { markSelfSave } from "./syncEngine";
-import {
-  extractItemData,
-  getItemModifiedTime,
-  type ExtractOptions,
-} from "./zoteroItem";
+import type { SyncOptions, SyncResult, ConflictKind } from "./syncTypes";
+import { markSelfSave } from "../utils/selfSave";
+import { getDefaultExtractOptions } from "../utils/extractOptions";
+import { checkCancelled } from "../utils/cancellation";
+import { extractItemData, getItemModifiedTime } from "./zoteroItem";
 import { buildNoteTitle, buildNoteXml } from "../utils/xmlBuilder";
 import { wpsXmlToCraftMarkdown } from "../utils/craftMarkdown";
 import { splitTopLevelBlocks, buildDiffPlan } from "../utils/blockDiff";
 import { getCraftConfig, getPref } from "../utils/prefs";
+import { getString } from "../utils/locale";
+import { computeContentHash, classifySyncChange } from "../utils/contentHash";
 import {
   getCraftClient,
   CraftError,
@@ -29,6 +30,8 @@ import {
   getCraftMappedEntry,
   getAllMappings,
   getCraftBaseline,
+  getCraftContentHash,
+  getCraftNoteUrl,
   recordSyncResult,
   removeMappedNote,
 } from "./syncMapping";
@@ -40,44 +43,7 @@ const EXTRA_CRAFT_ID_KEY = "ZWS-Craft-Id";
 import { PARTITION_PHRASE } from "../utils/partition";
 const PARTITION_MARKER_MARKDOWN = `---\n\n**✍️ ${PARTITION_PHRASE}**（Zotero 同步不会覆盖此区域）`;
 
-/**
- * 内容指纹（FNV-1a 双 32 位 = 64 位 hex）：判断渲染结果是否与上次写入一致，
- * 一致则零请求跳过。只对正文（不含同步脚注——脚注含当前时间，每次渲染必变）。
- */
-export function computeContentHash(text: string): string {
-  const fnv = (seed: number): string => {
-    let h = seed >>> 0;
-    for (let i = 0; i < text.length; i++) {
-      h ^= text.charCodeAt(i);
-      // h *= 16777619（FNV 素数），拆乘防 32 位溢出精度丢失
-      h = (h + ((h << 1) + (h << 4) + (h << 7) + (h << 8) + (h << 24))) >>> 0;
-    }
-    return h.toString(16).padStart(8, "0");
-  };
-  return fnv(0x811c9dc5) + fnv(0x1b873593);
-}
-
-function checkCancelled(signal?: AbortSignal): void {
-  if (signal?.aborted) {
-    throw new Error("Operation cancelled");
-  }
-}
-
-function getDefaultExtractOptions(): ExtractOptions {
-  const read = (key: keyof ExtractOptions) => {
-    const prefKey =
-      `sync${key.charAt(0).toUpperCase()}${key.slice(1)}` as never;
-    const val = getPref(prefKey);
-    return val === undefined ? true : Boolean(val);
-  };
-  return {
-    includeAbstract: read("includeAbstract"),
-    includeAttachments: read("includeAttachments"),
-    includeAnnotations: read("includeAnnotations"),
-    includeTags: read("includeTags"),
-    includeNotes: read("includeNotes"),
-  };
-}
+export { computeContentHash };
 
 function findFolderByName(
   nodes: { id: string; name?: string; folders?: unknown[] }[],
@@ -431,7 +397,7 @@ export async function syncItemCraft(
 
   const cfg = getCraftConfig();
   if (!cfg.link || !cfg.token) {
-    result.error = "Craft 未配置：请在设置中填写 API Link 与 Token";
+    result.error = getString("err-craft-unconfigured");
     result.errorType = "other";
     return result;
   }
@@ -474,30 +440,33 @@ export async function syncItemCraft(
       }
     }
 
-    // 增量跳过：文献未变更（纯本地判断，先行返回避免逐条远端校验的请求开销；
-    // Craft 端手改检测由 changePoller 轮询兜底，条目实际变更时仍走完整流程）。
-    // 要求 craft 基准存在：老映射基准缺失时跳过会让轮询永远无法检测该条
-    // （轮询 filter 要求基准），走一次完整同步补上基准后恢复零请求跳过
+    // 增量跳过：渲染正文与上次推送一致（纯本地判断，零远端请求）。
+    // 用内容指纹而非 itemModified：子笔记/批注修改不 bump 父条目时间，
+    // 旧判定会永久漏推。要求分区标记与 craft 基准都就绪：老映射先走一次
+    // 完整流程补基准/建分区，否则 changePoller 的 filter 会永远跳过该条。
     const incrementalSync =
       options?.incrementalSync ?? Boolean(getPref("incrementalSync"));
+    const craftBaseHash = mappedEntry ? getCraftContentHash(mappedEntry) : "";
     if (
       incrementalSync &&
       docId &&
       mappedEntry?.lastSuccess &&
-      mappedEntry.itemModified &&
+      mappedEntry.markerBlockId &&
       getCraftBaseline(mappedEntry) &&
-      mappedEntry.itemModified === itemModified
+      craftBaseHash &&
+      craftBaseHash === contentHash
     ) {
-      ztoolkit.log("Incremental craft sync: skip unchanged", item.key);
+      ztoolkit.log("Content-hash craft sync: skip unchanged", item.key);
       result.success = true;
       result.noteId = docId;
-      result.noteUrl = mappedEntry.noteUrl;
+      result.noteUrl = getCraftNoteUrl(mappedEntry);
       recordSyncResult(item.key, {
         success: true,
         title: data.title,
         craftDocId: docId,
-        noteUrl: mappedEntry.noteUrl,
+        craftNoteUrl: getCraftNoteUrl(mappedEntry),
         itemModified,
+        craftContentHash: craftBaseHash,
       });
       await writeCraftDocIdToExtra(item, docId);
       return result;
@@ -541,34 +510,35 @@ export async function syncItemCraft(
       docId &&
       mappedEntry?.lastSuccess &&
       mappedEntry.markerBlockId &&
-      mappedEntry.contentHash &&
-      mappedEntry.contentHash === contentHash
+      craftBaseHash &&
+      craftBaseHash === contentHash
     ) {
       ztoolkit.log("Content-hash craft sync: skip unchanged render", item.key);
       recordSyncResult(item.key, {
         success: true,
         title: data.title,
         craftDocId: docId,
-        noteUrl: mappedEntry.noteUrl,
+        craftNoteUrl: getCraftNoteUrl(mappedEntry),
         itemModified,
         // 存在性校验已拿到的远端现状即新基准（Craft 区手改不再触发冲突）
         ...(remoteModified ? { craftNoteModified: remoteModified } : {}),
-        contentHash,
+        craftContentHash: contentHash,
         markerBlockId: mappedEntry.markerBlockId,
       });
       result.success = true;
       result.noteId = docId;
-      result.noteUrl = mappedEntry.noteUrl;
+      result.noteUrl = getCraftNoteUrl(mappedEntry);
       await writeCraftDocIdToExtra(item, docId);
       return result;
     }
 
-    // Craft 侧改动检测：上次同步后 Craft 文档被手工修改（lastModifiedAt 晚于记录基准）。
-    // 仅在条目实际变更、走完整流程时执行；条目未变的增量跳过场景由 changePoller 轮询兜底。
-    // craft 基准缺失（老映射存的是 WPS 数字时间戳）时条件不满足，保守不触发。
-    // 分区就绪（markerBlockId 存在）时跳过检测：标记后的用户笔记区手改是预期行为，
-    // 标记前的 Zotero 区本就以 Zotero 为准会被安全覆盖，两者都不构成冲突
+    // ── 三方冲突判定：上次推送内容 / 本次渲染 / 远端现状 ──────────────────
+    // 旧实现按 itemModified 与 lastModifiedAt 各自独立判断，双端同时改时会
+    // 连弹两次并最终静默覆盖。现在统一成一次决策，并显式产出 "both"。
+    // 分区就绪（markerBlockId 存在）时 marker 后的用户区手改是预期行为，
+    // 不构成冲突；craft 基准缺失（老映射存 WPS 数字时间戳）时保守不触发。
     const craftBaseline = mappedEntry ? getCraftBaseline(mappedEntry) : "";
+    let remoteChanged = false;
     if (
       docId &&
       mappedEntry?.lastSuccess &&
@@ -578,7 +548,8 @@ export async function syncItemCraft(
     ) {
       const prev = Date.parse(craftBaseline);
       const curr = Date.parse(remoteModified);
-      if (!Number.isNaN(prev) && !Number.isNaN(curr) && curr > prev) {
+      remoteChanged = !Number.isNaN(prev) && !Number.isNaN(curr) && curr > prev;
+      if (remoteChanged) {
         ztoolkit.log(
           "Craft-side modification detected",
           item.key,
@@ -586,76 +557,71 @@ export async function syncItemCraft(
           "->",
           remoteModified,
         );
-        if (promptOnConflict && options?.onConflict) {
-          const resolution = await options.onConflict(
-            item,
-            data.title,
-            mappedEntry,
-            "craft",
-          );
-          if (resolution === "skip") {
-            result.success = true;
-            result.noteId = docId;
-            result.noteUrl = mappedEntry.noteUrl;
-            // skip 后对齐 craft 基准（Craft 端现状即新基准）：
-            // 不更新会让每次同步都重复弹同一处 Craft 侧改动冲突。
-            // itemModified 不动——条目侧变更尚未处理，下次同步仍会正常提示
-            recordSyncResult(item.key, {
-              success: true,
-              title: data.title,
-              craftDocId: docId,
-              noteUrl: mappedEntry.noteUrl,
-              craftNoteModified: remoteModified,
-            });
-            return result;
-          }
-          if (resolution === "create-copy") {
-            docId = undefined;
-            mappedEntry = undefined;
-            forceNewDoc = true;
-          }
-          // overwrite：继续走覆盖流程
-        }
       }
     }
 
-    // 冲突提示（Zotero 侧变更，映射存在）
+    const verdict = classifySyncChange({
+      baseHash: craftBaseHash,
+      localHash: contentHash,
+      remoteChanged,
+    });
+    // 老映射没有内容基准：退回 itemModified 判定，避免升级后把每条都
+    // 当成「本地已改」而弹一堆冲突；完整同步成功后即写入新基准。
+    const localChanged = verdict.hasBaseline
+      ? verdict.localChanged
+      : Boolean(
+          mappedEntry?.itemModified &&
+          mappedEntry.itemModified !== itemModified,
+        );
+    const conflictKind: ConflictKind | undefined =
+      localChanged && remoteChanged
+        ? "both"
+        : localChanged
+          ? "item"
+          : remoteChanged
+            ? "craft"
+            : undefined;
+
     if (
+      conflictKind &&
       docId &&
       mappedEntry?.lastSuccess &&
-      mappedEntry.itemModified &&
-      mappedEntry.itemModified !== itemModified
+      promptOnConflict &&
+      options?.onConflict
     ) {
-      if (promptOnConflict && options?.onConflict) {
-        const resolution = await options.onConflict(
-          item,
-          data.title,
-          mappedEntry,
-          "item" as ConflictKind,
-        );
-        if (resolution === "skip") {
-          result.success = true;
-          result.noteId = docId;
-          result.noteUrl = mappedEntry.noteUrl;
-          // skip 后对齐 itemModified（本次已知晓条目变更并选择跳过），
-          // 否则条目时间恒晚于基准，每次同步都重复弹同一处冲突；
-          // craft 基准不动——Craft 端未写入，改动检测语义保持
-          recordSyncResult(item.key, {
-            success: true,
-            title: data.title,
-            craftDocId: docId,
-            noteUrl: mappedEntry.noteUrl,
-            itemModified,
-            ...(craftBaseline ? { craftNoteModified: craftBaseline } : {}),
-          });
-          return result;
-        }
-        if (resolution === "create-copy") {
-          docId = undefined;
-          mappedEntry = undefined;
-          forceNewDoc = true;
-        }
+      const resolution = await options.onConflict(
+        item,
+        data.title,
+        mappedEntry,
+        conflictKind,
+      );
+      if (resolution === "skip") {
+        result.success = true;
+        result.noteId = docId;
+        result.noteUrl = getCraftNoteUrl(mappedEntry);
+        // itemModified 对齐本次已处理的变更；远端基准只在确实检测到改动时
+        // 推进到远端现状，其余情况保留旧基准，避免误把基准清空
+        recordSyncResult(item.key, {
+          success: true,
+          title: data.title,
+          craftDocId: docId,
+          craftNoteUrl: getCraftNoteUrl(mappedEntry),
+          itemModified,
+          ...(remoteChanged
+            ? { craftNoteModified: String(remoteModified || "") }
+            : craftBaseline
+              ? { craftNoteModified: craftBaseline }
+              : {}),
+          ...(verdict.hasBaseline ? { craftContentHash: craftBaseHash } : {}),
+        });
+        return result;
       }
+      if (resolution === "create-copy") {
+        docId = undefined;
+        mappedEntry = undefined;
+        forceNewDoc = true;
+      }
+      // overwrite：继续走覆盖流程
     }
 
     checkCancelled(options?.signal);
@@ -699,7 +665,7 @@ export async function syncItemCraft(
       const created = await client.createDocuments([title], targetFolder);
       const doc = (created.items || [])[0];
       if (!doc?.id) {
-        throw new CraftError("Craft 创建文档未返回 id", 0, "NO_DOC_ID");
+        throw new CraftError(getString("err-craft-no-doc-id"), 0, "NO_DOC_ID");
       }
       docId = doc.id;
       wasCreated = true;
@@ -710,7 +676,7 @@ export async function syncItemCraft(
         success: false,
         title: data.title,
         craftDocId: docId,
-        error: "文档已创建，正文写入失败待重试",
+        error: getString("err-craft-body-pending"),
         errorType: "mcp",
       });
       await writeCraftDocIdToExtra(item, docId);
@@ -741,7 +707,11 @@ export async function syncItemCraft(
         const created = await client.createDocuments([title], targetFolder);
         const doc = (created.items || [])[0];
         if (!doc?.id) {
-          throw new CraftError("Craft 创建文档未返回 id", 0, "NO_DOC_ID");
+          throw new CraftError(
+            getString("err-craft-no-doc-id"),
+            0,
+            "NO_DOC_ID",
+          );
         }
         docId = doc.id;
         wasCreated = true;
@@ -750,7 +720,7 @@ export async function syncItemCraft(
           success: false,
           title: data.title,
           craftDocId: docId,
-          error: "回收站文档已重建，正文写入失败待重试",
+          error: getString("err-craft-restored-pending"),
           errorType: "mcp",
         });
         await writeCraftDocIdToExtra(item, docId);
@@ -780,11 +750,11 @@ export async function syncItemCraft(
       success: true,
       title: data.title,
       craftDocId: docId,
-      noteUrl,
+      craftNoteUrl: noteUrl,
       itemModified,
       // 读取失败（空串）时不传，避免空值覆盖既有基准
       ...(effectiveModified ? { craftNoteModified: effectiveModified } : {}),
-      contentHash,
+      craftContentHash: contentHash,
       ...(newMarkerId ? { markerBlockId: newMarkerId } : {}),
     });
     await writeCraftDocIdToExtra(item, docId);

@@ -42,8 +42,6 @@ declare namespace _ZoteroTypes {
       "colorSemanticMap": string;
       "readingPreset": string;
       "craftArchiveByTag": boolean;
-      "paperLibraryDir": string;
-      "paperMaterialSync": boolean;
     };
   }
 }
