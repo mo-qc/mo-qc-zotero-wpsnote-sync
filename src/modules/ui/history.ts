@@ -1,6 +1,6 @@
 /** 文献笔记档案窗口（列表 / 筛选 / 行内操作 / 重试） */
 import { getString } from "../../utils/locale";
-import { WINUI3_CSS } from "../../utils/winui3";
+import { ZOTERO_NATIVE_CSS } from "../../utils/nativeStyles";
 import { getPref, getCraftConfig } from "../../utils/prefs";
 import {
   getAllMappings,
@@ -447,7 +447,7 @@ ${openBtn}<button data-history-action="retry" data-item-key="${escapeHtml(itemKe
 <head>
 <meta charset="utf-8" />
 <style>
-${WINUI3_CSS}
+${ZOTERO_NATIVE_CSS}
 html, body { height: 100%; margin: 0; background: var(--zws-page-bg); }
 body { overflow: auto; }
 </style>

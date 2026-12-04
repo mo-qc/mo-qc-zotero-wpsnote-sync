@@ -1,6 +1,6 @@
 /** 结果提示与对话框：错误建议、冲突处理、删除映射确认 */
 import { getString } from "../../utils/locale";
-import { applyFluentDialogStyles } from "../../utils/winui3";
+import { applyNativeDialogStyles } from "../../utils/nativeStyles";
 import { getSyncTargetsLabel } from "../../utils/prefs";
 import type {
   SyncResult,
@@ -132,7 +132,7 @@ export async function promptConflict(
       noDialogMode: true,
     },
   );
-  applyFluentDialogStyles(dialog, dialogData);
+  applyNativeDialogStyles(dialog, dialogData);
 
   await dialog.dialogData.unloadLock!.promise;
 
@@ -238,7 +238,7 @@ export async function confirmDelete(title: string): Promise<boolean> {
     fitContent: true,
     noDialogMode: true,
   });
-  applyFluentDialogStyles(dialog, dialogData);
+  applyNativeDialogStyles(dialog, dialogData);
 
   await dialogData.unloadLock!.promise;
   return (dialogData._lastButtonId || "") === "delete";

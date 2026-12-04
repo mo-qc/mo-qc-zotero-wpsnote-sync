@@ -6,20 +6,6 @@
 >
   <html:div class="zws-prefs-root">
     <html:div class="zws-prefs-header">
-      <svg
-        width="20"
-        height="20"
-        viewBox="0 0 24 24"
-        fill="none"
-        style="stroke: var(--zws-primary)"
-        stroke-width="1.5"
-        stroke-linecap="round"
-        stroke-linejoin="round"
-      >
-        <path d="M12 3 3 7.5l9 4.5 9-4.5L12 3Z" />
-        <path d="M3 12l9 4.5 9-4.5" />
-        <path d="M3 16.5 12 21l9-4.5" />
-      </svg>
       <html:p class="zws-subtitle" data-l10n-id="pref-subtitle"></html:p>
       <html:span
         class="zws-version"
@@ -67,50 +53,36 @@
             data-l10n-id="pref-syncInclude-title"
           ></html:h3>
           <html:div class="zws-checkbox-grid">
-            <html:label class="zws-checkbox-row">
-              <html:input
-                type="checkbox"
-                id="zotero-prefpane-__addonRef__-syncIncludeAbstract"
-                preference="syncIncludeAbstract"
-              ></html:input>
-              <html:span data-l10n-id="pref-syncIncludeAbstract"></html:span>
-            </html:label>
-
-            <html:label class="zws-checkbox-row">
-              <html:input
-                type="checkbox"
-                id="zotero-prefpane-__addonRef__-syncIncludeAttachments"
-                preference="syncIncludeAttachments"
-              ></html:input>
-              <html:span data-l10n-id="pref-syncIncludeAttachments"></html:span>
-            </html:label>
-
-            <html:label class="zws-checkbox-row">
-              <html:input
-                type="checkbox"
-                id="zotero-prefpane-__addonRef__-syncIncludeAnnotations"
-                preference="syncIncludeAnnotations"
-              ></html:input>
-              <html:span data-l10n-id="pref-syncIncludeAnnotations"></html:span>
-            </html:label>
-
-            <html:label class="zws-checkbox-row">
-              <html:input
-                type="checkbox"
-                id="zotero-prefpane-__addonRef__-syncIncludeTags"
-                preference="syncIncludeTags"
-              ></html:input>
-              <html:span data-l10n-id="pref-syncIncludeTags"></html:span>
-            </html:label>
-
-            <html:label class="zws-checkbox-row">
-              <html:input
-                type="checkbox"
-                id="zotero-prefpane-__addonRef__-syncIncludeNotes"
-                preference="syncIncludeNotes"
-              ></html:input>
-              <html:span data-l10n-id="pref-syncIncludeNotes"></html:span>
-            </html:label>
+            <checkbox
+              native="true"
+              id="zotero-prefpane-__addonRef__-syncIncludeAbstract"
+              preference="syncIncludeAbstract"
+              data-l10n-id="pref-syncIncludeAbstract"
+            />
+            <checkbox
+              native="true"
+              id="zotero-prefpane-__addonRef__-syncIncludeAttachments"
+              preference="syncIncludeAttachments"
+              data-l10n-id="pref-syncIncludeAttachments"
+            />
+            <checkbox
+              native="true"
+              id="zotero-prefpane-__addonRef__-syncIncludeAnnotations"
+              preference="syncIncludeAnnotations"
+              data-l10n-id="pref-syncIncludeAnnotations"
+            />
+            <checkbox
+              native="true"
+              id="zotero-prefpane-__addonRef__-syncIncludeTags"
+              preference="syncIncludeTags"
+              data-l10n-id="pref-syncIncludeTags"
+            />
+            <checkbox
+              native="true"
+              id="zotero-prefpane-__addonRef__-syncIncludeNotes"
+              preference="syncIncludeNotes"
+              data-l10n-id="pref-syncIncludeNotes"
+            />
           </html:div>
         </html:div>
 
@@ -247,12 +219,11 @@
               id="zotero-prefpane-__addonRef__-previewSourceLabel"
               >示例数据</html:span
             >
-            <html:button
-              type="button"
-              class="zws-view-btn"
+            <button
+              native="true"
               id="zotero-prefpane-__addonRef__-previewRefreshBtn"
-              >用选中文献预览</html:button
-            >
+              label="用选中文献预览"
+            />
             <html:div
               class="zws-view-switch"
               id="zotero-prefpane-__addonRef__-viewSwitch"
@@ -291,13 +262,12 @@
             data-l10n-id="pref-card-reading"
           ></html:h3>
           <html:div class="zws-form-row">
-            <html:label
+            <label
               class="zws-label"
-              for="zotero-prefpane-__addonRef__-readingPreset"
+              control="zotero-prefpane-__addonRef__-readingPreset"
               data-l10n-id="pref-readingPreset"
-            ></html:label>
+            ></label>
             <menulist
-              class="zws-menulist"
               id="zotero-prefpane-__addonRef__-readingPreset"
               preference="readingPreset"
               native="true"
@@ -353,20 +323,16 @@
             id="zotero-prefpane-__addonRef__-analysisPromptList"
           ></html:div>
           <html:div class="zws-mcp-test-row">
-            <html:button
-              type="button"
-              class="zws-btn"
+            <button
+              native="true"
               id="zotero-prefpane-__addonRef__-analysisPromptAdd"
               data-l10n-id="pref-analysisPromptAdd"
-              >新增分析指令</html:button
-            >
-            <html:button
-              type="button"
-              class="zws-btn"
+            />
+            <button
+              native="true"
               id="zotero-prefpane-__addonRef__-analysisOpenWorkbench"
               data-l10n-id="pref-analysisOpenWorkbench"
-              >打开分析工作台</html:button
-            >
+            />
           </html:div>
           <html:p
             class="zws-help-text"
@@ -382,22 +348,18 @@
             data-l10n-id="pref-syncTarget"
           ></html:h3>
           <html:div class="zws-check-group">
-            <html:label class="zws-checkbox-row">
-              <html:input
-                type="checkbox"
-                id="zotero-prefpane-__addonRef__-syncTargetWps"
-                preference="syncTargetWps"
-              ></html:input>
-              <html:span data-l10n-id="pref-syncTarget-wps"></html:span>
-            </html:label>
-            <html:label class="zws-checkbox-row">
-              <html:input
-                type="checkbox"
-                id="zotero-prefpane-__addonRef__-syncTargetCraft"
-                preference="syncTargetCraft"
-              ></html:input>
-              <html:span data-l10n-id="pref-syncTarget-craft"></html:span>
-            </html:label>
+            <checkbox
+              native="true"
+              id="zotero-prefpane-__addonRef__-syncTargetWps"
+              preference="syncTargetWps"
+              data-l10n-id="pref-syncTarget-wps"
+            />
+            <checkbox
+              native="true"
+              id="zotero-prefpane-__addonRef__-syncTargetCraft"
+              preference="syncTargetCraft"
+              data-l10n-id="pref-syncTarget-craft"
+            />
           </html:div>
           <html:p
             class="zws-help-text"
@@ -411,13 +373,12 @@
             data-l10n-id="pref-card-mcpConnection"
           ></html:h3>
           <html:div class="zws-form-row">
-            <html:label
+            <label
               class="zws-label"
-              for="zotero-prefpane-__addonRef__-mcpInterfaceType"
+              control="zotero-prefpane-__addonRef__-mcpInterfaceType"
               data-l10n-id="pref-mcpInterfaceType"
-            ></html:label>
+            ></label>
             <menulist
-              class="zws-menulist"
               id="zotero-prefpane-__addonRef__-mcpInterfaceType"
               preference="mcpInterfaceType"
               native="true"
@@ -472,13 +433,11 @@
                 data-l10n-id="pref-mcpConfigJson-help"
               ></html:p>
               <html:div class="zws-mcp-test-row">
-                <html:button
-                  type="button"
-                  class="zws-btn"
+                <button
+                  native="true"
                   id="zotero-prefpane-__addonRef__-mcpTestBtn"
                   data-l10n-id="pref-mcpTest"
-                  >验证配置</html:button
-                >
+                />
                 <html:span
                   id="zotero-prefpane-__addonRef__-mcpTestResult"
                   class="zws-mcp-test-result"
@@ -558,14 +517,12 @@
           ></html:p>
 
           <html:div class="zws-check-group">
-            <html:label class="zws-checkbox-row">
-              <html:input
-                type="checkbox"
-                id="zotero-prefpane-__addonRef__-craftArchiveByTag"
-                preference="craftArchiveByTag"
-              ></html:input>
-              <html:span data-l10n-id="pref-craftArchiveByTag"></html:span>
-            </html:label>
+            <checkbox
+              native="true"
+              id="zotero-prefpane-__addonRef__-craftArchiveByTag"
+              preference="craftArchiveByTag"
+              data-l10n-id="pref-craftArchiveByTag"
+            />
           </html:div>
           <html:p
             class="zws-help-text"
@@ -573,13 +530,11 @@
           ></html:p>
 
           <html:div class="zws-mcp-test-row">
-            <html:button
-              type="button"
-              class="zws-btn"
+            <button
+              native="true"
               id="zotero-prefpane-__addonRef__-craftTestBtn"
               data-l10n-id="pref-craftTest"
-              >测试连接</html:button
-            >
+            />
             <html:span
               id="zotero-prefpane-__addonRef__-craftTestResult"
               class="zws-mcp-test-result"
@@ -627,14 +582,12 @@
           ></html:p>
 
           <html:div class="zws-check-group">
-            <html:label class="zws-checkbox-row">
-              <html:input
-                type="checkbox"
-                id="zotero-prefpane-__addonRef__-updateExisting"
-                preference="updateExisting"
-              ></html:input>
-              <html:span data-l10n-id="pref-updateExisting"></html:span>
-            </html:label>
+            <checkbox
+              native="true"
+              id="zotero-prefpane-__addonRef__-updateExisting"
+              preference="updateExisting"
+              data-l10n-id="pref-updateExisting"
+            />
           </html:div>
         </html:div>
       </html:div>
@@ -646,23 +599,18 @@
             data-l10n-id="pref-card-increment"
           ></html:h3>
           <html:div class="zws-check-group">
-            <html:label class="zws-checkbox-row">
-              <html:input
-                type="checkbox"
-                id="zotero-prefpane-__addonRef__-incrementalSync"
-                preference="incrementalSync"
-              ></html:input>
-              <html:span data-l10n-id="pref-incrementalSync"></html:span>
-            </html:label>
-
-            <html:label class="zws-checkbox-row">
-              <html:input
-                type="checkbox"
-                id="zotero-prefpane-__addonRef__-promptOnConflict"
-                preference="promptOnConflict"
-              ></html:input>
-              <html:span data-l10n-id="pref-promptOnConflict"></html:span>
-            </html:label>
+            <checkbox
+              native="true"
+              id="zotero-prefpane-__addonRef__-incrementalSync"
+              preference="incrementalSync"
+              data-l10n-id="pref-incrementalSync"
+            />
+            <checkbox
+              native="true"
+              id="zotero-prefpane-__addonRef__-promptOnConflict"
+              preference="promptOnConflict"
+              data-l10n-id="pref-promptOnConflict"
+            />
           </html:div>
         </html:div>
 
@@ -672,22 +620,18 @@
             data-l10n-id="pref-card-autoSync"
           ></html:h3>
           <html:div class="zws-check-group">
-            <html:label class="zws-checkbox-row">
-              <html:input
-                type="checkbox"
-                id="zotero-prefpane-__addonRef__-autoSyncEnabled"
-                preference="autoSyncEnabled"
-              ></html:input>
-              <html:span data-l10n-id="pref-autoSyncEnabled"></html:span>
-            </html:label>
-            <html:label class="zws-checkbox-row">
-              <html:input
-                type="checkbox"
-                id="zotero-prefpane-__addonRef__-autoSyncOnModify"
-                preference="autoSyncOnModify"
-              ></html:input>
-              <html:span data-l10n-id="pref-autoSyncOnModify"></html:span>
-            </html:label>
+            <checkbox
+              native="true"
+              id="zotero-prefpane-__addonRef__-autoSyncEnabled"
+              preference="autoSyncEnabled"
+              data-l10n-id="pref-autoSyncEnabled"
+            />
+            <checkbox
+              native="true"
+              id="zotero-prefpane-__addonRef__-autoSyncOnModify"
+              preference="autoSyncOnModify"
+              data-l10n-id="pref-autoSyncOnModify"
+            />
           </html:div>
 
           <html:div class="zws-form-row">
@@ -731,14 +675,12 @@
             data-l10n-id="pref-card-changePoll"
           ></html:h3>
           <html:div class="zws-check-group">
-            <html:label class="zws-checkbox-row">
-              <html:input
-                type="checkbox"
-                id="zotero-prefpane-__addonRef__-changePollEnabled"
-                preference="changePollEnabled"
-              ></html:input>
-              <html:span data-l10n-id="pref-changePollEnabled"></html:span>
-            </html:label>
+            <checkbox
+              native="true"
+              id="zotero-prefpane-__addonRef__-changePollEnabled"
+              preference="changePollEnabled"
+              data-l10n-id="pref-changePollEnabled"
+            />
           </html:div>
 
           <html:div class="zws-form-row">
@@ -770,14 +712,12 @@
           ></html:h3>
 
           <html:div class="zws-check-group">
-            <html:label class="zws-checkbox-row">
-              <html:input
-                type="checkbox"
-                id="zotero-prefpane-__addonRef__-mcpServerWriteEnabled"
-                preference="mcpServerWriteEnabled"
-              ></html:input>
-              <html:span data-l10n-id="pref-mcpServerWriteEnabled"></html:span>
-            </html:label>
+            <checkbox
+              native="true"
+              id="zotero-prefpane-__addonRef__-mcpServerWriteEnabled"
+              preference="mcpServerWriteEnabled"
+              data-l10n-id="pref-mcpServerWriteEnabled"
+            />
           </html:div>
 
           <html:div class="zws-form-row">

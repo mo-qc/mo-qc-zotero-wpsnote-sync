@@ -1,6 +1,5 @@
 .vscode
 .workbuddy/
-addon/content/skills/
 build
 logs
 node_modules

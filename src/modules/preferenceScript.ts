@@ -28,15 +28,35 @@ import {
 } from "./analysis/prompts";
 import { openAnalysisWorkbench } from "./analysis/workbench";
 import { getString } from "../utils/locale";
-import { injectFluentStyles } from "../utils/winui3";
+import { injectNativeStyles } from "../utils/nativeStyles";
 
 /** 预览数据源：真实选中文献（优先）或 null（回退示例） */
 let previewData: { data: ZoteroItemData; label: string } | null = null;
 
+const ANALYSIS_PROMPT_PLACEHOLDERS =
+  "{{title}} {{authors}} {{year}} {{venue}} {{body}}";
+
 export async function registerPrefsScripts(_window: Window) {
-  // WinUI 3 样式表：设置页是 chrome:// 文档，这里注入同一份 CSS，
-  // 历史窗口与对话框则内联 WINUI3_CSS，保证三处视觉一致。
-  injectFluentStyles(_window.document);
+  // 原生样式表：设置页是 chrome:// 文档，这里注入同一份 CSS，
+  // 历史窗口与对话框则内联 ZOTERO_NATIVE_CSS，保证三处视觉一致。
+  injectNativeStyles(_window.document);
+  // XUL 控件结构修复：Fluent 的 data-l10n-id 默认把译文写为 textContent，
+  // 会冲掉 MozCheckbox 生成的勾选图标子结构。取 Fluent 已翻译的文本写入
+  // label 属性并克隆替换元素（重建内部结构），移除 l10n 标记防二次覆盖。
+  const l10nControls = Array.from(
+    _window.document.querySelectorAll(
+      "checkbox[data-l10n-id], button[data-l10n-id]",
+    ),
+  ) as Element[];
+  for (const el of l10nControls) {
+    // 类型选择器在 XML 文档中跨命名空间匹配，HTML tab/chip 按钮不能动
+    if (el.namespaceURI !== XUL_NS) continue;
+    const text = el.getAttribute("label") || el.textContent || "";
+    const clone = el.cloneNode(false) as Element;
+    clone.setAttribute("label", text);
+    clone.removeAttribute("data-l10n-id");
+    el.replaceWith(clone);
+  }
   addon.data.prefs = {
     window: _window,
   };
@@ -68,7 +88,7 @@ function bindAnalysisTab(): void {
 
     for (const prompt of prompts) {
       const row = doc.createElementNS(XHTML_NS, "div") as HTMLElement;
-      row.className = "zws-checkbox-row";
+      row.className = "zws-checkbox-row zws-prompt-row";
       row.style.alignItems = "center";
 
       const badge = doc.createElementNS(XHTML_NS, "span") as HTMLElement;
@@ -77,62 +97,56 @@ function bindAnalysisTab(): void {
       badge.style.minWidth = "3.5em";
 
       const name = doc.createElementNS(XHTML_NS, "span") as HTMLElement;
+      name.className = "zws-prompt-name";
       name.textContent = prompt.name;
       name.style.flex = "1";
       name.style.overflow = "hidden";
       name.style.textOverflow = "ellipsis";
 
       const mode = doc.createElementNS(XHTML_NS, "span") as HTMLElement;
-      mode.className = "zws-help-text";
+      mode.className = "zws-help-text zws-prompt-mode";
       mode.textContent =
         prompt.mode === "agent"
           ? getString("pref-prompt-mode-agent")
           : getString("pref-prompt-mode-single");
 
-      const editBtn = doc.createElementNS(
-        XHTML_NS,
-        "button",
-      ) as HTMLButtonElement;
-      editBtn.type = "button";
-      editBtn.className = "zws-btn";
-      editBtn.textContent = getString("pref-prompt-edit");
-      editBtn.addEventListener("click", () => {
-        editingId = prompt.id;
-        render();
-      });
+      const editBtn = createXulButton(
+        doc,
+        getString("pref-prompt-edit"),
+        () => {
+          editingId = prompt.id;
+          render();
+        },
+      );
 
-      const defaultBtn = doc.createElementNS(
-        XHTML_NS,
-        "button",
-      ) as HTMLButtonElement;
-      defaultBtn.type = "button";
-      defaultBtn.className = "zws-btn";
-      defaultBtn.textContent = getString("pref-prompt-set-default");
-      defaultBtn.disabled = Boolean(prompt.isDefault);
-      defaultBtn.addEventListener("click", () => {
-        const next = prompts.map((entry) => {
-          if (entry.id === prompt.id) return { ...entry, isDefault: true };
-          const copy = { ...entry };
-          delete copy.isDefault;
-          return copy;
-        });
-        saveAnalysisPrompts(next);
-        editingId = null;
-        render();
-      });
+      const defaultBtn = createXulButton(
+        doc,
+        getString("pref-prompt-set-default"),
+        () => {
+          const next = prompts.map((entry) => {
+            if (entry.id === prompt.id) return { ...entry, isDefault: true };
+            const copy = { ...entry };
+            delete copy.isDefault;
+            return copy;
+          });
+          saveAnalysisPrompts(next);
+          editingId = null;
+          render();
+        },
+        Boolean(prompt.isDefault),
+      );
 
-      const deleteBtn = doc.createElementNS(
-        XHTML_NS,
-        "button",
-      ) as HTMLButtonElement;
-      deleteBtn.type = "button";
-      deleteBtn.className = "zws-btn";
-      deleteBtn.textContent = getString("pref-prompt-delete");
-      deleteBtn.addEventListener("click", () => {
-        saveAnalysisPrompts(prompts.filter((entry) => entry.id !== prompt.id));
-        editingId = null;
-        render();
-      });
+      const deleteBtn = createXulButton(
+        doc,
+        getString("pref-prompt-delete"),
+        () => {
+          saveAnalysisPrompts(
+            prompts.filter((entry) => entry.id !== prompt.id),
+          );
+          editingId = null;
+          render();
+        },
+      );
 
       row.append(badge, name, mode, editBtn, defaultBtn, deleteBtn);
       listEl!.append(row);
@@ -156,24 +170,21 @@ function bindAnalysisTab(): void {
       nameInput.placeholder = getString("pref-prompt-name-placeholder");
       nameInput.value = existing?.name || "";
 
-      const modeSelect = doc.createElementNS(
-        XHTML_NS,
-        "select",
-      ) as HTMLSelectElement;
-      modeSelect.className = "zws-menulist";
+      // XUL menulist：设置页是 XUL 文档，HTML select 原生弹层不工作
+      const modeSelect = doc.createXULElement("menulist") as any;
+      modeSelect.setAttribute("native", "true");
+      const modePopup = doc.createXULElement("menupopup") as any;
       for (const [value, label] of [
         ["single", "pref-prompt-mode-single"],
         ["agent", "pref-prompt-mode-agent"],
       ] as const) {
-        const option = doc.createElementNS(
-          XHTML_NS,
-          "option",
-        ) as HTMLOptionElement as HTMLOptionElement;
-        option.value = value;
-        option.textContent = getString(label);
-        if ((existing?.mode || "single") === value) option.selected = true;
-        modeSelect.append(option);
+        const option = doc.createXULElement("menuitem") as any;
+        option.setAttribute("value", value);
+        option.setAttribute("label", getString(label));
+        modePopup.appendChild(option);
       }
+      modeSelect.appendChild(modePopup);
+      modeSelect.value = existing?.mode || "single";
 
       const contentArea = doc.createElementNS(
         XHTML_NS,
@@ -181,53 +192,49 @@ function bindAnalysisTab(): void {
       ) as HTMLTextAreaElement;
       contentArea.className = "zws-input";
       contentArea.rows = 8;
-      contentArea.placeholder = getString("pref-prompt-content-placeholder");
+      contentArea.placeholder = getString("pref-prompt-content-placeholder", {
+        args: { placeholders: ANALYSIS_PROMPT_PLACEHOLDERS },
+      });
       contentArea.value = existing?.content || "";
 
       const actions = doc.createElementNS(XHTML_NS, "div") as HTMLElement;
       actions.className = "zws-mcp-test-row";
 
-      const saveBtn = doc.createElementNS(
-        XHTML_NS,
-        "button",
-      ) as HTMLButtonElement as HTMLButtonElement;
-      saveBtn.type = "button";
-      saveBtn.className = "zws-btn";
-      saveBtn.textContent = getString("pref-prompt-save");
-      saveBtn.addEventListener("click", () => {
-        const name = nameInput.value.trim();
-        const content = contentArea.value.trim();
-        if (!name || !content) return;
-        const next = loadAnalysisPrompts();
-        const entry: AnalysisPrompt = {
-          id: editingId || `prompt-${Date.now().toString(36)}`,
-          name,
-          content,
-          mode: (modeSelect.value as AnalysisPromptMode) || "single",
-        };
-        const index = next.findIndex((item) => item.id === entry.id);
-        if (index >= 0)
-          next[index] = {
-            ...entry,
-            ...(next[index].isDefault ? { isDefault: true } : {}),
+      const saveBtn = createXulButton(
+        doc,
+        getString("pref-prompt-save"),
+        () => {
+          const name = nameInput.value.trim();
+          const content = contentArea.value.trim();
+          if (!name || !content) return;
+          const next = loadAnalysisPrompts();
+          const entry: AnalysisPrompt = {
+            id: editingId || `prompt-${Date.now().toString(36)}`,
+            name,
+            content,
+            mode: (modeSelect.value as AnalysisPromptMode) || "single",
           };
-        else next.push(entry);
-        saveAnalysisPrompts(next);
-        editingId = null;
-        render();
-      });
+          const index = next.findIndex((item) => item.id === entry.id);
+          if (index >= 0)
+            next[index] = {
+              ...entry,
+              ...(next[index].isDefault ? { isDefault: true } : {}),
+            };
+          else next.push(entry);
+          saveAnalysisPrompts(next);
+          editingId = null;
+          render();
+        },
+      );
 
-      const cancelBtn = doc.createElementNS(
-        XHTML_NS,
-        "button",
-      ) as HTMLButtonElement as HTMLButtonElement;
-      cancelBtn.type = "button";
-      cancelBtn.className = "zws-btn";
-      cancelBtn.textContent = getString("pref-prompt-cancel");
-      cancelBtn.addEventListener("click", () => {
-        editingId = null;
-        render();
-      });
+      const cancelBtn = createXulButton(
+        doc,
+        getString("pref-prompt-cancel"),
+        () => {
+          editingId = null;
+          render();
+        },
+      );
 
       actions.append(saveBtn, cancelBtn);
       box.append(nameInput, modeSelect, contentArea, actions);
@@ -242,11 +249,11 @@ function bindAnalysisTab(): void {
     }
   };
 
-  addBtn?.addEventListener("click", () => {
+  addBtn?.addEventListener("command", () => {
     editingId = "";
     render();
   });
-  workbenchBtn?.addEventListener("click", () => {
+  workbenchBtn?.addEventListener("command", () => {
     void openAnalysisWorkbench();
   });
   render();
@@ -352,6 +359,34 @@ function getElement<T extends HTMLElement>(id: string): T | null {
   return doc.getElementById(id) as T | null;
 }
 
+const XUL_NS = "http://www.mozilla.org/keymaster/gatekeeper/there.is.only.xul";
+
+/** XUL button 文案在 label 属性，HTML button 在 textContent */
+function getButtonLabel(el: Element): string {
+  return el.namespaceURI === XUL_NS
+    ? el.getAttribute("label") || ""
+    : el.textContent || "";
+}
+function setButtonLabel(el: Element, text: string): void {
+  if (el.namespaceURI === XUL_NS) el.setAttribute("label", text);
+  else el.textContent = text;
+}
+
+/** 动态创建 XUL button（原生外观，command 事件） */
+function createXulButton(
+  doc: Document,
+  label: string,
+  onCommand: () => void,
+  disabled = false,
+): any {
+  const btn = doc.createXULElement("button") as any;
+  btn.setAttribute("native", "true");
+  btn.setAttribute("label", label);
+  btn.disabled = disabled;
+  btn.addEventListener("command", onCommand);
+  return btn;
+}
+
 /** MCP 接口类型展示名（本地 / 云端）；懒求值 */
 function mcpKindLabel(interfaceType: string | undefined): string {
   return interfaceType === "local"
@@ -402,28 +437,30 @@ function buildLibraryList(doc: Document) {
       : lib.libraryType !== "feed";
 
     const XHTML_NS = "http://www.w3.org/1999/xhtml";
-    const row = doc.createElementNS(XHTML_NS, "label") as HTMLElement;
+    const row = doc.createElementNS(XHTML_NS, "div") as HTMLElement;
     row.className = "zws-checkbox-row";
 
-    const input = doc.createElement("input");
-    input.type = "checkbox";
+    // XUL checkbox：native 开启原生外观 + label 属性文本 + command 事件
+    const input = doc.createXULElement("checkbox") as any;
+    input.setAttribute("native", "true");
+    input.setAttribute(
+      "label",
+      `${lib.name}（${libraryTypeLabel(lib.libraryType)}）`,
+    );
     input.checked = checked;
     input.id = `zotero-prefpane-${config.addonRef}-lib-${lib.libraryID}`;
-    input.dataset.libraryid = String(lib.libraryID);
+    input.setAttribute("data-libraryid", String(lib.libraryID));
 
-    const lbl = doc.createElementNS(XHTML_NS, "span") as HTMLElement;
-    lbl.textContent = `${lib.name}（${libraryTypeLabel(lib.libraryType)}）`;
-
-    input.addEventListener("change", () => {
-      const ids = Array.from(container.querySelectorAll("input[type=checkbox]"))
-        .map((el) => el as HTMLInputElement)
+    input.addEventListener("command", () => {
+      const ids = Array.from(container.querySelectorAll("checkbox"))
+        .map((el) => el as any)
         .filter((el) => el.checked)
-        .map((el) => Number(el.dataset.libraryid))
+        .map((el) => Number(el.getAttribute("data-libraryid")))
         .filter((n) => Number.isFinite(n) && n > 0);
       setPref("autoSyncLibraries", JSON.stringify(ids));
     });
 
-    row.append(input, lbl);
+    row.append(input);
     container.append(row);
   }
 }
@@ -484,7 +521,7 @@ function bindPrefEvents() {
   // 用主窗口当前选中文献刷新预览数据源
   doc
     .getElementById(`zotero-prefpane-${config.addonRef}-previewRefreshBtn`)
-    ?.addEventListener("click", () => {
+    ?.addEventListener("command", () => {
       loadSelectedForPreview();
     });
 
@@ -525,7 +562,13 @@ function bindPrefEvents() {
     const pos = start + snippet.length;
     bodyInput.setSelectionRange(pos, pos);
     bodyInput.focus();
-    bodyInput.dispatchEvent(new Event("input", { bubbles: true }));
+    // 插件沙箱不保证存在全局 Event 构造器；从当前文档的 window 取。
+    const EventCtor = bodyInput.ownerDocument?.defaultView?.Event;
+    if (EventCtor) {
+      bodyInput.dispatchEvent(new EventCtor("input", { bubbles: true }));
+    } else {
+      refreshTemplatePreview();
+    }
   });
 
   // 预览视图切换：渲染预览 / 源码
@@ -579,10 +622,11 @@ function bindPrefEvents() {
   };
   mcpInterfaceSelect?.addEventListener("change", onInterfaceChange);
   mcpInterfaceSelect?.addEventListener("command", onInterfaceChange);
-  // 改动轮询开关变更后立即重启轮询（关→开即时生效）
-  doc
-    .getElementById(`zotero-prefpane-${config.addonRef}-changePollEnabled`)
-    ?.addEventListener("change", () => restartChangePoller());
+  // Zotero 在 preference 写盘完成后派发 synctopreference；此时读取到的是新值。
+  const pollToggle = doc.getElementById(
+    `zotero-prefpane-${config.addonRef}-changePollEnabled`,
+  );
+  pollToggle?.addEventListener("synctopreference", () => restartChangePoller());
   // 打字即防抖保存：change 要等失焦才触发，期间切换接口/重开设置页会用
   // pref 旧值覆盖未保存的输入（用户看到"输入的 key 变成了别的"）
   let authSaveTimer: ReturnType<typeof setTimeout> | undefined;
@@ -625,8 +669,9 @@ function bindPrefEvents() {
 
   // 验证配置：解析 JSON（或回退简单配置）后实际连接 MCP 端点
   if (mcpTestBtn && mcpTestResult) {
-    const btnLabel = mcpTestBtn.textContent || getString("pref-test-verify");
-    mcpTestBtn.addEventListener("click", async () => {
+    const btnLabel =
+      getButtonLabel(mcpTestBtn) || getString("pref-test-verify");
+    mcpTestBtn.addEventListener("command", async () => {
       // 先落盘输入框当前值：change 可能尚未触发，否则验证的是 pref 旧值
       const authVal = mcpAuthInput?.value.trim() || "";
       if (authVal) {
@@ -646,7 +691,7 @@ function bindPrefEvents() {
         return;
       }
       mcpTestBtn.disabled = true;
-      mcpTestBtn.textContent = getString("pref-test-testing");
+      setButtonLabel(mcpTestBtn, getString("pref-test-testing"));
       mcpTestResult.className = "zws-mcp-test-result pending";
       mcpTestResult.textContent = getString("pref-test-connecting", {
         args: { endpoint: parsed.endpoint },
@@ -672,7 +717,7 @@ function bindPrefEvents() {
         });
       } finally {
         mcpTestBtn.disabled = false;
-        mcpTestBtn.textContent = btnLabel;
+        setButtonLabel(mcpTestBtn, btnLabel);
       }
     });
   }
@@ -705,8 +750,8 @@ function bindPrefEvents() {
   }
   if (craftTestBtn && craftTestResult) {
     const craftBtnLabel =
-      craftTestBtn.textContent || getString("pref-test-verify");
-    craftTestBtn.addEventListener("click", async () => {
+      getButtonLabel(craftTestBtn) || getString("pref-test-verify");
+    craftTestBtn.addEventListener("command", async () => {
       const v = craftTokenInput?.value.trim() || "";
       if (v && v !== getCraftApiToken()) setCraftApiToken(v);
       const cfg = getCraftConfig();
@@ -716,7 +761,7 @@ function bindPrefEvents() {
         return;
       }
       craftTestBtn.disabled = true;
-      craftTestBtn.textContent = getString("pref-test-testing");
+      setButtonLabel(craftTestBtn, getString("pref-test-testing"));
       craftTestResult.className = "zws-mcp-test-result pending";
       craftTestResult.textContent = getString("pref-test-craft-connecting");
       try {
@@ -744,7 +789,7 @@ function bindPrefEvents() {
         });
       } finally {
         craftTestBtn.disabled = false;
-        craftTestBtn.textContent = craftBtnLabel;
+        setButtonLabel(craftTestBtn, craftBtnLabel);
       }
     });
   }

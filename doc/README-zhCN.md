@@ -32,7 +32,7 @@
 
 ## 环境要求
 
-- Zotero 7+（开发与验证环境为 Zotero 10）
+- Zotero 10+（strict_min_version 为 10.0；已在 Zotero 10 上验证）
 - Node.js LTS（仅开发 / 构建需要）
 - WPS 笔记 MCP API Key（云端或本地 streamable_http 端点）和/或 Craft API Token
 - 可选：llm-for-zotero 插件 **3.9.22+**（AI 分析，以及它转出的 MinerU Markdown 作为高质量正文；已在 Zotero 10 + 3.9.22 上验证）
@@ -64,7 +64,7 @@
 | ① 成稿 | 生成 / 更新笔记、强制重建笔记、AI 分析 ▸ | 模板渲染 + 批注聚合生成结构化笔记并推送；AI 分析产出「AI 分析」子笔记并推送 |
 | ② 加工 | 在 WPS / Craft 中继续编辑                | 笔记外派到 WPS 笔记 / Craft 文档续写                                        |
 | ③ 对齐 | 取回修改、笔记档案                       | Zotero / WPS / Craft 三方冲突检测与增量合并；档案窗口一览成稿与对齐状态     |
-| ④ 开放 | MCP Server                               | 外部 Agent 经 MCP 读写笔记                                                  |
+| ④ 沉淀 | MCP Server                               | 外部 Agent 经 MCP 读取同步状态，并在显式开启后触发同步 / 回流               |
 
 文件夹右键可批量生成 / 更新该文件夹下全部条目的笔记。
 
@@ -80,7 +80,7 @@ npm run build
 
 ```sh
 npm run test:unit       # 单元测试
-npm run test:contract   # 上游 record 契约与 skill 文件一致性
+npm run test:contract   # 分析 i18n 键覆盖、旧键禁用与 prompt 占位符
 ```
 
 ## 配置说明
@@ -108,6 +108,7 @@ npm run test:contract   # 上游 record 契约与 skill 文件一致性
 | 端点 / 密钥            | WPS MCP 端点与 API Key / 本地 Token |
 | Craft API Link / Token | Craft 接入（Token 加密存储）        |
 | 默认标签               | 每次同步时附加的标签                |
+| 同步并发数             | 批量同步并行数（建议 1–5）          |
 | 更新已存在的笔记       | 更新已有笔记，而非创建新笔记        |
 | Craft 按标签归档       | 按条目首标签归档到 Craft 文件夹     |
 
@@ -118,10 +119,9 @@ npm run test:contract   # 上游 record 契约与 skill 文件一致性
 | 增量同步     | 以渲染正文 hash 跳过未变化内容              |
 | 冲突时提示   | Zotero / 远端 / 双端三方冲突时询问处理方式  |
 | 自动同步     | 标签触发 / 修改触发 / 限定文献库            |
-| 同步并发数   | 批量同步并行数（建议 1–5）                  |
 | 远端改动轮询 | 定期检测 WPS / Craft 手改并提醒「取回修改」 |
 
-### 开放（MCP 出口）
+### 沉淀（MCP 出口）
 
 | 首选项 | 说明 |
 | ------ | ---- |
@@ -176,7 +176,7 @@ npm run test:contract   # 上游 record 契约与 skill 文件一致性
 
 工作机制：
 
-- **分析指令由你维护**：设置 → AI 分析里维护一份指令（prompt 或 skill 文本）。每条指令就是一句「告诉 AI 该怎么处理这篇论文」——**单轮**模式把正文和指令一次性发给你在 llm-for-zotero 里配好的模型；**Agent** 模式交给它的 `runTurn`，适合要读原图、跑脚本的任务。首次启动预置四条（写作方法拆解 / 中文摘要 + 要点 / 审稿意见式挑问题 / 深度拆解），可随意改内容、换默认项，或全部删掉自己写。
+- **分析指令由你维护**：设置 → AI 分析里维护一份指令（prompt 或 skill 文本）。每条指令就是一句「告诉 AI 该怎么处理这篇论文」——**单轮**模式把正文和指令一次性发给你在 llm-for-zotero 里配好的模型；**Agent** 模式交给它的 `runTurn`，适合要读原图、跑脚本的任务。首次启动预置四条（写作方法拆解 / 中文摘要 + 要点 / 审稿意见式挑问题 / 深度精读），可随意改内容、换默认项，或全部删掉自己写。
 
 - **正文优先取 MinerU Markdown**：按 llm-for-zotero 自己的读取顺序取正文——`{数据目录}/llm-for-zotero-mineru/{附件 ID}/full.md` → 条目里的 `[LLM for Zotero] MinerU cache ….zip` 子附件 → Zotero PDF 解析器抽文本 → 条目摘要。取不到 Markdown 时会顺手把这篇 PDF 排进对方的自动解析队列，**不阻塞等待**——下一次分析就有 Markdown 了，谁也不用对着进度条发呆。
 

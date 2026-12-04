@@ -7,11 +7,16 @@ export { initLocale, getString, getLocaleID };
  * Initialize locale data
  */
 function initLocale() {
+  // preferences.ftl 也要进入全局 Localization：设置页里的动态控件（分析指令
+  // 列表等）通过 getString 取文案，不能只依赖 XUL 文档自身的 DOM 本地化。
   const l10n = new (
     typeof Localization === "undefined"
       ? ztoolkit.getGlobal("Localization")
       : Localization
-  )([`${config.addonRef}-addon.ftl`], true);
+  )(
+    [`${config.addonRef}-addon.ftl`, `${config.addonRef}-preferences.ftl`],
+    true,
+  );
   addon.data.locale = {
     current: l10n,
   };

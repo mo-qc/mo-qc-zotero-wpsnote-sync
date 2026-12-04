@@ -19,7 +19,7 @@ import {
 import { clearCraftDocIdFromExtra } from "./craftSync";
 import { runWithConcurrency } from "../utils/concurrencyHelper";
 import { pullFromCraft, pullFromWps } from "./ui";
-import { applyFluentDialogStyles } from "../utils/winui3";
+import { applyNativeDialogStyles } from "../utils/nativeStyles";
 import { getString } from "../utils/locale";
 
 type ChangedEntry = { key: string; wpsTime: string; target: "wps" | "craft" };
@@ -401,7 +401,7 @@ async function showChangeDialog(changed: ChangedEntry[]): Promise<void> {
     fitContent: true,
     noDialogMode: true,
   });
-  applyFluentDialogStyles(dialog, dialogData);
+  applyNativeDialogStyles(dialog, dialogData);
 
   await dialog.dialogData.unloadLock!.promise;
 

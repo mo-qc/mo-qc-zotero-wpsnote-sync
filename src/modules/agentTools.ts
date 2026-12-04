@@ -16,7 +16,6 @@ import { getAllMappings } from "./syncMapping";
 import { pollOnce } from "./changePoller";
 import { pullFromWps } from "./ui";
 import { getPref } from "../utils/prefs";
-import { extractItemData } from "./zoteroItem";
 import { missingToolNames } from "../utils/toolRegistry";
 
 export interface ToolDef {
@@ -214,177 +213,6 @@ const pullTool: ToolDef = {
   },
 };
 
-// ===== paper-deconstruction 数据桥（vendor/paper-deconstruction-skills 的 Zotero 通道）=====
-// 对齐 zotero_local.py 的选择器语义（题名/DOI/8位key/zotero://链接/集合递归/全库），
-// 但在 Zotero 进程内执行：无 SQLite 锁风险，且能读到 zotero_local.py 拿不到的批注/子笔记。
-
-const PAPER_ITEM_TYPES = new Set([
-  "journalArticle",
-  "conferencePaper",
-  "preprint",
-  "bookSection",
-  "book",
-  "report",
-  "thesis",
-  "manuscript",
-  "document",
-]);
-
-/** 从 zotero://select/… 与 zotero://open-pdf/… 链接提取 8 位条目 key */
-function keyFromZoteroLink(link: string): string | null {
-  const m = link.match(
-    /^zotero:\/\/(?:select|open-pdf)\/[^/\s]+\/(?:items\/)?([A-Za-z0-9]{8})(?:[/?#]|$)/,
-  );
-  return m ? m[1].toUpperCase() : null;
-}
-
-function countPdfAnnotations(item: Zotero.Item): number {
-  let n = 0;
-  const attIds = item.getAttachments ? item.getAttachments() : [];
-  for (const attId of attIds) {
-    const att = Zotero.Items.get(attId);
-    if (!att || !att.isPDFAttachment || !att.isPDFAttachment()) continue;
-    try {
-      n += (att.getAnnotations?.() || []).length;
-    } catch (e) {
-      /* 批注读取失败不阻塞清单 */
-    }
-  }
-  return n;
-}
-
-function itemTypeKey(item: Zotero.Item): string {
-  const t = item.itemType as unknown;
-  if (typeof t === "string") return t;
-  return String((t as { key?: string })?.key || "");
-}
-
-async function pdfStatus(item: Zotero.Item): Promise<{
-  status: "ok" | "missing_file" | "no_pdf";
-  pdfCount: number;
-}> {
-  const attIds = item.getAttachments ? item.getAttachments() : [];
-  let pdfCount = 0;
-  let anyExists = false;
-  for (const attId of attIds) {
-    const att = Zotero.Items.get(attId);
-    if (!att || !att.isPDFAttachment || !att.isPDFAttachment()) continue;
-    pdfCount++;
-    try {
-      const p = String(att.getFilePath?.() || "");
-      if (p && typeof IOUtils !== "undefined" && (await IOUtils.exists(p)))
-        anyExists = true;
-      else if (p) anyExists = anyExists || false;
-      else anyExists = true; // 路径不可判定时按存在处理，交给后续核验
-    } catch (e) {
-      anyExists = true;
-    }
-  }
-  if (!pdfCount) return { status: "no_pdf", pdfCount };
-  return { status: anyExists ? "ok" : "missing_file", pdfCount };
-}
-
-function selectLink(item: Zotero.Item): string {
-  const attIds = item.getAttachments ? item.getAttachments() : [];
-  for (const attId of attIds) {
-    const att = Zotero.Items.get(attId);
-    if (att && att.isPDFAttachment && att.isPDFAttachment())
-      return `zotero://open-pdf/library/items/${att.key}`;
-  }
-  return `zotero://select/library/items/${item.key}`;
-}
-
-/** 集合完整路径（父链拼接，如 "多智能体/医疗"） */
-function collectionPath(col: Zotero.Collection): string {
-  const parts: string[] = [String(col.name)];
-  let pid = col.parentID;
-  let guard = 0;
-  while (pid && guard++ < 20) {
-    const parent = Zotero.Collections.get(pid);
-    if (!parent) break;
-    parts.unshift(String(parent.name));
-    pid = parent.parentID;
-  }
-  return parts.join("/");
-}
-
-/** 按层级路径或名称找集合；路径精确匹配优先，其次尾段同名（全部返回，由调用方处理歧义） */
-function findCollections(
-  libraryID: number,
-  selector: string,
-): Zotero.Collection[] {
-  const all = Zotero.Collections.getByLibrary(libraryID) as any[];
-  const norm = selector.replace(/^\/+|\/+$/g, "").trim();
-  const exact = all.filter(
-    (c) => collectionPath(c as Zotero.Collection) === norm,
-  );
-  if (exact.length) return exact;
-  return all.filter((c) => String(c.name) === norm);
-}
-
-/** 递归收集集合（含子集合）的条目 id，跨集合去重 */
-function collectCollectionItemIds(
-  col: Zotero.Collection,
-  seen: Set<number>,
-): void {
-  for (const it of (col.getChildItems() || []) as unknown as Zotero.Item[]) {
-    const id = (it as { id?: number }).id;
-    if (typeof id === "number" && !seen.has(id)) seen.add(id);
-  }
-  for (const child of col.getChildCollections() || []) {
-    collectCollectionItemIds(child as Zotero.Collection, seen);
-  }
-}
-
-async function searchBySelector(
-  libraryID: number,
-  selector: string,
-): Promise<Zotero.Item[]> {
-  const trimmed = selector.trim();
-  // 1) zotero:// 链接
-  const linkKey = keyFromZoteroLink(trimmed);
-  if (linkKey) {
-    const it = Zotero.Items.getByLibraryAndKey(libraryID, linkKey);
-    return it ? [it] : [];
-  }
-  // 2) 8 位条目 key
-  if (/^[A-Za-z0-9]{8}$/.test(trimmed)) {
-    const it = Zotero.Items.getByLibraryAndKey(
-      libraryID,
-      trimmed.toUpperCase(),
-    );
-    if (it) return [it];
-  }
-  // 3) DOI（归一化前缀后精确匹配）
-  const doi = trimmed
-    .replace(/^https?:\/\/(dx\.)?doi\.org\//i, "")
-    .replace(/^doi:\s*/i, "");
-  if (/^10\.\d{4,}\//.test(doi)) {
-    const s = new Zotero.Search();
-    (s as { libraryID: number }).libraryID = libraryID;
-    s.addCondition("DOI", "is", doi);
-    const ids = await s.search();
-    const items = Zotero.Items.get(ids) as Zotero.Item[];
-    if (items.length) return items;
-  }
-  // 4) 题名包含
-  const s = new Zotero.Search();
-  (s as { libraryID: number }).libraryID = libraryID;
-  s.addCondition("title", "contains", trimmed);
-  const ids = await s.search();
-  return Zotero.Items.get(ids) as Zotero.Item[];
-}
-
-function isPaperCandidate(item: Zotero.Item): boolean {
-  if (!item || !item.isRegularItem || !item.isRegularItem()) return false;
-  if (PAPER_ITEM_TYPES.has(itemTypeKey(item))) return true;
-  const attIds = item.getAttachments ? item.getAttachments() : [];
-  return attIds.some((attId) => {
-    const att = Zotero.Items.get(attId);
-    return Boolean(att && att.isPDFAttachment && att.isPDFAttachment());
-  });
-}
-
 export const TOOL_DEFS: ToolDef[] = [statusTool, pollTool, syncTool, pullTool];
 
 /** 统一执行入口：MCP tools/call 与 agent 工具共用。 */
@@ -428,9 +256,8 @@ export async function executeTool(
  *
  * 3.9.22 实测：`Zotero.LLMForZotero` 对象在启动早期就存在，但 agent 子系统
  * 尚未初始化时 `registerTool` 会抛 "Agent subsystem is not initialized"。
- * 旧实现只要对象存在就停止重试，且重试上限 60s，导致本插件六个工具
- * 在真机上完全缺席（AI 深化的数据桥因此失效）。另外对方插件重载会清空
- * 注册表，必须周期性对账补注册。
+ * 旧实现只要对象存在就停止重试，且重试上限 60s，导致本插件四个工具
+ * 在真机上完全缺席。另外对方插件重载会清空注册表，必须周期性对账补注册。
  */
 const REGISTERED_NAMES = new Set<string>();
 /** 连续注册失败次数；达到上限后不再重试该工具（避免死循环打日志）。 */

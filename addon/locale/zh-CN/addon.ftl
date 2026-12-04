@@ -16,17 +16,6 @@ autosync-remote-conflict = 检测到 { $target } 端有手改，自动同步已�
 autosync-both-conflict = 检测到 Zotero 与远端同时修改，自动同步已跳过以避免覆盖，请手动同步或回流：{ $title }
 autosync-deferred-given-up = 自动同步等待其他操作完成超时，条目 { $key } 的本次变更未推送，请手动同步
 sync-history-title = 文献笔记档案
-ai-status-detecting = 正在检测集成状态…
-ai-status-no-llmfz = ❌ 未检测到 llm-for-zotero 插件——LLM 拆解菜单不可用（请先安装并启用 llm-for-zotero）
-ai-status-no-dir = ⚠️ 未找到 llm-for-zotero 的 skill 目录——请先打开一次 LLM-for-Zotero 对话，然后点「刷新状态」
-ai-status-installed = ✅ llm-for-zotero 已安装；paper-deconstruction skill 已注册（版本 { $version }）——重启 Zotero 后其 Agent 即可 load_skill
-ai-status-not-registered = ✅ llm-for-zotero 已安装；paper-deconstruction 未注册——点上方按钮一键注册
-ai-status-outdated = ⚠️ skill 需更新：已装 { $installed } / 需要 { $expected }，文件 { $present }/{ $total }——点上方按钮重新注册
-ai-status-no-source = ❌ 插件包内 skill 源文件不可读（安装异常，请重装插件）
-ai-install-ok = ✅ 注册成功（{ $n } 个文件）——重启 Zotero 后生效
-ai-install-fail = ❌ 注册失败：{ $error }
-ai-install-no-dir = ❌ 无法定位 skill 目录——请先打开一次 LLM-for-Zotero 对话再重试
-pref-aiSkillPath-label = skill 目录
 
 # —— 错误提示与处理建议（结果面板）——
 error-label-network = [网络]
@@ -140,7 +129,6 @@ pref-preview-invalid-xml = 预览渲染失败（输出不是合法 XML），请�
 pref-lib-personal = 个人库
 pref-lib-group = 群组库
 pref-lib-feed = 订阅
-pref-skill-no-version = 无版本标记
 
 # —— 远端改动轮询弹窗 ——
 poll-more = …共 { $n } 篇
@@ -172,19 +160,8 @@ err-craft-no-doc-id = Craft 创建文档未返回 id
 err-craft-body-pending = 文档已创建，正文写入失败待重试
 err-craft-restored-pending = 回收站文档已重建，正文写入失败待重试
 
-# —— 素材库同步明细 ——
-
-# —— AI 拆解工具审批拒绝原因 ——
-approval-unknown-tool = 确认事件未指明工具名
-approval-denied-library = { $name } 属于库级变更/任意脚本，已拒绝
-approval-denied-write = { $name } 是写操作且本次拆解不需要，已拒绝
-approval-denied-scope = { $name } 的操作超出本次单篇/素材库范围，已拒绝
-approval-denied-cmd = { $name } 仅允许执行 library.py measure/index，已拒绝
-approval-denied-path = { $name } 的读写范围无法确认在素材库目录内，已拒绝
-approval-denied-unknown = { $name } 不在本次拆解工具白名单
 history-btn-retry = 重试
 history-btn-clear-mapping = 清除映射
-ai-status-stale = 检测到 { $n } 个历史残留文件，点击「注册 / 更新」自动清理
 
 menu-analysis-item = AI 分析此论文
 menu-analysis-workbench = AI 分析工作台…

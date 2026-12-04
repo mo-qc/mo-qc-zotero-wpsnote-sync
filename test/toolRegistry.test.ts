@@ -42,9 +42,9 @@ describe("toolRegistry", function () {
         missingToolNames(listed, [
           "wps_sync_status",
           "wps_sync_item",
-          "paper_material_search",
+          "wps_pull_note",
         ]),
-      ).to.deep.equal(["wps_sync_item", "paper_material_search"]);
+      ).to.deep.equal(["wps_sync_item", "wps_pull_note"]);
     });
 
     it("全部存在时返回空数组", function () {

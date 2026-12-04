@@ -61,12 +61,12 @@ A Zotero 10+ plugin that syncs literature items, notes, PDF links, and annotatio
 The plugin is organized around one goal — turning a paper into a maintainable
 structured note:
 
-| Stage    | Entry points                                        | What happens                                                                                        |
-| -------- | --------------------------------------------------- | --------------------------------------------------------------------------------------------------- |
-| ① Draft  | Generate / update note, Rebuild note, AI Analysis ▸ | Template rendering + annotation aggregation, pushed to the targets; optional AI analysis child note |
-| ② Refine | Keep editing in WPS / Craft                         | Notes are outsourced to WPS Notes / Craft documents                                                 |
-| ③ Align  | Pull back changes, Note Archive                     | Three-way conflict detection (Zotero / WPS / Craft) with incremental merge                          |
-| ④ Keep   | Material records to notes, MCP Server               | Material assets become [PaperMaterials] child notes; external agents use MCP                        |
+| Stage     | Entry points                                        | What happens                                                                                        |
+| --------- | --------------------------------------------------- | --------------------------------------------------------------------------------------------------- |
+| ① Draft   | Generate / update note, Rebuild note, AI Analysis ▸ | Template rendering + annotation aggregation, pushed to the targets; optional AI analysis child note |
+| ② Refine  | Keep editing in WPS / Craft                         | Notes are outsourced to WPS Notes / Craft documents                                                 |
+| ③ Align   | Pull back changes, Note Archive                     | Three-way conflict detection (Zotero / WPS / Craft) with incremental merge                          |
+| ④ Archive | MCP Server, external AI clients                     | External agents read sync status and (when explicitly enabled) trigger sync/pull via MCP            |
 
 Right-click a collection to generate / update notes for all of its items at once.
 
@@ -82,7 +82,7 @@ The built XPI will be in `.scaffold/build/`.
 
 ```sh
 npm run test:unit       # unit tests
-npm run test:contract   # upstream record contract + skill file consistency
+npm run test:contract   # analysis i18n key coverage, stale-key bans, prompt placeholders
 ```
 
 ## Configuration
@@ -103,15 +103,16 @@ The settings page follows the note lifecycle in four tabs:
 
 ### Process (targets and connections)
 
-| Preference             | Description                                |
-| ---------------------- | ------------------------------------------ |
-| Sync targets           | WPS Notes / Craft documents / both         |
-| MCP interface          | Cloud MCP or local streamable_http         |
-| Endpoint / key         | WPS MCP endpoint and API key / local token |
-| Craft API link / token | Craft access (token stored obfuscated)     |
-| Default tags           | Tags added to every synced note            |
-| Update existing notes  | Update instead of creating duplicates      |
-| Archive Craft by tag   | File Craft docs by the item's first tag    |
+| Preference             | Description                                       |
+| ---------------------- | ------------------------------------------------- |
+| Sync targets           | WPS Notes / Craft documents / both                |
+| MCP interface          | Cloud MCP or local streamable_http                |
+| Endpoint / key         | WPS MCP endpoint and API key / local token        |
+| Craft API link / token | Craft access (token stored obfuscated)            |
+| Default tags           | Tags added to every synced note                   |
+| Sync concurrency       | Parallel workers for batch sync (recommended 1–5) |
+| Update existing notes  | Update instead of creating duplicates             |
+| Archive Craft by tag   | File Craft docs by the item's first tag           |
 
 ### Align (incremental, conflicts, automation)
 
@@ -120,10 +121,9 @@ The settings page follows the note lifecycle in four tabs:
 | Incremental sync     | Skip unchanged content via rendered-body hash                |
 | Prompt on conflict   | Ask on three-way conflicts (Zotero / remote / both)          |
 | Auto sync            | By tag / on modify / limited to selected libraries           |
-| Sync concurrency     | Parallel workers for batch sync (recommended 1–5)            |
 | Remote change poller | Detect WPS / Craft hand edits and prompt "Pull back changes" |
 
-### Keep (MCP exit)
+### Archive (MCP exit)
 
 | Preference       | Description                                                   |
 | ---------------- | ------------------------------------------------------------- |
@@ -168,7 +168,6 @@ Common variables include `title`, `authors`, `yearOrDate`, `publicationTitle`, `
 │   └── utils/          # Shared utilities (template engine, XML helpers, prefs)
 ├── test/               # Unit tests
 ├── typings/            # TypeScript declarations
-├── vendor/             # Vendored third-party assets (see Paper Deconstruction)
 └── zotero-plugin.config.ts
 ```
 
@@ -178,7 +177,7 @@ Turn a paper into a Markdown note through llm-for-zotero, and push the note to W
 
 How it works:
 
-- **Analysis prompts you control**: Preferences → AI Analysis keeps a list of prompts (or skill text). Each entry is "tell the AI how to handle this paper" — pick **single-call** mode to send the body and the prompt to your llm-for-zotero model in one shot, or **agent** mode to hand the task to its `runTurn` when the job needs to read figures or run scripts. The first run seeds four presets (writing-craft breakdown, Chinese abstract, review comments, deep run); edit them, pick a different default, or replace them entirely.
+- **Analysis prompts you control**: Preferences → AI Analysis keeps a list of prompts (or skill text). Each entry is "tell the AI how to handle this paper" — pick **single-call** mode to send the body and the prompt to your llm-for-zotero model in one shot, or **agent** mode to hand the task to its `runTurn` when the job needs to read figures or run scripts. The first run seeds four presets (writing-craft breakdown, Chinese abstract, review comments, deep read); edit them, pick a different default, or replace them entirely.
 
 - **Body text first from MinerU Markdown**: the plugin reads llm-for-zotero's own artifact — `{data dir}/llm-for-zotero-mineru/{attachment id}/full.md` → the `[LLM for Zotero] MinerU cache ….zip` child attachment → PDF text via Zotero's PDF worker → the abstract. When no Markdown exists it quietly queues the PDF in llm-for-zotero's auto-parse queue, so the next run picks up Markdown without anyone waiting on a progress bar.
 

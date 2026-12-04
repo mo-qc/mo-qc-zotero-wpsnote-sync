@@ -20,9 +20,56 @@ import { runAnalysis } from "./runner";
 import { writeAnalysisNote, bodyKindLabel } from "./notes";
 import { syncItemWithLock } from "../syncEngine";
 import { getString } from "../../utils/locale";
-import { injectFluentStyles, WINUI3_CSS } from "../../utils/winui3";
+import { injectNativeStyles } from "../../utils/nativeStyles";
 
 const WINDOW_ID = "zws-analysis-workbench";
+const XHTML_NS = "http://www.w3.org/1999/xhtml";
+
+const WORKBENCH_CSS = `
+#zws-analysis-root { font-size: 13px; }
+.zwb-toolbar { display: flex; gap: 8px; align-items: center; margin: 10px 0; flex-wrap: wrap; }
+.zwb-actions {
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+  padding: 8px 0;
+  background: Canvas;
+  border-top: 1px solid var(--zws-border);
+}
+.zwb-list {
+  max-height: 320px;
+  overflow: auto;
+  border: 1px solid var(--zws-border-strong);
+  border-radius: 4px;
+  padding: 4px;
+}
+.zwb-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 4px;
+  border-bottom: 1px solid var(--zws-border);
+}
+.zwb-row:last-child { border-bottom: none; }
+.zwb-row input[type="checkbox"] { flex: 0 0 auto; }
+.zwb-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.zwb-title strong { overflow: hidden; text-overflow: ellipsis; }
+.zwb-sub { color: var(--zws-muted); font-size: 12px; margin-left: 6px; }
+.zwb-state { min-width: 5em; text-align: right; font-size: 12px; color: var(--zws-muted); }
+.zwb-log {
+  margin-top: 12px;
+  padding: 8px;
+  border: 1px solid var(--zws-border);
+  border-radius: 4px;
+  background: color-mix(in srgb, CanvasText 5%, Canvas);
+  font-family: var(--zws-mono);
+  font-size: 11px;
+  white-space: pre-wrap;
+  max-height: 180px;
+  overflow: auto;
+}
+.zwb-prompt-select { max-width: 320px; }
+`;
 
 type RowState = "idle" | "queued" | "running" | "done" | "failed" | "skipped";
 
@@ -35,18 +82,28 @@ interface WorkbenchRow {
 
 let openWindow: Window | null = null;
 let abortController: { abort: () => void } | null = null;
+let selectedPromptId = "";
 
 function topLevelHtml(win: Window): HTMLElement | null {
   return win.document.getElementById("zws-analysis-root") as HTMLElement | null;
 }
 
 function makeHtml(doc: Document, tag: string, className?: string): HTMLElement {
-  const el = doc.createElementNS(
-    "http://www.w3.org/1999/xhtml",
-    tag,
-  ) as HTMLElement;
+  const el = doc.createElementNS(XHTML_NS, tag) as HTMLElement;
   if (className) el.className = className;
   return el;
+}
+
+function createXulButton(
+  doc: Document,
+  label: string,
+  onCommand: () => void,
+): any {
+  const button = doc.createXULElement("button") as any;
+  button.setAttribute("native", "true");
+  button.setAttribute("label", label);
+  button.addEventListener("command", onCommand);
+  return button;
 }
 
 function selectedItems(): Zotero.Item[] {
@@ -94,7 +151,8 @@ export async function openAnalysisWorkbench(): Promise<void> {
   if (openWindow && !openWindow.closed) {
     openWindow.focus();
     const root = topLevelHtml(openWindow);
-    if (root) renderWorkbench(openWindow, root);
+    // 批处理运行中重绘会丢失进度 DOM；仅在空闲时刷新指令列表。
+    if (root && !abortController) renderWorkbench(openWindow, root);
     return;
   }
   const parent = Zotero.getMainWindow();
@@ -110,20 +168,12 @@ export async function openAnalysisWorkbench(): Promise<void> {
     if (win.document?.readyState === "complete") resolve();
     else win.addEventListener("load", () => resolve(), { once: true });
   });
-  injectFluentStyles(win.document);
-  const style = win.document.createElement("style");
-  style.textContent = `${WINUI3_CSS}
-    #zws-analysis-root { font-size: 13px; }
-    .zwb-row { display: flex; align-items: center; gap: 8px; padding: 6px 4px; border-bottom: 1px solid rgba(0,0,0,.08); }
-    .zwb-row input[type="checkbox"] { flex: 0 0 auto; }
-    .zwb-title { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    .zwb-sub { color: rgba(0,0,0,.55); font-size: 12px; margin-left: 6px; }
-    .zwb-state { min-width: 5em; text-align: right; font-size: 12px; }
-    .zwb-log { margin-top: 12px; padding: 8px; border-radius: 8px; background: rgba(0,0,0,.05); font-family: Menlo, Consolas, monospace; font-size: 11px; white-space: pre-wrap; max-height: 180px; overflow: auto; }
-    .zwb-toolbar { display: flex; gap: 8px; align-items: center; margin: 10px 0; flex-wrap: wrap; }
-    .zwb-list { max-height: 320px; overflow: auto; border: 1px solid rgba(0,0,0,.1); border-radius: 8px; padding: 4px; }
-  `;
-  win.document.head?.append(style);
+  injectNativeStyles(win.document);
+  // XUL 文档没有 HTML head；把专用样式挂到 documentElement 才会生效。
+  const style = win.document.createElementNS(XHTML_NS, "style");
+  style.id = "zws-analysis-workbench-styles";
+  style.textContent = WORKBENCH_CSS;
+  (win.document.documentElement || win.document).appendChild(style);
   openWindow = win;
   win.addEventListener("unload", () => {
     openWindow = null;
@@ -154,8 +204,12 @@ function renderWorkbench(win: Window, root: HTMLElement): void {
     checked: true,
   }));
   const prompts = loadAnalysisPrompts();
-  let activePromptId: string =
+  const defaultPromptId =
     getDefaultAnalysisPrompt()?.id || prompts[0]?.id || "";
+  let activePromptId = prompts.some((entry) => entry.id === selectedPromptId)
+    ? selectedPromptId
+    : defaultPromptId;
+  selectedPromptId = activePromptId;
 
   const heading = makeHtml(doc, "h2");
   heading.textContent = getString("analysis-workbench-title");
@@ -169,28 +223,36 @@ function renderWorkbench(win: Window, root: HTMLElement): void {
   const toolbar = makeHtml(doc, "div", "zwb-toolbar");
   const promptLabel = makeHtml(doc, "label", "zws-label");
   promptLabel.textContent = getString("analysis-prompt-label");
-  const promptSelect = makeHtml(
-    doc,
-    "select",
-    "zws-menulist",
-  ) as HTMLSelectElement;
+  // XUL 文档里的 HTML select 无法可靠展开，改用原生 menulist。
+  const promptSelect = doc.createXULElement("menulist") as any;
+  promptSelect.setAttribute("id", "zws-analysis-prompt-select");
+  promptSelect.setAttribute("native", "true");
+  promptSelect.setAttribute("class", "zwb-prompt-select");
+  const promptPopup = doc.createXULElement("menupopup") as any;
   for (const prompt of prompts) {
-    const option = doc.createElementNS(
-      "http://www.w3.org/1999/xhtml",
-      "option",
-    ) as HTMLOptionElement;
-    option.value = prompt.id;
-    option.textContent = `${prompt.name}${prompt.mode === "agent" ? " · Agent" : ""}`;
-    if (prompt.id === activePromptId) option.selected = true;
-    promptSelect.append(option);
+    const option = doc.createXULElement("menuitem") as any;
+    option.setAttribute("value", prompt.id);
+    option.setAttribute(
+      "label",
+      `${prompt.name}${prompt.mode === "agent" ? " · Agent" : ""}`,
+    );
+    promptPopup.appendChild(option);
   }
-  promptSelect.addEventListener("change", () => {
-    activePromptId = promptSelect.value;
-  });
-  const refreshBtn = makeHtml(doc, "button", "zws-btn") as HTMLButtonElement;
-  refreshBtn.type = "button";
-  refreshBtn.textContent = getString("analysis-refresh-selection");
-  refreshBtn.addEventListener("click", () => renderWorkbench(win, root));
+  promptSelect.appendChild(promptPopup);
+  promptSelect.value = activePromptId;
+  const updateActivePrompt = () => {
+    const value = String(promptSelect.value || "");
+    if (!prompts.some((entry) => entry.id === value)) return;
+    activePromptId = value;
+    selectedPromptId = value;
+  };
+  promptSelect.addEventListener("command", updateActivePrompt);
+  promptSelect.addEventListener("change", updateActivePrompt);
+  const refreshBtn = createXulButton(
+    doc,
+    getString("analysis-refresh-selection"),
+    () => renderWorkbench(win, root),
+  );
   toolbar.append(promptLabel, promptSelect, refreshBtn);
   root.append(toolbar);
 
@@ -204,6 +266,7 @@ function renderWorkbench(win: Window, root: HTMLElement): void {
   const rowEls: Array<{ row: WorkbenchRow; state: HTMLElement }> = [];
   for (const row of rows) {
     const line = makeHtml(doc, "div", "zwb-row");
+    // XUL checkbox 没有 label 时尺寸为 0；这里保留 HTML checkbox 以确保可见可点。
     const check = makeHtml(doc, "input") as HTMLInputElement;
     check.type = "checkbox";
     check.checked = row.checked;
@@ -227,13 +290,27 @@ function renderWorkbench(win: Window, root: HTMLElement): void {
   root.append(list);
 
   // ── 操作按钮 ──
-  const actions = makeHtml(doc, "div", "zwb-toolbar");
-  const runBtn = makeHtml(doc, "button", "zws-btn") as HTMLButtonElement;
-  runBtn.type = "button";
-  runBtn.textContent = getString("analysis-run");
-  const stopBtn = makeHtml(doc, "button", "zws-btn") as HTMLButtonElement;
-  stopBtn.type = "button";
-  stopBtn.textContent = getString("analysis-stop");
+  const actions = makeHtml(doc, "div", "zwb-toolbar zwb-actions");
+  const runBtn = createXulButton(doc, getString("analysis-run"), () => {
+    if (running) return;
+    const prompt = prompts.find((entry) => entry.id === activePromptId);
+    if (!prompt) {
+      appendLog(root, getString("analysis-no-prompt"));
+      return;
+    }
+    const targets = rowEls.filter(
+      (entry) => entry.row.checked && entry.row.state !== "done",
+    );
+    if (!targets.length) {
+      appendLog(root, getString("analysis-nothing-selected"));
+      return;
+    }
+    void runQueue(root, targets, prompt, setRunning);
+  });
+  const stopBtn = createXulButton(doc, getString("analysis-stop"), () => {
+    abortController?.abort();
+    appendLog(root, getString("analysis-stop-requested"));
+  });
   stopBtn.disabled = true;
   actions.append(runBtn, stopBtn);
   root.append(actions);
@@ -251,28 +328,6 @@ function renderWorkbench(win: Window, root: HTMLElement): void {
     promptSelect.disabled = value;
     refreshBtn.disabled = value;
   };
-
-  stopBtn.addEventListener("click", () => {
-    abortController?.abort();
-    appendLog(root, getString("analysis-stop-requested"));
-  });
-
-  runBtn.addEventListener("click", () => {
-    if (running) return;
-    const prompt = prompts.find((entry) => entry.id === activePromptId);
-    if (!prompt) {
-      appendLog(root, getString("analysis-no-prompt"));
-      return;
-    }
-    const targets = rowEls.filter(
-      (entry) => entry.row.checked && entry.row.state !== "done",
-    );
-    if (!targets.length) {
-      appendLog(root, getString("analysis-nothing-selected"));
-      return;
-    }
-    void runQueue(root, targets, prompt, setRunning);
-  });
 }
 
 async function runQueue(

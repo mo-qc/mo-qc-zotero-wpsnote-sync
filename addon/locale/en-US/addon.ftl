@@ -16,17 +16,6 @@ autosync-remote-conflict = Manual { $target } changes detected; auto-sync skippe
 autosync-both-conflict = Both Zotero and the remote note changed; auto-sync skipped to avoid overwriting. Sync or pull manually: { $title }
 autosync-deferred-given-up = Auto-sync timed out waiting for another operation; changes to { $key } were not pushed. Please sync manually.
 sync-history-title = Literature Note Archive
-ai-status-detecting = Detecting integration status…
-ai-status-no-llmfz = ❌ llm-for-zotero not detected — the LLM deconstruct menu is unavailable (install and enable llm-for-zotero first)
-ai-status-no-dir = ⚠️ llm-for-zotero skills directory not found — open an LLM-for-Zotero conversation once, then click "Refresh status"
-ai-status-installed = ✅ llm-for-zotero installed; paper-deconstruction skill registered (version { $version }) — restart Zotero so its agent can load_skill
-ai-status-not-registered = ✅ llm-for-zotero installed; paper-deconstruction NOT registered — click the button above to register
-ai-status-outdated = ⚠️ Skill update needed: installed { $installed } / expected { $expected }, files { $present }/{ $total } — click the button above to re-register
-ai-status-no-source = ❌ Bundled skill source unreadable (broken install, please reinstall the plugin)
-ai-install-ok = ✅ Registered ({ $n } files) — restart Zotero to take effect
-ai-install-fail = ❌ Registration failed: { $error }
-ai-install-no-dir = ❌ Cannot locate skills directory — open an LLM-for-Zotero conversation once and retry
-pref-aiSkillPath-label = Skill directory
 
 # —— Error labels and action advice (result panel) ——
 error-label-network = [Network]
@@ -140,7 +129,6 @@ pref-preview-invalid-xml = Preview failed (output is not valid XML) — switch t
 pref-lib-personal = Personal library
 pref-lib-group = Group library
 pref-lib-feed = Feed
-pref-skill-no-version = No version stamp
 
 # —— Remote-change poll dialog ——
 poll-more = …and { $n } more
@@ -172,19 +160,8 @@ err-craft-no-doc-id = Craft create document returned no id
 err-craft-body-pending = Document created; body write failed and will be retried
 err-craft-restored-pending = Trashed document rebuilt; body write failed and will be retried
 
-# —— Material library sync details ——
-
-# —— AI deconstruction tool approval denials ——
-approval-unknown-tool = Confirmation event did not specify a tool name
-approval-denied-library = { $name } is a library-wide change / arbitrary script — denied
-approval-denied-write = { $name } is a write operation not needed for this deconstruction — denied
-approval-denied-scope = { $name } goes beyond this single paper / material library scope — denied
-approval-denied-cmd = { $name } may only run library.py measure/index — denied
-approval-denied-path = { $name } read/write scope cannot be confirmed inside the material library — denied
-approval-denied-unknown = { $name } is not in this deconstruction's tool whitelist
 history-btn-retry = Retry
 history-btn-clear-mapping = Clear mapping
-ai-status-stale = { $n } stale file(s) from an older install — click "Register / Update" to clean up
 
 menu-analysis-item = AI Analyze This Paper
 menu-analysis-workbench = AI Analysis Workbench…

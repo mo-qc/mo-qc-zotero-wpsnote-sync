@@ -100,6 +100,6 @@ pref-prompt-save = Save
 pref-prompt-cancel = Cancel
 pref-prompt-empty = No analysis prompts yet. Click "Add analysis prompt" to create one.
 pref-prompt-name-placeholder = Prompt name, e.g. "Writing craft breakdown"
-pref-prompt-content-placeholder = Tell the AI how to handle this paper… available placeholders: {{title}} {{authors}} {{year}} {{venue}} {{body}}
+pref-prompt-content-placeholder = Tell the AI how to handle this paper… available placeholders: { $placeholders }
 pref-prompt-mode-single = Single call (call the model directly)
 pref-prompt-mode-agent = Agent (llm-for-zotero processes step by step)

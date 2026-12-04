@@ -27,6 +27,7 @@ export interface ZoteroNote {
 }
 
 export interface ZoteroAttachment {
+  id?: number;
   key: string;
   title: string;
   path?: string;
@@ -56,6 +57,7 @@ export interface ZoteroAnnotation {
 
 export interface ZoteroItemData {
   key: string;
+  libraryID?: number;
   title: string;
   itemType: string;
   creators: string[];

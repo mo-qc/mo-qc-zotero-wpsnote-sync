@@ -99,6 +99,6 @@ pref-prompt-save = 保存
 pref-prompt-cancel = 取消
 pref-prompt-empty = 还没有分析指令，点「新增分析指令」添加一条。
 pref-prompt-name-placeholder = 指令名称，如「论文写作方法拆解」
-pref-prompt-content-placeholder = 告诉 AI 怎么处理这篇论文…可用 {{title}} {{authors}} {{year}} {{venue}} {{body}} 占位
+pref-prompt-content-placeholder = 告诉 AI 怎么处理这篇论文…可用 { $placeholders } 占位
 pref-prompt-mode-single = 单轮（直接调用模型）
 pref-prompt-mode-agent = Agent（llm-for-zotero 逐步处理）

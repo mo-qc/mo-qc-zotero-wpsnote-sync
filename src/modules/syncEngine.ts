@@ -7,7 +7,8 @@ import {
   getSelectedItems,
   getSelectedCollectionItems,
   extractItemData,
-  getAttachmentDataUrl,
+  getAttachmentDataUrlAsync,
+  hydrateAttachmentPaths,
   getItemModifiedTime,
 } from "./zoteroItem";
 import {
@@ -63,6 +64,7 @@ function collectSyncImages(notes: ZoteroNote[]) {
 
 async function resolveImageSrc(
   img: ZoteroNoteImage,
+  libraryID: number,
 ): Promise<string | undefined> {
   if (img.dataUrl) return img.dataUrl;
   const src = img.src;
@@ -71,7 +73,10 @@ async function resolveImageSrc(
     return src;
   }
   if (img.attachmentKey) {
-    const dataUrl = getAttachmentDataUrl(img.attachmentKey);
+    const dataUrl = await getAttachmentDataUrlAsync(
+      img.attachmentKey,
+      libraryID,
+    );
     if (dataUrl) return dataUrl;
   }
   return undefined;
@@ -101,6 +106,7 @@ async function syncNoteImages(
   noteId: string,
   anchorId: string,
   notes: ZoteroNote[],
+  libraryID: number,
   position: "before" | "after" = "after",
 ) {
   const noteImages = collectSyncImages(notes);
@@ -109,7 +115,7 @@ async function syncNoteImages(
   const resolvedImages = (
     await Promise.all(
       noteImages.map(async (img) => {
-        const src = await resolveImageSrc(img);
+        const src = await resolveImageSrc(img, libraryID);
         return src ? { src, alt: img.alt || "Image" } : null;
       }),
     )
@@ -447,6 +453,8 @@ async function syncItemWps(
 
     const include = options?.include ?? getDefaultExtractOptions();
     const data = extractItemData(item, include);
+    // 附件路径须在渲染（含 hash）之前确认，否则失效路径会进入正文与指纹
+    await hydrateAttachmentPaths(data);
     const title = buildNoteTitle(data, titleTemplate);
     const xml = buildNoteXml(data, bodyTemplate);
     // 内容级基准：子笔记/批注修改不会 bump 父条目 dateModified，只有渲染正文
@@ -772,6 +780,7 @@ async function syncItemWps(
       noteId,
       imageAnchorId,
       data.notes,
+      item.libraryID,
       imageAnchorPosition,
     );
 

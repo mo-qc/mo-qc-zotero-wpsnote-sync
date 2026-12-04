@@ -54,11 +54,20 @@ function getAttachmentPath(attachment: Zotero.Item): string | undefined {
   }
 }
 
+function getAttachmentByKey(
+  attachmentKey: string,
+  libraryID: number,
+): Zotero.Item | undefined {
+  if (!Number.isFinite(libraryID)) return undefined;
+  return Zotero.Items.getByLibraryAndKey(libraryID, attachmentKey) || undefined;
+}
+
 export function getAttachmentDataUrl(
   attachmentKey: string,
+  libraryID: number,
 ): string | undefined {
   try {
-    const att = Zotero.Items.get(attachmentKey);
+    const att = getAttachmentByKey(attachmentKey, libraryID);
     if (!att || !att.isAttachment() || !att.isImageAttachment()) {
       return undefined;
     }
@@ -74,6 +83,75 @@ export function getAttachmentDataUrl(
     );
     return undefined;
   }
+}
+
+/**
+ * 异步确认图片附件的本地文件并生成 dataUrl。
+ * Zotero 的 item key 仅在 library 内唯一，查询必须带 libraryID。
+ */
+export async function getAttachmentDataUrlAsync(
+  attachmentKey: string,
+  libraryID: number,
+): Promise<string | undefined> {
+  try {
+    const att = getAttachmentByKey(attachmentKey, libraryID);
+    if (!att || !att.isAttachment() || !att.isImageAttachment()) {
+      return undefined;
+    }
+    let path: string | undefined;
+    try {
+      path = String((await att.getFilePathAsync?.()) || "") || undefined;
+    } catch {
+      // 异步检查异常时保守回退同步路径；明确返回 false 表示文件不存在，不回退。
+      path = String(att.getFilePath?.() || "") || undefined;
+    }
+    if (!path) return undefined;
+    const contentType = att.attachmentContentType || "image/png";
+    return Zotero.File.generateDataURI(path, contentType);
+  } catch (e: any) {
+    ztoolkit.log(
+      "Generate attachment data URI failed",
+      attachmentKey,
+      e?.message || String(e),
+    );
+    return undefined;
+  }
+}
+
+/**
+ * 同步推送前确认附件路径。异步 API 只验证本地文件是否存在，不会下载远端附件；
+ * LINKED_URL / 尚未下载的附件保持空 path，调用方可继续使用 attachment.url。
+ */
+export async function hydrateAttachmentPaths(
+  data: ZoteroItemData,
+): Promise<void> {
+  await Promise.all(
+    data.attachments.map(async (attachment) => {
+      const att = attachment.id
+        ? Zotero.Items.get(attachment.id)
+        : data.libraryID !== undefined
+          ? getAttachmentByKey(attachment.key, data.libraryID)
+          : undefined;
+      if (!att) return;
+      try {
+        if (typeof att.getFilePathAsync !== "function") {
+          if (!attachment.path) {
+            attachment.path = String(att.getFilePath?.() || "") || undefined;
+          }
+          return;
+        }
+        const path = String((await att.getFilePathAsync()) || "") || undefined;
+        attachment.path = path;
+      } catch (e: any) {
+        attachment.path = String(att.getFilePath?.() || "") || undefined;
+        ztoolkit.log(
+          "Hydrate attachment path failed",
+          attachment.key,
+          e?.message || String(e),
+        );
+      }
+    }),
+  );
 }
 
 function normalizeAnnotationText(html?: string): string {
@@ -376,6 +454,7 @@ export function extractItemData(
       const path = getAttachmentPath(att);
       const url = String(att.getField("url") || "");
       attachments.push({
+        id: att.id,
         title: String(att.getField("title") || "附件"),
         key: att.key,
         path,
@@ -401,6 +480,7 @@ export function extractItemData(
 
   return {
     key: item.key,
+    libraryID: item.libraryID,
     title: String(item.getField("title") || ""),
     itemType: Zotero.ItemTypes.getName(item.itemTypeID) || "document",
     creators,

@@ -13,7 +13,11 @@ import type { SyncOptions, SyncResult, ConflictKind } from "./syncTypes";
 import { markSelfSave } from "../utils/selfSave";
 import { getDefaultExtractOptions } from "../utils/extractOptions";
 import { checkCancelled } from "../utils/cancellation";
-import { extractItemData, getItemModifiedTime } from "./zoteroItem";
+import {
+  extractItemData,
+  getItemModifiedTime,
+  hydrateAttachmentPaths,
+} from "./zoteroItem";
 import { buildNoteTitle, buildNoteXml } from "../utils/xmlBuilder";
 import { wpsXmlToCraftMarkdown } from "../utils/craftMarkdown";
 import { splitTopLevelBlocks, buildDiffPlan } from "../utils/blockDiff";
@@ -412,6 +416,8 @@ export async function syncItemCraft(
 
     const include = options?.include ?? getDefaultExtractOptions();
     const data = extractItemData(item, include);
+    // 附件路径须在渲染（含 hash）之前确认，否则失效路径会进入正文与指纹
+    await hydrateAttachmentPaths(data);
     const title = buildNoteTitle(data, titleTemplate);
     // 正文与脚注分离：脚注含同步时间（每次渲染必变），指纹只算正文，
     // 否则幂等跳过永远不命中
