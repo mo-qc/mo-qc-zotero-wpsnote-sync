@@ -16,3 +16,9 @@ session-id: 20261202-2152（同会话延续）
 - 环境限制：WPS 笔记未启动，127.0.0.1:18930 连接拒绝；WPS 链未完成端到端
 - 新告警：syncMapping pref 写入约 9.5KB 触发 Zotero 性能警告；功能正常，已登记后续存储迁移项
 - 证据归档：Plan/3 最终打包装机复验
+
+## [14:22] 发布: v0.2.1 标签 + GitHub Release XPI
+
+- 动作：版本 0.2.0→0.2.1；lint/tsc/280 单测/contract/build 全绿；本机安装 0.2.1 并确认 initialized/alive=true；提交 `52f2864`，推送 `main` 与 annotated tag `v0.2.1`
+- 结果：GitHub Actions Release run `47280407845` 成功；Release `v0.2.1` 已发布 XPI（148103 bytes，SHA-256 `53c990c8346f47816d0ddcf3a02bd8dbd97818583644b28fcfcadfa8d9096bca`）；下载后 unzip 完整性通过、manifest=0.2.1；固定 `release` 标签的 update.json/update-beta.json 均指向 v0.2.1
+- 证据归档：GitHub Release `v0.2.1`、Actions run `47280407845`
