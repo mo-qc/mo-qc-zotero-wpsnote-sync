@@ -1,5 +1,10 @@
 import { expect } from "chai";
-import { WpsMcpClient, findMarkerBlockId } from "../src/modules/wpsMcpClient";
+import {
+  WpsMcpClient,
+  findMarkerBlockId,
+  parseRetryAfterMs,
+} from "../src/modules/wpsMcpClient";
+import { installTestGlobals } from "./testGlobals";
 
 type Call = { name: string; args: Record<string, any> };
 
@@ -225,6 +230,147 @@ describe("WpsMcpClient", function () {
       const id = await client.appendMarkerBlock("n1", markerXml, phrase);
       expect(id).to.be.undefined;
       expect(calls.filter((c) => c.name === "edit_block")).to.have.lengthOf(0);
+    });
+  });
+
+  describe("WpsMcpClient JSON-RPC response validation", function () {
+    const g = globalThis as any;
+    let hadZotero = false;
+    let originalZotero: any;
+    let hadZtoolkit = false;
+    let originalZtoolkit: any;
+
+    beforeEach(function () {
+      hadZotero = "Zotero" in g;
+      originalZotero = g.Zotero;
+      hadZtoolkit = "ztoolkit" in g;
+      originalZtoolkit = g.ztoolkit;
+      g.ztoolkit = { log: () => {} };
+    });
+
+    afterEach(function () {
+      if (hadZotero) g.Zotero = originalZotero;
+      else delete g.Zotero;
+      if (hadZtoolkit) g.ztoolkit = originalZtoolkit;
+      else delete g.ztoolkit;
+    });
+
+    function clientReturning(responseText: string) {
+      g.Zotero = {
+        HTTP: { request: async () => ({ status: 200, responseText }) },
+      };
+      return new WpsMcpClient({
+        endpoint: "http://127.0.0.1:0/mcp",
+        apiKey: "test",
+      });
+    }
+
+    async function expectCode(client: WpsMcpClient, id: number, code: string) {
+      let err: any;
+      try {
+        await (client as any).doRequest("tools/call", {}, id);
+      } catch (e) {
+        err = e;
+      }
+      expect(err, `expected ${code}`).to.exist;
+      expect(err.code).to.equal(code);
+    }
+
+    it("rejects an empty body instead of treating it as success", async function () {
+      await expectCode(clientReturning(""), 1, "EMPTY_RESPONSE");
+    });
+
+    it("rejects unparseable bodies", async function () {
+      await expectCode(
+        clientReturning("<html>proxy error</html>"),
+        1,
+        "EMPTY_RESPONSE",
+      );
+    });
+
+    it("rejects SSE responses whose id does not match the request", async function () {
+      const body = 'data: {"jsonrpc":"2.0","id":99,"result":{"ok":true}}\n\n';
+      await expectCode(clientReturning(body), 1, "EMPTY_RESPONSE");
+    });
+
+    it("rejects responses carrying neither result nor error", async function () {
+      await expectCode(
+        clientReturning('{"jsonrpc":"2.0","id":1}'),
+        1,
+        "BAD_RESPONSE",
+      );
+    });
+
+    it("accepts a matching response with a null result", async function () {
+      const client = clientReturning('{"jsonrpc":"2.0","id":7,"result":null}');
+      const result = await (client as any).doRequest("tools/call", {}, 7);
+      expect(result).to.equal(null);
+    });
+
+    it("accepts a matching SSE response and ignores other ids", async function () {
+      const body =
+        'data: {"jsonrpc":"2.0","method":"notifications/progress"}\n\n' +
+        'data: {"jsonrpc":"2.0","id":3,"result":{"ok":true}}\n\n';
+      const client = clientReturning(body);
+      const result = await (client as any).doRequest("tools/call", {}, 3);
+      expect(result).to.deep.equal({ ok: true });
+    });
+  });
+
+  describe("retry policy", function () {
+    it("parses Retry-After seconds, HTTP dates and invalid values", function () {
+      expect(parseRetryAfterMs("3")).to.equal(3000);
+      expect(parseRetryAfterMs("0")).to.equal(0);
+      expect(parseRetryAfterMs("not-a-date")).to.equal(undefined);
+      expect(parseRetryAfterMs(null)).to.equal(undefined);
+      const httpDate = new Date(Date.now() + 5000).toUTCString();
+      const ms = parseRetryAfterMs(httpDate);
+      expect(ms).to.be.greaterThan(0);
+      expect(ms).to.be.at.most(5000);
+    });
+
+    function clientWithPost(results: unknown[]) {
+      const globals = installTestGlobals({});
+      const client = new WpsMcpClient({
+        endpoint: "http://127.0.0.1:0/mcp",
+        apiKey: "test",
+      });
+      (client as any).initialize = async () => {};
+      let attempts = 0;
+      (client as any).post = async () => {
+        attempts += 1;
+        return results[Math.min(attempts - 1, results.length - 1)];
+      };
+      return { client, attempts: () => attempts, globals };
+    }
+
+    it("retries read tools when the tool envelope reports 429", async function () {
+      const { client, attempts, globals } = clientWithPost([
+        { ok: false, code: 429, message: "rate limited" },
+        { ok: true, data: { title: "recovered" } },
+      ]);
+      try {
+        const res = await client.callTool("get_note_info", { note_id: "n" });
+        expect((res as any).title).to.equal("recovered");
+        expect(attempts()).to.equal(2);
+      } finally {
+        globals.restore();
+      }
+    }).timeout(8000);
+
+    it("does not retry write tools on envelope errors", async function () {
+      const { client, attempts, globals } = clientWithPost([
+        { ok: false, code: 429, message: "rate limited" },
+      ]);
+      try {
+        const err = await client
+          .callTool("create_note", { title: "x" })
+          .catch((e: any) => e);
+        expect(err.code).to.equal(429);
+        expect(attempts()).to.equal(1);
+      } finally {
+        globals.restore();
+      }
     });
   });
 });

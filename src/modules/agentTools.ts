@@ -12,7 +12,7 @@
  */
 
 import { syncItem, beginOperation, endOperation } from "./syncEngine";
-import { getAllMappings } from "./syncMapping";
+import { getAllMappings, parseMappingKey } from "./syncMapping";
 import { pollOnce } from "./changePoller";
 import { pullFromWps } from "./ui";
 import { getPref } from "../utils/prefs";
@@ -53,10 +53,9 @@ function resolveItemsByKey(keys: string[]): {
   const items: Zotero.Item[] = [];
   const missing: string[] = [];
   for (const key of keys) {
-    const item = Zotero.Items.getByLibraryAndKey(
-      Zotero.Libraries.userLibraryID,
-      String(key || "").trim(),
-    );
+    // 接受 `libraryID:itemKey`（群组库）或裸 itemKey（按用户库解析）
+    const { libraryID, itemKey } = parseMappingKey(String(key || "").trim());
+    const item = Zotero.Items.getByLibraryAndKey(libraryID, itemKey);
     if (item) items.push(item);
     else missing.push(String(key));
   }
@@ -94,7 +93,7 @@ const pollTool: ToolDef = {
   spec: {
     name: "wps_poll_changes",
     description:
-      "立即检查所有已同步的 WPS 笔记是否在 WPS 端被修改过（对比 update_time 基准），返回改动清单。只读，不写入任何一端。",
+      "立即检查所有已同步的 WPS / Craft 笔记是否在远端被修改过（对比 update_time / lastModifiedAt 基准），返回改动清单。只读检测：不修改映射、不写入任何一端、不弹窗。",
     inputSchema: { type: "object", properties: {} },
     executionClass: "read",
     workCategory: "external_system",
@@ -105,7 +104,7 @@ const pollTool: ToolDef = {
     return ok({});
   },
   execute: async () => {
-    const changed = await pollOnce();
+    const changed = await pollOnce({ interactive: false });
     return { changedCount: changed.length, changed };
   },
 };
@@ -277,6 +276,10 @@ let retryTimer: ReturnType<typeof setTimeout> | null = null;
 let reconcileTimer: ReturnType<typeof setInterval> | null = null;
 let retryAttempts = 0;
 let disposed = false;
+// 注册代际：unregister/register 都会递增。tick / 对账在 await 之后必须核对，
+// 否则关闭插件期间挂起的 listTools() 一返回，就会把工具重新注册回去。
+let generation = 0;
+let reconcileInFlight = false;
 
 function getAgentApi(): any | null {
   const inst = (Zotero as any).LLMForZotero;
@@ -354,21 +357,26 @@ function scheduleRetry(delay: number): void {
 
 async function tick(): Promise<void> {
   if (disposed) return;
+  const gen = generation;
+  const alive = () => !disposed && gen === generation;
   const api = getAgentApi();
   const names = expectedToolNames();
   if (api && names.length) {
     const missing = await listMissing(api, names);
+    if (!alive()) return;
     if (!missing.length) {
       startReconcile();
       return;
     }
     registerDefs(api, missing);
     const after = await listMissing(api, names);
+    if (!alive()) return;
     if (!after.length) {
       startReconcile();
       return;
     }
   }
+  if (!alive()) return;
   retryAttempts++;
   scheduleRetry(
     retryAttempts <= RETRY_FAST_TRIES
@@ -384,20 +392,31 @@ function startReconcile(): void {
   if (disposed || reconcileTimer) return;
   reconcileTimer = setInterval(() => {
     void (async () => {
-      const api = getAgentApi();
-      if (!api) return;
-      const names = expectedToolNames();
-      if (!names.length) return;
-      const missing = await listMissing(api, names);
-      if (missing.length) {
-        registerDefs(api, missing);
-        const after = await listMissing(api, names);
-        // 对方重载后注册表被清空：补注册仍失败则回到重试节奏
-        if (after.length) {
-          stopReconcile();
-          retryAttempts = RETRY_FAST_TRIES;
-          scheduleRetry(RETRY_SLOW_MS);
+      // 一轮对账超过间隔时不重入，避免并发的 listTools/registerTool 交错
+      if (reconcileInFlight) return;
+      reconcileInFlight = true;
+      const gen = generation;
+      const alive = () => !disposed && gen === generation;
+      try {
+        const api = getAgentApi();
+        if (!api) return;
+        const names = expectedToolNames();
+        if (!names.length) return;
+        const missing = await listMissing(api, names);
+        if (!alive()) return;
+        if (missing.length) {
+          registerDefs(api, missing);
+          const after = await listMissing(api, names);
+          if (!alive()) return;
+          // 对方重载后注册表被清空：补注册仍失败则回到重试节奏
+          if (after.length) {
+            stopReconcile();
+            retryAttempts = RETRY_FAST_TRIES;
+            scheduleRetry(RETRY_SLOW_MS);
+          }
         }
+      } finally {
+        reconcileInFlight = false;
       }
     })();
   }, RECONCILE_MS);
@@ -413,12 +432,14 @@ function stopReconcile(): void {
 /** 等待 llm-for-zotero 就绪后注册（对方可能晚于本插件启动）。 */
 export function registerAgentTools(): void {
   if (disposed) disposed = false;
+  generation++;
   if (retryTimer || reconcileTimer) return;
   void tick();
 }
 
 export function unregisterAgentTools(): void {
   disposed = true;
+  generation++;
   clearRetry();
   stopReconcile();
   const api = getAgentApi();

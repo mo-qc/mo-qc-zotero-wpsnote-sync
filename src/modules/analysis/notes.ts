@@ -5,7 +5,7 @@
  * 更新这一条而不是堆积；写入后走现有的同步链进 WPS/Craft。
  */
 
-import { markSelfSave } from "../../utils/selfSave";
+import { markSelfSave, discardSelfSave } from "../../utils/selfSave";
 import { getString } from "../../utils/locale";
 
 /** 隐藏标记：识别「这条子笔记是分析产物」，避免和人工笔记混在一起 */
@@ -202,8 +202,13 @@ export async function writeAnalysisNote(
   const note = existing || new Zotero.Item("note");
   if (!existing) note.parentID = item.id;
   note.setNote(renderNoteHtml(markdown, options));
-  markSelfSave(String(item.key || ""));
-  await note.saveTx();
+  const selfSaveMarker = markSelfSave(String(item.key || ""));
+  try {
+    await note.saveTx({ notifierData: selfSaveMarker });
+  } catch (e) {
+    discardSelfSave(String(item.key || ""), selfSaveMarker);
+    throw e;
+  }
   return {
     noteKey: String(note.key || ""),
     created: !existing,

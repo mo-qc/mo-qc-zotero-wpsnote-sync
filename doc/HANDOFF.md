@@ -4,6 +4,68 @@
 
 ---
 
+## 〇、2026-12-06 正确性 / 安全 / 性能优化交接（v0.2.2 候选，未发布）
+
+本轮由静态审计驱动（3 路代码审计 + 知识库同步规范对照），**全部改动未提交 git**，工作树可直接 `git diff` 审阅。
+验证口径：`npm run test:unit`（352+ 用例）、`test:contract`、`npx tsc --noEmit`、`npm run lint:check` 全绿；
+真机复验已于 2026-12-06 完成（见末节结果表）。
+
+### 关键行为变化（需要用户 / 下游知晓）
+
+1. **映射主键改为 `libraryID:itemKey`**：旧裸 key 启动时自动迁移到用户库；跨库同 key 条目不再共享映射。
+   群组库条目在轮询中不再被误判为孤儿而删映射（原固定 `userLibraryID` 查询）。
+   外部 API / agent 工具的 itemKeys 支持 `libraryID:itemKey`，裸 key 仍按用户库。
+2. **映射存储改为文件权威**（`zotero-wpsnote-sync-state.json`，meta pref `syncMappingMeta.v=2`）：
+   常规同步不再重写约 9.5KB 的 `syncMapping` pref（消除 Zotero 大字符串性能警告）。
+   pref 保留迁移时快照作为降级与旧版本回装兼容；文件写失败才兜底写 pref 并记录 `prefSavedAt`。
+3. **MCP 写操作 fail-closed**：开启写开关但未设 token 时，写工具不广告也拒绝执行；
+   新增回环 Host 校验（Zotero 10 core 本就有 Host 白名单与浏览器请求拦截，本层为防御纵深）。
+   设置页可一键生成 32 字节随机令牌，令牌输入改为 password 类型。
+4. **冲突与失败语义**：远端改动检测失败 → 中止本次同步（不再按"远端未变"覆盖）；
+   冲突选 skip → 不再更新任何基准（旧行为会把 both 退化成 item，导致下轮自动覆盖）；
+   图片/标签部分失败 → 不提交完整内容基准，下次同步自动补试（`SyncResult.partialWarning`）；
+   新建笔记成功即登记 noteId（`SYNC_INCOMPLETE`），中途失败不再产生孤儿笔记。
+5. **自保存过滤改为一次性 token**：`markSelfSave()` 返回 token 并随 `saveTx({ notifierData })` 透传，
+   `hooks.onNotify` 用 `consumeSelfSaveEvent` 精确匹配。`isSelfSave` 时间窗 API 已移除
+   （syncEngine 的 re-export 同步移除）。真实用户编辑不再被 10 秒窗口吞掉。
+6. **并发与取消**：`runWithConcurrency` 出错后停止领取新任务并等待在途任务结束才抛错；
+   取消返回已完成结果的紧凑数组（不再稀疏）。Craft 请求支持 AbortController 取消与可中断退避；
+   POST 超时/断网抛 `OUTCOME_UNKNOWN`，不自动重放，下次同步先读远端核对。
+7. **性能**：模板派生上下文惰性化 + enrich 缓存 + 模板 AST 缓存。
+   同进程基准（200 批注 + 20 子笔记，20 次均值）：标题 9.01ms → 0.01ms，正文 8.97ms → 3.61ms。
+   设置页预览 250ms 防抖且源码视图下不做渲染 DOM；Craft 分块改为线性字节扫描；WPS 分页 join；diff 删除集改 Set。
+8. **工程**：`npm run build` 不再自动 bump patch（新增 `npm run bump`，`npm run release` 行为不变）。
+
+### 本轮未做（明确排除 / 待评估）
+
+- 统一 IR、Operation Journal 级重构（用户选择不做大重构）。
+- 双目标 `lastSuccess/lastError` 字段拆分（当前共享只导致偶发多写，不致漏写）。
+- Agent 模式对 `confirmation_required` 的全自动批准（prompt injection 面，需与 llm-for-zotero 协商工具分级）。
+- AI 正文 token 预算、MinerU ZIP 大小上限、WPS_KEEP 属性白名单、`{{{raw}}}` 出口收敛（已知注入面，见审计）。
+- 图片 dataURI 异步化与 `Items.getAsync` 批量化（需真机测量后再做）。
+
+### 真机复验结果（2026-12-06，zotero-dev MCP 驱动，Zotero 10 实机）
+
+| 清单项            | 结果与证据                                                                                                                                                                                                                                                                  |
+| ----------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1. 老用户升级迁移 | ✅ 安装新 XPI + reload 后 `syncMappingMeta={"v":2,"prefSavedAt":0}`；23 条映射键全部变为 `1:<itemKey>`；调用 `api.updateNoteModified` 走写映射路径后 `syncMapping` pref **逐字节不变（9331）**；状态文件 savedAt 刷新。                                                     |
+| 2. 群组库轮询     | ✅ 向状态文件注入 `2:23DQ4KUG`（GPT网页版 库）探针映射 → reload → `api.pollOnce()` 交互轮询后探针仍在（24 条）；旧实现会当孤儿删除。探针已清理并恢复备份。                                                                                                                  |
+| 3. MCP 访问控制   | ✅ 非回环 Host → 400（Zotero core 白名单拦截，端点 403 为第二道防线）；写开关开且无 token → tools/list 仅 2 个只读工具，直接调 `wps_sync_item` 返回 isError 并提示需 token；设 token 后无/错 Bearer → 401，正确 Bearer → 4 个工具全列出。配置已恢复（写开关关、无 token）。 |
+| 4. Craft 限流空等 | ✅ `api.pollOnce({interactive:false})`（含 Craft listDocuments 与远端时间戳检测）总耗时 **1808ms**，不再出现每响应 5000+3000ms 空等。WPS 信封 429 重试为单测覆盖，未人为制造限流。                                                                                          |
+| 5. 设置页与工作台 | ✅ 「生成随机令牌」按钮可见，点击后写入 64 位 hex 且输入框同步、type=password、placeholder 中文文案正确；模板输入 **不立即刷新、800ms 后刷新**，源码视图渲染 DOM 不重建、切回渲染视图立即刷新；工作台二次打开为同一窗口、DOM 标记与 checkbox 勾选均保留。                   |
+| 6. 重载与落盘     | ✅ reload 后插件窗口全部关闭、4 个 agent 工具各注册一次（无复活/重复）；写入映射后立即 reload，状态文件 savedAt 在 **16ms** 后落盘，23 条完整。                                                                                                                             |
+| 真实双目标同步    | ✅ 同一篇文献连续同步两次：第一次 Craft 端因旧 docId 失效走恢复重建（既有行为），第二次 `craftDocId` 与 `craftContentHash` 完全不变、WPS noteId 不变，耗时 14.7s → **1.2s**（增量跳过），pref 仍 9331 字节。                                                                |
+| 错误日志          | ✅ 最近 20 条错误均为 Zotero streamer / devtools / zoterostyle，与本插件无关；无大字符串 pref 警告（写入源已消除）。                                                                                                                                                        |
+
+**复验中的两处修正**
+
+- `craftSync.ts` 搜索兜底的归属比较统一为 `mappingKeyFor(item)`。经对照实验，该差异在当前流程下**不可达**（搜索兜底只在无 docId 时触发），属口径统一而非可复现 bug；新增 `test/craftSearchFallback.test.ts` 守住"不接管他条目文档"。
+- 验证幂等必须以**状态文件**为准：`syncMapping` pref 自迁移起就是只读降级快照，不能用它判断 docId 是否变化。
+
+**未覆盖**：WPS 本地端（18930 未启动）与真实 429 限流场景未做端到端验证；AI 分析快捷入口的模型调用未跑（成本/环境）。
+
+---
+
 ## 一、项目定位（先理解"为什么"，再看"怎么做"）
 
 **核心场景**：Zotero 是**采集端**（读文献、划线、写批注），笔记软件（WPS 笔记 / Craft）是**阅读学习端**（排版与检索、日后查阅整理）。
@@ -192,7 +254,7 @@ Plan/                          # 优化任务 plan（含验证证据归档）
 ## 附：常用命令速查
 
 ```bash
-# 构建核对（不 bump 版本；npm run build 会无条件 bump patch）
+# 构建核对（npm run build 自 2026-12-06 起不再 bump 版本；需要递增时用 npm run bump）
 npx zotero-plugin build
 
 # 测试（本机正确跑法）

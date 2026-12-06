@@ -10,6 +10,7 @@
  */
 import {
   getAllMappings,
+  normalizeMappingKey,
   getCraftNoteUrl,
   getWpsContentHash,
   getCraftContentHash,
@@ -80,8 +81,10 @@ function toProfile(itemKey: string, entry: SyncMappingEntry): NoteProfile {
  * 这里聚合全部条目——Craft-only、失败未建笔记的条目也应可见。
  */
 export function getNoteProfile(itemKey: string): NoteProfile | null {
-  const entry = getAllMappings()[itemKey];
-  return entry ? toProfile(itemKey, entry) : null;
+  // 存储键带 libraryID 作用域；裸 itemKey 调用按用户库规范化后再查
+  const key = normalizeMappingKey(itemKey);
+  const entry = getAllMappings()[key];
+  return entry ? toProfile(key, entry) : null;
 }
 
 /** 全部 profile，按最近同步时间倒序 */

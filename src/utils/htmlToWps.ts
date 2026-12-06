@@ -5,7 +5,7 @@
 
 import { escapeXml, link } from "./xmlHelpers";
 import { codeBlockXml } from "./markdown";
-import { getMappedEntry } from "../modules/syncMapping";
+import { getMappedEntry, mappingKeyFor } from "../modules/syncMapping";
 
 const KNOWN_ENTITIES = /&(amp|lt|gt|quot|apos|#\d+|#x[0-9a-fA-F]+);/g;
 
@@ -27,7 +27,7 @@ function resolveZoteroNoteLink(
     if (!noteItem) return null;
     const parent = noteItem.parentItem;
     if (!parent) return null;
-    const mapped = getMappedEntry(parent.key);
+    const mapped = getMappedEntry(mappingKeyFor(parent));
     if (mapped?.noteUrl) {
       return {
         href: mapped.noteUrl,

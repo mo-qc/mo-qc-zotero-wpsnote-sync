@@ -13,6 +13,7 @@ import {
   recordPullNoteId,
   updateNoteModified,
   PULL_NOTE_MARK,
+  mappingKeyFor,
 } from "../syncMapping";
 import { beginOperation, endOperation, getClient } from "../syncEngine";
 import { semanticXmlToZoteroHtml } from "../../utils/semanticRender";
@@ -141,7 +142,7 @@ export async function pullFromWps(itemsArg?: Zotero.Item[]) {
       const item = items[i];
       const title = String(item.getField("title") || item.key);
       const percent = Math.round(((i + 1) / items.length) * 100);
-      const mapped = getMappedNote(item.key);
+      const mapped = getMappedNote(mappingKeyFor(item));
       if (!mapped) {
         skipped++;
         popup.changeLine({
@@ -175,7 +176,7 @@ export async function pullFromWps(itemsArg?: Zotero.Item[]) {
         // 复用上次回流写入的子笔记（存在且仍是本条目的子笔记时更新，
         // 否则新建），防止重复拉取导致子笔记无限堆积
         let child: Zotero.Item | undefined;
-        const prevPullId = getMappedEntry(item.key)?.pullNoteId;
+        const prevPullId = getMappedEntry(mappingKeyFor(item))?.pullNoteId;
         if (prevPullId) {
           try {
             const prev = await Zotero.Items.getAsync(Number(prevPullId));
@@ -197,13 +198,13 @@ export async function pullFromWps(itemsArg?: Zotero.Item[]) {
         }
         child.setNote(PULL_NOTE_MARK + html);
         await child.saveTx();
-        recordPullNoteId(item.key, String(child.id));
+        recordPullNoteId(mappingKeyFor(item), String(child.id));
 
         // 本地已拿到最新内容，更新改动检测基准，避免下次同步误报
         try {
           const info = await client.getNoteInfo(mapped.noteId);
           if (info.updateTime) {
-            updateNoteModified(item.key, String(info.updateTime));
+            updateNoteModified(mappingKeyFor(item), String(info.updateTime));
           }
         } catch (e) {
           ztoolkit.log("updateNoteModified failed (non-fatal)", e);
@@ -301,7 +302,7 @@ export async function pullFromCraft(itemsArg?: Zotero.Item[]) {
       const item = items[i];
       const title = String(item.getField("title") || item.key);
       const percent = Math.round(((i + 1) / items.length) * 100);
-      const mapped = getCraftMappedEntry(item.key);
+      const mapped = getCraftMappedEntry(mappingKeyFor(item));
       if (!mapped?.craftDocId) {
         skipped++;
         popup.changeLine({
@@ -328,7 +329,7 @@ export async function pullFromCraft(itemsArg?: Zotero.Item[]) {
         // craft-only 条目无 noteId，getMappedEntry 会返回 undefined 导致
         // 永远读不到 pullNoteId、每次拉取都新建——必须用 Craft 守卫版本
         let child: Zotero.Item | undefined;
-        const prevPullId = getCraftMappedEntry(item.key)?.pullNoteId;
+        const prevPullId = getCraftMappedEntry(mappingKeyFor(item))?.pullNoteId;
         if (prevPullId) {
           try {
             const prev = await Zotero.Items.getAsync(Number(prevPullId));
@@ -350,7 +351,7 @@ export async function pullFromCraft(itemsArg?: Zotero.Item[]) {
         }
         child.setNote(PULL_NOTE_MARK + html);
         await child.saveTx();
-        recordPullNoteId(item.key, String(child.id));
+        recordPullNoteId(mappingKeyFor(item), String(child.id));
 
         // 刷新改动检测基准（Craft ISO 时间），避免下次轮询误报；
         // 元数据已随首次 fetchBlocks 返回，直接从 root 提取，不再二次请求
@@ -358,7 +359,7 @@ export async function pullFromCraft(itemsArg?: Zotero.Item[]) {
           const lm = String(extractLastModified(root) || "");
           // 必须写 craft 基准：漏传 target 会把 Craft ISO 写进 WPS 基准，
           // 导致轮询误报 Craft 冲突、且 WPS 变更检测被污染
-          if (lm) updateNoteModified(item.key, lm, "craft");
+          if (lm) updateNoteModified(mappingKeyFor(item), lm, "craft");
         } catch (e) {
           ztoolkit.log("updateNoteModified failed (non-fatal)", e);
         }

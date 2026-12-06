@@ -1,9 +1,10 @@
 /**
  * 维护 Zotero itemKey ↔ WPS noteId / Craft docId 的映射表。
  *
- * 同步权威源是 Zotero Prefs（公开 API 全是同步函数，被 9 个模块直接调用）；
- * `utils/mappingStore.ts` 额外维护带 schemaVersion 的独立 JSON 文件镜像，
- * 在 pref 损坏/清空时自动恢复，并在每次写入后异步原子落盘。
+ * 公开 API 全是同步函数（10 个模块直接调用），运行时读的是内存缓存；
+ * 持久化由 `utils/mappingStore.ts` 负责：meta v=2 后 JSON 文件为权威，
+ * 500ms 防抖原子落盘，不再每次同步重写约 9.5KB 的 pref 字符串；
+ * pref 仅保留降级快照，并在文件写失败时兜底写入。
  */
 
 import { getPref, setPref } from "../utils/prefs";
@@ -11,9 +12,14 @@ import {
   initMappingStore,
   parseMappingPref,
   scheduleMappingMirror,
+  serializeMappingMeta,
+  MAPPING_META_VERSION,
+  type MappingMeta,
+  type MappingStorageMode,
 } from "../utils/mappingStore";
 
 const PREF_KEY = "syncMapping";
+const META_PREF_KEY = "syncMappingMeta";
 
 export interface SyncMappingEntry {
   noteId?: string;
@@ -79,11 +85,74 @@ export function getCraftContentHash(entry: SyncMappingEntry): string {
 }
 
 export interface SyncMapping {
-  [itemKey: string]: SyncMappingEntry;
+  [mappingKey: string]: SyncMappingEntry;
+}
+
+/**
+ * 映射主键 = `libraryID:itemKey`。
+ * Zotero item key 只在 library 内唯一：个人库与群组库、不同群组库之间
+ * 同 key 条目若共用裸 key 映射，会互相覆盖 noteId / 内容基准。
+ * 旧数据里的裸 key 一律按用户库理解（历史版本只支持用户库解析）。
+ */
+export function mappingKeyFor(item: {
+  key: string;
+  libraryID?: number;
+}): string {
+  const libraryID =
+    item.libraryID ?? (globalThis as any).Zotero?.Libraries?.userLibraryID ?? 1;
+  return `${libraryID}:${item.key}`;
+}
+
+/** 解析映射主键；兼容旧裸 key（按用户库） */
+export function parseMappingKey(mappingKey: string): {
+  libraryID: number;
+  itemKey: string;
+} {
+  const match = /^(\d+):(.+)$/.exec(String(mappingKey || ""));
+  if (match) {
+    return { libraryID: Number(match[1]), itemKey: match[2] };
+  }
+  const fallback = (globalThis as any).Zotero?.Libraries?.userLibraryID ?? 1;
+  return { libraryID: fallback, itemKey: String(mappingKey || "") };
+}
+
+/**
+ * 公开 API 入口统一规范化键：旧式裸 key 调用按用户库理解，
+ * 避免某处漏传 libraryID 时同一条目出现「裸 key」与「带前缀」两份映射。
+ */
+export function normalizeMappingKey(itemKey: string): string {
+  const key = String(itemKey || "");
+  return /^\d+:/.test(key) ? key : `${parseMappingKey(key).libraryID}:${key}`;
+}
+
+/** 旧裸 key → 带库作用域；冲突时保留 lastSync 较新的一条 */
+function migrateLegacyKeys(mapping: SyncMapping): {
+  mappings: SyncMapping;
+  changed: boolean;
+} {
+  let changed = false;
+  const out: SyncMapping = {};
+  for (const [key, entry] of Object.entries(mapping)) {
+    if (/^\d+:/.test(key)) {
+      out[key] = entry;
+      continue;
+    }
+    changed = true;
+    const scoped = `${parseMappingKey(key).libraryID}:${key}`;
+    const existing = out[scoped];
+    out[scoped] =
+      existing && (existing.lastSync || 0) > (entry.lastSync || 0)
+        ? existing
+        : entry;
+  }
+  return { mappings: out, changed };
 }
 
 // 内存缓存，避免每次读写都序列化/反序列化 JSON
 let mappingCache: SyncMapping | null = null;
+/** initMappingPersistence 之后确定；初始按旧版 pref 权威，保证未初始化时也安全 */
+let storageMode: MappingStorageMode = "pref";
+let mappingMeta: MappingMeta = { v: 0, prefSavedAt: 0 };
 
 function loadMapping(): SyncMapping {
   if (mappingCache) return mappingCache;
@@ -99,14 +168,39 @@ function loadMapping(): SyncMapping {
   } else {
     mappingCache = parsed;
   }
+  // 旧版本裸 itemKey → libraryID:itemKey（在内存中完成并立即持久化）
+  const migrated = migrateLegacyKeys(mappingCache);
+  if (migrated.changed) {
+    mappingCache = migrated.mappings;
+    saveMapping(mappingCache);
+  }
   return mappingCache;
 }
 
-function saveMapping(mapping: SyncMapping): void {
+/** 写大 pref：仅旧版 pref 权威模式，或文件写失败时的兜底 */
+function persistToPref(mapping: SyncMapping): void {
   try {
     setPref(PREF_KEY, JSON.stringify(mapping) as any);
-    mappingCache = mapping;
-    scheduleMappingMirror(mapping);
+    if (storageMode === "file") {
+      // 兜底写入必须留时间戳：启动时据此判断 pref 是否比文件新
+      mappingMeta = { v: MAPPING_META_VERSION, prefSavedAt: Date.now() };
+      setPref(META_PREF_KEY, serializeMappingMeta(mappingMeta) as any);
+    }
+  } catch (e) {
+    ztoolkit.log("Failed to save sync mapping pref", e);
+  }
+}
+
+function saveMapping(mapping: SyncMapping): void {
+  mappingCache = mapping;
+  try {
+    if (storageMode === "file") {
+      // 文件权威：防抖原子写文件，失败时回调里兜底写 pref
+      scheduleMappingMirror(mapping, persistToPref);
+    } else {
+      persistToPref(mapping);
+      scheduleMappingMirror(mapping);
+    }
   } catch (e) {
     ztoolkit.log("Failed to save sync mapping", e);
   }
@@ -121,17 +215,31 @@ export async function initMappingPersistence(): Promise<void> {
     const result = await initMappingStore({
       readPref: () => String(getPref(PREF_KEY) || "{}"),
       writePref: (text) => setPref(PREF_KEY, text as any),
+      readMeta: () => String(getPref(META_PREF_KEY) || ""),
+      writeMeta: (meta) => {
+        mappingMeta = meta;
+        setPref(META_PREF_KEY, serializeMappingMeta(meta) as any);
+      },
       setMappings: (mappings) => {
-        mappingCache = mappings;
+        const migrated = migrateLegacyKeys(mappings);
+        mappingCache = migrated.mappings;
+        if (migrated.changed) saveMapping(mappingCache);
       },
     });
-    ztoolkit.log("sync mapping store ready", result.action, result.count);
+    storageMode = result.mode;
+    ztoolkit.log(
+      "sync mapping store ready",
+      result.action,
+      result.mode,
+      result.count,
+    );
   } catch (e) {
     ztoolkit.log("sync mapping store init failed (prefs-only mode)", e);
   }
 }
 
 export function getMappedEntry(itemKey: string): SyncMappingEntry | undefined {
+  itemKey = normalizeMappingKey(itemKey);
   const mapping = loadMapping();
   const entry = mapping[itemKey];
   if (entry?.noteId) {
@@ -148,6 +256,7 @@ export function getMappedEntry(itemKey: string): SyncMappingEntry | undefined {
 export function getCraftMappedEntry(
   itemKey: string,
 ): SyncMappingEntry | undefined {
+  itemKey = normalizeMappingKey(itemKey);
   const mapping = loadMapping();
   const entry = mapping[itemKey];
   if (entry?.craftDocId) {
@@ -188,6 +297,7 @@ export function recordSyncResult(
     wpsMarkerBlockId?: string;
   },
 ): void {
+  itemKey = normalizeMappingKey(itemKey);
   const mapping = loadMapping();
   const entry: SyncMappingEntry = {
     ...mapping[itemKey],
@@ -241,8 +351,55 @@ export function recordSyncResult(
 }
 
 export function removeMappedNote(itemKey: string): void {
+  itemKey = normalizeMappingKey(itemKey);
   const mapping = loadMapping();
   delete mapping[itemKey];
+  saveMapping(mapping);
+}
+
+const WPS_MAPPING_FIELDS = [
+  "noteId",
+  "noteUrl",
+  "noteModified",
+  "wpsContentHash",
+  "wpsMarkerBlockId",
+] as const;
+const CRAFT_MAPPING_FIELDS = [
+  "craftDocId",
+  "craftNoteUrl",
+  "craftNoteModified",
+  "craftContentHash",
+  "markerBlockId",
+] as const;
+
+/**
+ * 只清理某一个目标的映射字段：WPS 笔记被删不该连带丢掉 Craft 的
+ * docId / 内容基准，反之亦然。两个目标都被清空的条目才整条移除。
+ * （Zotero 条目本身被删除时，仍应使用 removeMappedNote 清整条。）
+ */
+export function clearTargetMapping(
+  itemKey: string,
+  target: "wps" | "craft",
+): void {
+  itemKey = normalizeMappingKey(itemKey);
+  const mapping = loadMapping();
+  const entry = mapping[itemKey];
+  if (!entry) return;
+  const fields = target === "wps" ? WPS_MAPPING_FIELDS : CRAFT_MAPPING_FIELDS;
+  for (const field of fields) {
+    delete entry[field];
+  }
+  // 兼容字段：早期 Craft 把链接放在 noteUrl、基准放在 noteModified/contentHash
+  if (target === "craft" && !entry.noteId) {
+    delete entry.noteUrl;
+    delete entry.noteModified;
+    delete entry.contentHash;
+  }
+  if (!entry.noteId && !entry.craftDocId) {
+    delete mapping[itemKey];
+  } else {
+    mapping[itemKey] = entry;
+  }
   saveMapping(mapping);
 }
 
@@ -252,6 +409,7 @@ export function updateNoteModified(
   noteModified: string,
   target: "wps" | "craft" = "wps",
 ) {
+  itemKey = normalizeMappingKey(itemKey);
   const mapping = loadMapping();
   const entry = mapping[itemKey];
   if (!entry?.noteId && !entry?.craftDocId) return;
@@ -266,6 +424,7 @@ export function updateNoteModified(
 
 /** 记录回流写入的子笔记 id，重复拉取时复用（防止子笔记无限堆积） */
 export function recordPullNoteId(itemKey: string, pullNoteId: string): void {
+  itemKey = normalizeMappingKey(itemKey);
   const mapping = loadMapping();
   const entry = mapping[itemKey];
   if (!entry?.noteId && !entry?.craftDocId) return;

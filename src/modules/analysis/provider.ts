@@ -411,6 +411,13 @@ export async function callChatModel(
           "timeout",
           `请求超时（${Math.round(timeoutMs / 1000)} 秒）`,
         );
+      } else if (error instanceof TypeError) {
+        // 原生 fetch 的断网 / DNS / 连接重置都以 TypeError 抛出，
+        // 不归一化成 network 就永远进不了下面的重试分支
+        lastError = new ModelCallError(
+          "network",
+          `网络请求失败：${(error as Error)?.message || String(error)}`,
+        );
       } else {
         lastError = error;
       }
@@ -418,7 +425,9 @@ export async function callChatModel(
       const retryable =
         code === "timeout" || code === "empty_content" || code === "network";
       if (retryable && attempt < retries) {
-        await sleep(1200 * (attempt + 1), opts.signal);
+        // 指数退避 + jitter，避免网络恢复瞬间多客户端同步重试
+        const backoff = Math.min(1200 * 2 ** attempt, 8000);
+        await sleep(backoff + Math.floor(Math.random() * 300), opts.signal);
         continue;
       }
       throw lastError;

@@ -11,8 +11,36 @@ export function escapeXml(text: string): string {
     .replace(/'/g, "&apos;");
 }
 
+/**
+ * 链接协议白名单：http/https/mailto/doi/zotero（zotero:// 回链是同步内容的刚需，
+ * doi: 统一规范化为 https://doi.org/）。其余显式协议（javascript:、data:、
+ * vbscript:、file: 等）一律拒绝，由调用方降级为纯文本。
+ * 判定前剔除控制字符与空白，避免 "java\nscript:" 之类的拆分绕过。
+ */
+export function sanitizeHref(href: string): string {
+  const raw = String(href || "")
+    .replace(/[\p{Cc}\s]/gu, "")
+    .trim();
+  if (!raw) return "";
+  const match = /^([A-Za-z][A-Za-z0-9+.-]*):/.exec(raw);
+  if (!match) {
+    // 没有协议：相对路径 / 锚点 / 主机名，不具备脚本执行能力，原样保留
+    return raw;
+  }
+  const protocol = match[1].toLowerCase();
+  if (protocol === "doi") {
+    const id = raw.slice(raw.indexOf(":") + 1).replace(/^\/+/, "");
+    return id ? `https://doi.org/${id}` : "";
+  }
+  const allowed = new Set(["http", "https", "mailto", "zotero"]);
+  return allowed.has(protocol) ? raw : "";
+}
+
 export function link(href: string, text: string): string {
-  return `<a href="${escapeXml(href)}">${escapeXml(text)}</a>`;
+  const safe = sanitizeHref(href);
+  // 协议不被允许时降级为纯文本，绝不输出可点击的危险 href
+  if (!safe) return escapeXml(text);
+  return `<a href="${escapeXml(safe)}">${escapeXml(text)}</a>`;
 }
 
 function controlCharReplacer(_ch: string): string {

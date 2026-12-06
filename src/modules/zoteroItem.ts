@@ -13,6 +13,7 @@ import {
   getCraftMappedEntry,
   getMappedEntry,
   PULL_NOTE_MARK,
+  mappingKeyFor,
 } from "./syncMapping";
 
 function getCreatorString(creator: any): string {
@@ -421,8 +422,10 @@ export function extractItemData(
     // Craft-only 条目无 noteId，getMappedEntry 的 noteId 守卫会漏读——
     // 两个读取器都试（craft 守卫在前），否则排除失效、回流笔记被拼回正文
     const pullId = Number(
-      (getCraftMappedEntry(item.key) || getMappedEntry(item.key))?.pullNoteId ||
-        0,
+      (
+        getCraftMappedEntry(mappingKeyFor(item)) ||
+        getMappedEntry(mappingKeyFor(item))
+      )?.pullNoteId || 0,
     );
     const noteIds = item.getNotes();
     for (const noteId of noteIds) {

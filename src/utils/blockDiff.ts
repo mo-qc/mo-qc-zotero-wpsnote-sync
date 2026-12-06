@@ -98,10 +98,17 @@ export function buildDiffPlan(
   rendered: string[],
 ): DiffPlan | null {
   const plan: DiffPlan = { puts: [], inserts: [], deletes: [] };
+  // deletes 需要同时支持「按序输出」与「O(1) 成员判断」：
+  // 取插入锚点时对每个候选块都 includes 一次，长文档会退化成 O(n²)
+  const deleteIds = new Set<string>();
+  const markDelete = (id: string) => {
+    plan.deletes.push(id);
+    deleteIds.add(id);
+  };
   if (!rendered.length && !remote.length) return plan;
   if (!rendered.length) {
     // 正文为空：清空 Zotero 区
-    for (const b of remote) plan.deletes.push(b.id);
+    for (const b of remote) markDelete(b.id);
     return plan;
   }
 
@@ -115,7 +122,7 @@ export function buildDiffPlan(
   const takeRenderAnchor = (afterIdx: number): string | null => {
     // 插入锚点：remote 中 afterIdx 之后的第一个保留块
     for (let k = afterIdx + 1; k < remote.length; k++) {
-      if (!plan.deletes.includes(remote[k].id)) return remote[k].id;
+      if (!deleteIds.has(remote[k].id)) return remote[k].id;
     }
     return null; // 追加到 Zotero 区末尾（marker 前由调用方处理）
   };
@@ -138,7 +145,7 @@ export function buildDiffPlan(
       }
     }
     if (foundInRemote >= 0) {
-      for (let k = i; k < foundInRemote; k++) plan.deletes.push(remote[k].id);
+      for (let k = i; k < foundInRemote; k++) markDelete(remote[k].id);
       i = foundInRemote;
       continue;
     }
@@ -165,7 +172,7 @@ export function buildDiffPlan(
     // PUT 要求 markdown 解析为单一块：含空行（callout/代码块内部多段）会 400，
     // 降级为删除原块 + 在原位后继块前插入
     if (/\n[ \t]*\n/.test(rendered[j])) {
-      plan.deletes.push(remote[i].id);
+      markDelete(remote[i].id);
       plan.inserts.push({
         markdown: rendered[j],
         anchorId: remote[i + 1]?.id ?? null,
@@ -179,7 +186,7 @@ export function buildDiffPlan(
 
   // remote 剩余 → 删除
   while (i < remote.length) {
-    plan.deletes.push(remote[i].id);
+    markDelete(remote[i].id);
     i++;
   }
   // rendered 剩余 → 插入（锚点：remote 末尾之后 = marker 前）

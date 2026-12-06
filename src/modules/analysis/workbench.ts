@@ -149,10 +149,8 @@ function stateLabel(state: RowState): string {
 /** 打开（或聚焦）分析工作台窗口。 */
 export async function openAnalysisWorkbench(): Promise<void> {
   if (openWindow && !openWindow.closed) {
+    // 仅聚焦：重绘会重置勾选状态并清空日志，用户切回窗口不该丢进度
     openWindow.focus();
-    const root = topLevelHtml(openWindow);
-    // 批处理运行中重绘会丢失进度 DOM；仅在空闲时刷新指令列表。
-    if (root && !abortController) renderWorkbench(openWindow, root);
     return;
   }
   const parent = Zotero.getMainWindow();
@@ -182,6 +180,26 @@ export async function openAnalysisWorkbench(): Promise<void> {
   });
   const root = topLevelHtml(win);
   if (root) renderWorkbench(win, root);
+}
+
+/**
+ * 插件关闭时调用：中止批量队列并关掉工作台窗口，
+ * 避免禁用/重载后残留孤儿窗口与在途模型请求。
+ */
+export function closeAnalysisWorkbench(): void {
+  try {
+    abortController?.abort();
+  } catch (e) {
+    ztoolkit.log("Failed to abort analysis queue on shutdown", e);
+  }
+  abortController = null;
+  const win = openWindow;
+  openWindow = null;
+  try {
+    if (win && !win.closed) win.close();
+  } catch (e) {
+    ztoolkit.log("Failed to close analysis workbench", e);
+  }
 }
 
 function appendLog(root: HTMLElement, text: string): void {

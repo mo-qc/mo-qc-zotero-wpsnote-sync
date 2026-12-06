@@ -11,6 +11,7 @@ pref("promptOnConflict", false);
 pref("titleTemplate", "[Zotero] {{title}}");
 pref("bodyTemplate", "");
 pref("syncMapping", "{}");
+pref("syncMappingMeta", "");
 pref("syncIncludeAbstract", true);
 pref("syncIncludeAttachments", true);
 pref("syncIncludeAnnotations", true);

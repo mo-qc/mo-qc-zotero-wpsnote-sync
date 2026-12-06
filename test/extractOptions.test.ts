@@ -77,33 +77,42 @@ describe("sync 共享工具", function () {
 
   describe("selfSave", function () {
     let markSelfSave: typeof import("../src/utils/selfSave").markSelfSave;
-    let isSelfSave: typeof import("../src/utils/selfSave").isSelfSave;
+    let consumeSelfSaveEvent: typeof import("../src/utils/selfSave").consumeSelfSaveEvent;
 
     before(async function () {
       const mod = await import("../src/utils/selfSave");
       markSelfSave = mod.markSelfSave;
-      isSelfSave = mod.isSelfSave;
+      consumeSelfSaveEvent = mod.consumeSelfSaveEvent;
     });
 
-    it("窗口期内视为自我保存，过期后失效", function () {
+    it("token 匹配才判定为自我写入，过期 token 失效", function () {
       const realNow = Date.now;
       try {
         let offset = 0;
         Date.now = () => realNow.call(Date) + offset;
-        markSelfSave("EXTRACT-SELF-A");
-        expect(isSelfSave("EXTRACT-SELF-A")).to.equal(true);
-        expect(isSelfSave("EXTRACT-OTHER")).to.equal(false);
+        const marker = markSelfSave("EXTRACT-SELF-A");
+        expect(consumeSelfSaveEvent("EXTRACT-SELF-A", marker)).to.equal(true);
+        expect(consumeSelfSaveEvent("EXTRACT-OTHER", marker)).to.equal(false);
+        const stale = markSelfSave("EXTRACT-SELF-B");
         offset = 11_000;
-        expect(isSelfSave("EXTRACT-SELF-A")).to.equal(false);
+        expect(consumeSelfSaveEvent("EXTRACT-SELF-B", stale)).to.equal(false);
       } finally {
         Date.now = realNow;
       }
     });
 
     it("容量超限时淘汰最早条目且不会卡死", function () {
-      for (let i = 0; i < 1005; i++) markSelfSave(`EXTRACT-CAP${i}`);
-      expect(isSelfSave("EXTRACT-CAP0")).to.equal(false);
-      expect(isSelfSave("EXTRACT-CAP1004")).to.equal(true);
+      const markers = new Map<string, any>();
+      for (let i = 0; i < 1005; i++) {
+        const key = `EXTRACT-CAP${i}`;
+        markers.set(key, markSelfSave(key));
+      }
+      expect(
+        consumeSelfSaveEvent("EXTRACT-CAP0", markers.get("EXTRACT-CAP0")),
+      ).to.equal(false);
+      expect(
+        consumeSelfSaveEvent("EXTRACT-CAP1004", markers.get("EXTRACT-CAP1004")),
+      ).to.equal(true);
     });
   });
 });

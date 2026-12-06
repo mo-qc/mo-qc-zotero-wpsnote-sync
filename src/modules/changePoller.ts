@@ -8,6 +8,8 @@ import {
   getAllMappings,
   getCraftBaseline,
   removeMappedNote,
+  clearTargetMapping,
+  parseMappingKey,
 } from "./syncMapping";
 import { beginOperation, endOperation, getClient } from "./syncEngine";
 import {
@@ -25,6 +27,8 @@ import { getString } from "../utils/locale";
 type ChangedEntry = { key: string; wpsTime: string; target: "wps" | "craft" };
 
 let pollTimer: ReturnType<typeof setTimeout> | null = null;
+/** 插件关闭后置位：不再发起新一轮检测，也不再弹改动对话框 */
+let pollerStopped = false;
 let polling = false;
 /** pollOnce 开始时间（僵尸保护用），0 表示当前无进行中的轮询 */
 let pollingSince = 0;
@@ -42,11 +46,13 @@ function markNotified(key: string, time: string): void {
 }
 
 export function startChangePoller(): void {
+  pollerStopped = false;
   if (pollTimer !== null) return; // 防多窗口重复启动
   scheduleNext();
 }
 
 export function stopChangePoller(): void {
+  pollerStopped = true;
   if (pollTimer !== null) {
     clearTimeout(pollTimer);
     pollTimer = null;
@@ -77,11 +83,24 @@ function scheduleNext(): void {
   );
 }
 
+export interface PollOnceOptions {
+  /**
+   * true（默认，后台轮询）：清理孤儿/失效映射、记录已提醒标记、弹出汇总对话框。
+   * false（MCP / agent 工具等外部只读调用）：只做检测——不改映射、不写 Zotero、
+   * 不更新已提醒标记、不弹窗，避免「只读」工具产生本地写副作用或阻塞在用户对话框上。
+   */
+  interactive?: boolean;
+}
+
 /**
  * 执行一轮检测：并发比对映射中各笔记的 WPS 端 update_time 与同步基准。
  * 返回新检出的 {key, wpsTime} 列表（已提醒过的同一批改动不重复返回）。
  */
-export async function pollOnce(): Promise<string[]> {
+export async function pollOnce(
+  options: PollOnceOptions = {},
+): Promise<string[]> {
+  if (pollerStopped) return [];
+  const interactive = options.interactive !== false;
   if (polling) {
     // 僵尸保护：上一轮超过 5 分钟未结束（如宿主中断导致 finally 未执行）
     // 时强制重置，避免轮询永久空转
@@ -112,11 +131,11 @@ export async function pollOnce(): Promise<string[]> {
     if (!beginOperation("poll")) return [];
     let changed: ChangedEntry[];
     try {
-      changed = await detectChanges(wpsClient, craftClient);
+      changed = await detectChanges(wpsClient, craftClient, interactive);
     } finally {
       endOperation();
     }
-    if (changed.length) {
+    if (interactive && changed.length && !pollerStopped) {
       // key 按端隔离：双目标条目同轮两端都变时，单槽会互相覆盖导致下轮重复提醒
       for (const c of changed) markNotified(`${c.key}:${c.target}`, c.wpsTime);
       await showChangeDialog(changed);
@@ -170,6 +189,8 @@ async function loadCraftModifiedTimes(
 async function detectChanges(
   wpsClient: ReturnType<typeof getClient> | undefined,
   craftClient: CraftClient | undefined,
+  /** 是否允许清理映射 / 回写 extra；只读检测传 false */
+  mutate = true,
 ): Promise<ChangedEntry[]> {
   const mapping = getAllMappings();
   const entries = Object.entries(mapping).filter(
@@ -196,14 +217,17 @@ async function detectChanges(
     async ([key, entry]) => {
       // 孤儿映射清理：条目已从 Zotero 删除时移除映射，避免每轮空查
       let item: Zotero.Item | undefined;
+      // 映射键带 libraryID：群组库条目不再被误判为「用户库找不到」的孤儿
+      const { libraryID, itemKey } = parseMappingKey(key);
       try {
-        const found = await Zotero.Items.getByLibraryAndKey(
-          Zotero.Libraries.userLibraryID,
-          key,
-        );
+        const found = await Zotero.Items.getByLibraryAndKey(libraryID, itemKey);
         if (!found || found.deleted) {
-          removeMappedNote(key);
-          ztoolkit.log("Poller: orphan mapping cleared", key);
+          if (mutate) {
+            removeMappedNote(key);
+            ztoolkit.log("Poller: orphan mapping cleared", key);
+          } else {
+            ztoolkit.log("Poller: orphan mapping detected (read-only)", key);
+          }
           return null;
         }
         item = found;
@@ -257,9 +281,13 @@ async function detectChanges(
                   (e.status === 404 || e.status === 400)
                 ) {
                   // 文档已删（回收站）：清映射与 extra 冗余，下次同步走新建。
-                  // 增量跳过先行后，同步路径不再做存在性校验，轮询成为唯一的悬空映射发现点
-                  removeMappedNote(key);
-                  if (item) await clearCraftDocIdFromExtra(item);
+                  // 增量跳过先行后，同步路径不再做存在性校验，轮询成为唯一的悬空映射发现点。
+                  // 只读检测（MCP/agent）只报告，不动映射与 extra。
+                  if (mutate) {
+                    // 仅 Craft 文档失效：清 Craft 目标字段，保留 WPS 映射
+                    clearTargetMapping(key, "craft");
+                    if (item) await clearCraftDocIdFromExtra(item);
+                  }
                   ztoolkit.log(
                     "Poller: craft doc missing, mapping cleared",
                     key,
@@ -330,10 +358,8 @@ async function showChangeDialog(changed: ChangedEntry[]): Promise<void> {
   const targetOf = new Map<string, "wps" | "craft">();
   for (const c of changed) {
     try {
-      const item = await Zotero.Items.getByLibraryAndKey(
-        Zotero.Libraries.userLibraryID,
-        c.key,
-      );
+      const { libraryID, itemKey } = parseMappingKey(c.key);
+      const item = await Zotero.Items.getByLibraryAndKey(libraryID, itemKey);
       if (item && !item.deleted) {
         items.push(item);
         titles.push(String(item.getField("title") || c.key));

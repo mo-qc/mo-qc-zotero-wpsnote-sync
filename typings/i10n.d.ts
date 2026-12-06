@@ -174,6 +174,8 @@ export type FluentMessageId =
   | 'pref-mcpInterfaceType-local'
   | 'pref-mcpServer-help'
   | 'pref-mcpServerToken'
+  | 'pref-mcpServerToken-generate'
+  | 'pref-mcpServerToken-placeholder'
   | 'pref-mcpServerWriteEnabled'
   | 'pref-mcpTest'
   | 'pref-preview-body-error'

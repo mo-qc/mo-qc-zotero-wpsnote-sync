@@ -172,4 +172,57 @@ describe("runWithConcurrency", function () {
 
     expect(maxRunning).to.be.at.most(2);
   });
+
+  it("settles in-flight tasks before rejecting and stops taking new items", async function () {
+    const events: string[] = [];
+    const delay = (ms: number) => new Promise((r) => setTimeout(r, ms));
+    let caught: any;
+    try {
+      await runWithConcurrency(
+        [1, 2, 3, 4],
+        async (n) => {
+          events.push(`start-${n}`);
+          if (n === 1) {
+            await delay(10);
+            throw new Error("boom");
+          }
+          await delay(30);
+          events.push(`done-${n}`);
+          return n;
+        },
+        { concurrency: 2 },
+      );
+    } catch (e) {
+      caught = e;
+    }
+    expect(caught?.message).to.equal("boom");
+    // 与失败任务并发的那个任务必须已经跑完，错误才允许抛给调用方：
+    // 否则调用方 finally 释放操作锁时，旧 worker 还在写远端
+    expect(events).to.include("done-2");
+    expect(events).to.not.include("start-3");
+    expect(events).to.not.include("start-4");
+  });
+
+  it("returns only completed results on abort and reports abort once", async function () {
+    const controller = new AbortController();
+    const delay = (ms: number) => new Promise((r) => setTimeout(r, ms));
+    let abortedCalls = 0;
+    const results = await runWithConcurrency(
+      [1, 2, 3, 4],
+      async (n) => {
+        await delay(5);
+        if (n === 2) controller.abort();
+        return n * 10;
+      },
+      {
+        concurrency: 1,
+        signal: controller.signal,
+        onAborted: () => {
+          abortedCalls += 1;
+        },
+      },
+    );
+    expect(results).to.deep.equal([10, 20]);
+    expect(abortedCalls).to.equal(1);
+  });
 });

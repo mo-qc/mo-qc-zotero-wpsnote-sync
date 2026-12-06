@@ -10,7 +10,7 @@
  */
 
 import type { SyncOptions, SyncResult, ConflictKind } from "./syncTypes";
-import { markSelfSave } from "../utils/selfSave";
+import { markSelfSave, discardSelfSave } from "../utils/selfSave";
 import { getDefaultExtractOptions } from "../utils/extractOptions";
 import { checkCancelled } from "../utils/cancellation";
 import {
@@ -37,7 +37,8 @@ import {
   getCraftContentHash,
   getCraftNoteUrl,
   recordSyncResult,
-  removeMappedNote,
+  clearTargetMapping,
+  mappingKeyFor,
 } from "./syncMapping";
 
 const EXTRA_CRAFT_ID_KEY = "ZWS-Craft-Id";
@@ -137,8 +138,13 @@ export async function writeCraftDocIdToExtra(
     const next = [...lines, `${EXTRA_CRAFT_ID_KEY}: ${docId}`].join("\n");
     if (next === base) return;
     item.setField("extra", next);
-    markSelfSave(item.key);
-    await item.saveTx();
+    const selfSaveMarker = markSelfSave(item.key);
+    try {
+      await item.saveTx({ notifierData: selfSaveMarker });
+    } catch (e) {
+      discardSelfSave(item.key, selfSaveMarker);
+      throw e;
+    }
     ztoolkit.log("Wrote craftDocId to item extra", item.key, docId);
   } catch (e) {
     ztoolkit.log("Write craftDocId to extra failed (non-fatal)", e);
@@ -157,8 +163,13 @@ export async function clearCraftDocIdFromExtra(
     const next = lines.join("\n");
     if (next === base) return;
     item.setField("extra", next);
-    markSelfSave(item.key);
-    await item.saveTx();
+    const selfSaveMarker = markSelfSave(item.key);
+    try {
+      await item.saveTx({ notifierData: selfSaveMarker });
+    } catch (e) {
+      discardSelfSave(item.key, selfSaveMarker);
+      throw e;
+    }
     ztoolkit.log("Cleared craftDocId from item extra", item.key);
   } catch (e) {
     ztoolkit.log("Clear craftDocId from extra failed (non-fatal)", e);
@@ -405,7 +416,8 @@ export async function syncItemCraft(
     result.errorType = "other";
     return result;
   }
-  const client = getCraftClient(cfg.link, cfg.token);
+  // 取消信号一路传到网络层：用户取消 / 插件关闭时中断在途请求与退避
+  const client = getCraftClient(cfg.link, cfg.token, options?.signal);
   const itemModified = getItemModifiedTime(item);
 
   try {
@@ -433,7 +445,7 @@ export async function syncItemCraft(
     const updateExisting =
       options?.updateExisting ?? Boolean(getPref("updateExisting"));
     let mappedEntry = updateExisting
-      ? getCraftMappedEntry(item.key)
+      ? getCraftMappedEntry(mappingKeyFor(item))
       : undefined;
     let docId = mappedEntry?.craftDocId;
 
@@ -466,7 +478,7 @@ export async function syncItemCraft(
       result.success = true;
       result.noteId = docId;
       result.noteUrl = getCraftNoteUrl(mappedEntry);
-      recordSyncResult(item.key, {
+      recordSyncResult(mappingKeyFor(item), {
         success: true,
         title: data.title,
         craftDocId: docId,
@@ -499,7 +511,7 @@ export async function syncItemCraft(
             item.key,
             docId,
           );
-          removeMappedNote(item.key);
+          clearTargetMapping(mappingKeyFor(item), "craft");
           await clearCraftDocIdFromExtra(item);
           docId = undefined;
           mappedEntry = undefined;
@@ -520,7 +532,7 @@ export async function syncItemCraft(
       craftBaseHash === contentHash
     ) {
       ztoolkit.log("Content-hash craft sync: skip unchanged render", item.key);
-      recordSyncResult(item.key, {
+      recordSyncResult(mappingKeyFor(item), {
         success: true,
         title: data.title,
         craftDocId: docId,
@@ -607,7 +619,7 @@ export async function syncItemCraft(
         result.noteUrl = getCraftNoteUrl(mappedEntry);
         // itemModified 对齐本次已处理的变更；远端基准只在确实检测到改动时
         // 推进到远端现状，其余情况保留旧基准，避免误把基准清空
-        recordSyncResult(item.key, {
+        recordSyncResult(mappingKeyFor(item), {
           success: true,
           title: data.title,
           craftDocId: docId,
@@ -647,7 +659,9 @@ export async function syncItemCraft(
             // 归属校验：同名文献场景下该文档可能已映射给其他条目，
             // 接管会让两篇共写一个文档——宁可新建
             const owner = Object.entries(getAllMappings()).find(
-              ([k, e]) => k !== item.key && e.craftDocId === hit.id,
+              // 映射键带 libraryID 前缀，必须同样用作用域键比较，
+              // 否则「已归属其他条目」永远判不中，同名文献会共写一个文档
+              ([k, e]) => k !== mappingKeyFor(item) && e.craftDocId === hit.id,
             );
             if (owner) {
               ztoolkit.log(
@@ -678,7 +692,7 @@ export async function syncItemCraft(
       ztoolkit.log("Created craft document", item.key, docId, title);
       // 正文写入可能失败（如 Craft 拒绝解析 markdown）：先持久化 docId，
       // 下次同步复用该文档而不是再新建一个空标题文档（否则每次失败堆一个）
-      recordSyncResult(item.key, {
+      recordSyncResult(mappingKeyFor(item), {
         success: false,
         title: data.title,
         craftDocId: docId,
@@ -707,7 +721,8 @@ export async function syncItemCraft(
         !wasCreated
       ) {
         ztoolkit.log("Craft document in trash, recreating", item.key, docId);
-        removeMappedNote(item.key);
+        // 只清 Craft 目标字段，保留 WPS 的 noteId / 基准
+        clearTargetMapping(mappingKeyFor(item), "craft");
         await clearCraftDocIdFromExtra(item);
         const targetFolder = await resolveArchiveFolderId(client, item, cfg);
         const created = await client.createDocuments([title], targetFolder);
@@ -722,7 +737,7 @@ export async function syncItemCraft(
         docId = doc.id;
         wasCreated = true;
         // 同新建分支：写入前先持久化，防写入失败时下次再堆一个文档
-        recordSyncResult(item.key, {
+        recordSyncResult(mappingKeyFor(item), {
           success: false,
           title: data.title,
           craftDocId: docId,
@@ -752,7 +767,7 @@ export async function syncItemCraft(
     }
     const noteUrl = await client.webUrl(docId);
 
-    recordSyncResult(item.key, {
+    recordSyncResult(mappingKeyFor(item), {
       success: true,
       title: data.title,
       craftDocId: docId,
@@ -779,7 +794,7 @@ export async function syncItemCraft(
     result.errorType = classifyCraftError(e);
     result.errorCode = e instanceof CraftError ? e.status || e.code : undefined;
     // 失败不传 itemModified/noteModified：保留既有增量基准
-    recordSyncResult(item.key, {
+    recordSyncResult(mappingKeyFor(item), {
       success: false,
       title: result.title,
       error: msg,

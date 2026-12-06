@@ -1,21 +1,28 @@
 /**
- * 同步映射表的文件镜像（schemaVersion + 原子写 + 启动恢复）。
+ * 同步映射表的持久化：内存缓存 + 文件权威 + pref 降级快照。
  *
- * 设计取舍：syncMapping 的公开 API 全是同步函数，被 9 个模块按同步方式调用；
- * 若把权威存储整体迁到异步文件 IO，需要改写全部调用点，风险远大于收益。
- * 因此保留 Zotero Prefs 作为同步权威源（Gecko 的 prefs.js 落盘本身是事务性的），
- * 额外维护一份带版本号的独立 JSON 文件镜像，用于：
- *   - prefs 被清空 / JSON 损坏时自动恢复映射（否则会重复建笔记）；
- *   - 格式升级时迁移 v0 纯 JSON；
- *   - 写入前后差异留备份，便于人工排查。
+ * 背景：syncMapping 的公开 API 全是同步函数（10 个模块直接调用），
+ * 早期因此让 Zotero Prefs 当权威源，每次同步都全量重写约 9.5KB 的 JSON 字符串，
+ * 触发 Zotero 的大字符串性能警告。
  *
- * 文件写入采用「临时文件 + rename」保证原子性；所有 IO 失败都降级为
- * 「仅 pref」，绝不阻断同步主链路。无 Zotero 宿主（单测）时全部 IO 自动跳过。
+ * 现在（meta v=2）：
+ *   - 读：启动时一次性载入内存缓存，公开同步 API 签名不变；
+ *   - 写：500ms 防抖 + 串行链原子写 JSON 文件（临时文件 + rename），
+ *     不再例行重写大 pref；
+ *   - pref 保留迁移时刻的快照作为降级与旧版本回装兼容，只有当文件写失败时
+ *     才兜底写入，并用 meta.prefSavedAt 标记它可能比文件新；
+ *   - 启动按 meta / savedAt 协调：文件可读用文件，pref 兜底较新用较新者，
+ *     文件丢失回退 pref，schema 更新则不覆盖文件。
+ *
+ * 所有 IO 失败都降级为「仅 pref」，绝不阻断同步主链路。
+ * 无 Zotero 宿主（单测）时文件 IO 自动跳过并回调 pref 兜底。
  */
 
 import type { SyncMapping, SyncMappingEntry } from "../modules/syncMapping";
 
 export const MAPPING_SCHEMA_VERSION = 1;
+/** meta.v >= 2 表示文件已是权威存储（不再例行重写大 pref） */
+export const MAPPING_META_VERSION = 2;
 export const MAPPING_STATE_FILE = "zotero-wpsnote-sync-state.json";
 export const MAPPING_BACKUP_FILE = "zotero-wpsnote-sync-state.backup.json";
 export const MAPPING_CORRUPT_FILE = "zotero-wpsnote-sync-state.corrupt.txt";
@@ -111,46 +118,108 @@ export function serializeMappingState(
   );
 }
 
-export type ReconcileAction = "restore" | "seed" | "keep" | "incompatible";
+export type ReconcileAction =
+  | "restore"
+  | "migrate"
+  | "keep"
+  | "incompatible"
+  | "pref-fallback";
+
+export type MappingStorageMode = "file" | "pref";
+
+export interface MappingMeta {
+  /** >= MAPPING_META_VERSION：文件为权威；缺省/其它值：旧版 pref 权威 */
+  v: number;
+  /** file 权威期间因写文件失败而兜底写 pref 的时间戳（0 = 无兜底写入） */
+  prefSavedAt: number;
+}
+
+export function parseMappingMeta(
+  raw: string | null | undefined,
+): MappingMeta | null {
+  if (!raw || !raw.trim()) return null;
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (!isRecord(parsed)) return null;
+    return {
+      v: Number(parsed.v) || 0,
+      prefSavedAt: Number(parsed.prefSavedAt) || 0,
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function serializeMappingMeta(meta: MappingMeta): string {
+  return JSON.stringify({ v: meta.v, prefSavedAt: meta.prefSavedAt });
+}
 
 export interface ReconcilePlan {
   action: ReconcileAction;
   mappings: SyncMapping;
-  /** 是否先把现有文件另存为备份（两侧条目数不一致时） */
+  /** 覆盖文件前先把旧文件另存为备份（两侧内容分歧时） */
   backupFile: boolean;
+  /** 本次启动采用的权威存储 */
+  mode: MappingStorageMode;
+  /** pref 兜底数据比文件新，需要把它写回文件追上 */
+  refreshFile: boolean;
 }
 
-/** 纯函数：决定启动时要恢复、初始化还是保留现状。 */
+/** 纯函数：决定启动时以谁为准、是否需要迁移/刷新文件。 */
 export function reconcileMappingSources(
   pref: SyncMapping | null,
   file: MappingStateFile | null,
+  meta?: MappingMeta | null,
 ): ReconcilePlan {
   const prefMappings = pref ?? {};
   const prefCount = Object.keys(prefMappings).length;
   const fileMappings = file?.mappings ?? {};
   const fileCount = Object.keys(fileMappings).length;
+  const base = { backupFile: false, refreshFile: false };
 
   if (file && file.schemaVersion > MAPPING_SCHEMA_VERSION) {
     // 新版本格式：不覆盖文件，也不假装读懂
     return {
+      ...base,
       action: "incompatible",
       mappings: prefMappings,
-      backupFile: false,
+      mode: "pref",
     };
   }
-  // pref 损坏或被清空，而文件镜像里还有映射 → 恢复（最关键的一条）
+
+  if ((meta?.v ?? 0) >= MAPPING_META_VERSION) {
+    if (!file) {
+      // 文件丢失/损坏：用 pref 降级快照继续，本次运行回到 pref 权威
+      return {
+        ...base,
+        action: "pref-fallback",
+        mappings: prefMappings,
+        mode: "pref",
+      };
+    }
+    const prefIsNewer =
+      pref !== null &&
+      prefCount > 0 &&
+      (meta?.prefSavedAt ?? 0) > (file.savedAt || 0);
+    return {
+      action: "keep",
+      mappings: prefIsNewer ? prefMappings : fileMappings,
+      backupFile: prefIsNewer && fileCount > 0 && fileCount !== prefCount,
+      mode: "file",
+      refreshFile: prefIsNewer,
+    };
+  }
+
+  // 旧版（pref 权威）→ 迁移到文件权威；pref 原样保留作降级快照
   if (file && fileCount > 0 && (pref === null || prefCount === 0)) {
-    return { action: "restore", mappings: fileMappings, backupFile: false };
+    return { ...base, action: "restore", mappings: fileMappings, mode: "file" };
   }
-  // 文件不存在 / 为空 → 用 pref 生成首份镜像
-  if (!file || fileCount === 0) {
-    return { action: "seed", mappings: prefMappings, backupFile: false };
-  }
-  // 两侧都有效：pref 为权威，条目数不同时先备份文件
   return {
-    action: "keep",
+    ...base,
+    action: "migrate",
     mappings: prefMappings,
-    backupFile: fileCount !== prefCount,
+    backupFile: fileCount > 0 && fileCount !== prefCount,
+    mode: "file",
   };
 }
 
@@ -230,56 +299,74 @@ async function writeRawBackup(name: string, raw: string): Promise<void> {
 export interface MappingStoreInitOptions {
   readPref(): string;
   writePref(text: string): void;
-  /** 恢复后替换 syncMapping 的内存缓存 */
+  readMeta?(): string;
+  writeMeta?(meta: MappingMeta): void;
+  /** 协调完成后替换 syncMapping 的内存缓存 */
   setMappings(mappings: SyncMapping): void;
 }
 
 export interface MappingStoreInitResult {
   action: ReconcileAction;
   count: number;
+  /** 本次启动实际采用的权威存储（文件写失败时会退回 pref） */
+  mode: MappingStorageMode;
 }
 
-/** 启动时执行一次：校验 pref / 文件镜像、按需恢复、写入首份镜像。 */
+/** 启动时执行一次：协调 pref / 文件 / meta，必要时迁移到文件权威。 */
 export async function initMappingStore(
   opts: MappingStoreInitOptions,
 ): Promise<MappingStoreInitResult> {
   const rawPref = opts.readPref();
   const pref = parseMappingPref(rawPref);
   const file = await readMappingFile();
-  const plan = reconcileMappingSources(pref, file);
+  const meta = parseMappingMeta(opts.readMeta?.());
+  const plan = reconcileMappingSources(pref, file, meta);
+  const count = Object.keys(plan.mappings).length;
 
   if (pref === null) {
     // 保住损坏现场，避免后续写入把它永久覆盖掉
     await writeRawBackup(MAPPING_CORRUPT_FILE, rawPref);
   }
 
-  switch (plan.action) {
-    case "restore":
-      opts.writePref(JSON.stringify(plan.mappings));
-      opts.setMappings({ ...plan.mappings });
-      log(
-        "sync mapping restored from file mirror",
-        Object.keys(plan.mappings).length,
-      );
-      break;
-    case "seed":
-      await writeMappingFileAtomically(plan.mappings);
-      break;
-    case "keep":
+  if (plan.mode === "file") {
+    const shouldWriteFile =
+      plan.action === "migrate" ||
+      plan.action === "restore" ||
+      plan.refreshFile;
+    if (shouldWriteFile) {
       if (plan.backupFile) {
         await writeMappingFileAtomically(
           file?.mappings ?? {},
           MAPPING_BACKUP_FILE,
         );
       }
-      await writeMappingFileAtomically(plan.mappings);
-      break;
-    case "incompatible":
-      // 不覆盖新版本文件，交给用户升级插件
-      log("sync mapping file schema is newer; left untouched");
-      break;
+      const ok = await writeMappingFileAtomically(plan.mappings);
+      if (!ok) {
+        // 写不进去就不能声称文件是权威：本轮回到 pref，下次启动重试
+        opts.setMappings({ ...plan.mappings });
+        log("mapping file write failed during init; staying on prefs");
+        return { action: plan.action, count, mode: "pref" };
+      }
+    }
+    opts.writeMeta?.({ v: MAPPING_META_VERSION, prefSavedAt: 0 });
+    opts.setMappings({ ...plan.mappings });
+    log("sync mapping store ready (file authoritative)", plan.action, count);
+    return { action: plan.action, count, mode: "file" };
   }
-  return { action: plan.action, count: Object.keys(plan.mappings).length };
+
+  // pref 权威（降级 / schema 不兼容）
+  opts.setMappings({ ...plan.mappings });
+  if (pref === null && plan.action !== "incompatible") {
+    // pref 损坏且文件也不可用：至少把内存里的映射写回一份可读快照
+    opts.writePref(JSON.stringify(plan.mappings));
+  }
+  if (plan.action === "pref-fallback") {
+    log("mapping file unavailable; running on pref snapshot");
+  }
+  if (plan.action === "incompatible") {
+    log("sync mapping file schema is newer; left untouched");
+  }
+  return { action: plan.action, count, mode: "pref" };
 }
 
 // ── 写镜像的 debounce + 串行队列 ────────────────────────────────────────────
@@ -287,6 +374,7 @@ export async function initMappingStore(
 let mirrorTimer: ReturnType<typeof setTimeout> | null = null;
 let mirrorChain: Promise<unknown> = Promise.resolve();
 let pendingSnapshot: SyncMapping | null = null;
+let pendingFailure: ((mappings: SyncMapping) => void) | undefined;
 
 function snapshot(mappings: SyncMapping): SyncMapping {
   const out: SyncMapping = {};
@@ -294,34 +382,60 @@ function snapshot(mappings: SyncMapping): SyncMapping {
   return out;
 }
 
-/** 每次 saveMapping 后调用：合并短时间内的多次写入，串行落盘避免乱序。 */
-export function scheduleMappingMirror(mappings: SyncMapping): void {
-  if (!hasFileIO()) return;
+function takePending(): {
+  batch: SyncMapping | null;
+  onFailure?: (mappings: SyncMapping) => void;
+} {
+  const batch = pendingSnapshot;
+  const onFailure = pendingFailure;
+  pendingSnapshot = null;
+  pendingFailure = undefined;
+  return { batch, onFailure };
+}
+
+function enqueueWrite(
+  batch: SyncMapping,
+  onFailure?: (mappings: SyncMapping) => void,
+): void {
+  mirrorChain = mirrorChain
+    .catch(() => undefined)
+    .then(async () => {
+      const ok = await writeMappingFileAtomically(batch);
+      // 文件写失败必须让调用方兜底写 pref，否则这次同步的映射只存在于内存
+      if (!ok) onFailure?.(batch);
+    });
+}
+
+/**
+ * 每次 saveMapping 后调用：合并短时间内的多次写入，串行落盘避免乱序。
+ * onFailure 在「无文件 IO」或「原子写失败」时触发，用于 pref 兜底。
+ */
+export function scheduleMappingMirror(
+  mappings: SyncMapping,
+  onFailure?: (mappings: SyncMapping) => void,
+): void {
   pendingSnapshot = snapshot(mappings);
+  if (onFailure) pendingFailure = onFailure;
+  if (!hasFileIO()) {
+    const { batch, onFailure: cb } = takePending();
+    if (batch) cb?.(batch);
+    return;
+  }
   if (mirrorTimer) clearTimeout(mirrorTimer);
   mirrorTimer = setTimeout(() => {
     mirrorTimer = null;
-    const batch = pendingSnapshot;
-    pendingSnapshot = null;
-    if (!batch) return;
-    mirrorChain = mirrorChain
-      .catch(() => undefined)
-      .then(() => writeMappingFileAtomically(batch));
+    const { batch, onFailure: cb } = takePending();
+    if (batch) enqueueWrite(batch, cb);
   }, MIRROR_DEBOUNCE_MS);
 }
 
-/** 关闭插件时把未落盘的镜像立即写出。 */
+/** 关闭插件时把未落盘的镜像立即写出，并等待串行链结束。 */
 export async function flushMappingMirror(): Promise<void> {
   if (mirrorTimer) {
     clearTimeout(mirrorTimer);
     mirrorTimer = null;
   }
-  const batch = pendingSnapshot;
-  pendingSnapshot = null;
-  if (batch) {
-    mirrorChain = mirrorChain
-      .catch(() => undefined)
-      .then(() => writeMappingFileAtomically(batch));
-  }
+  const { batch, onFailure } = takePending();
+  if (batch) enqueueWrite(batch, onFailure);
   await mirrorChain.catch(() => undefined);
 }

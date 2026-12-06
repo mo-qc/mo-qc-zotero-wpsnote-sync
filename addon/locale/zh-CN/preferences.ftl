@@ -43,8 +43,11 @@ pref-help = Build { $version }
 
 # MCP Server（对外接口）
 pref-mcpServerWriteEnabled = 允许外部 MCP 客户端写操作（同步 / 回流）
-pref-mcpServerToken = 访问令牌（可选）
-pref-mcpServer-help = 插件在本机 127.0.0.1:23119 提供 MCP 端点 /wpsnote/mcp，供 Claude、llm-for-zotero 等外部 AI 客户端读取同步状态或触发同步。写操作默认关闭；填写访问令牌后，客户端需在请求头携带 Authorization: Bearer <令牌> 或 X-API-Key。
+pref-mcpServerToken = 访问令牌（写操作必填）
+pref-mcpServerToken-placeholder =
+    .placeholder = 只读可留空；启用写操作前请先生成
+pref-mcpServerToken-generate = 生成随机令牌
+pref-mcpServer-help = 插件在本机 127.0.0.1:23119 提供 MCP 端点 /wpsnote/mcp，供 Claude、llm-for-zotero 等外部 AI 客户端读取同步状态或触发同步。写操作默认关闭；开启写操作必须同时设置访问令牌，否则写工具不会出现也无法调用。客户端需在请求头携带 Authorization: Bearer <令牌> 或 X-API-Key。
 
 # 同步目标与 Craft 连接
 pref-syncTarget = 同步目标

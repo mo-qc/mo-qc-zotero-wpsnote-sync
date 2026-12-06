@@ -255,13 +255,13 @@ describe("syncEngine core branches", function () {
   describe("pickWpsSearchMatch / 自写标记", function () {
     let pickWpsSearchMatch: any;
     let markSelfSave: any;
-    let isSelfSave: any;
+    let consumeSelfSaveEvent: any;
 
     before(async function () {
       const mod = await import("../src/modules/syncEngine");
       pickWpsSearchMatch = (mod as any).pickWpsSearchMatch;
       markSelfSave = (mod as any).markSelfSave;
-      isSelfSave = (mod as any).isSelfSave;
+      consumeSelfSaveEvent = (mod as any).consumeSelfSaveEvent;
     });
 
     const ref = {
@@ -332,43 +332,54 @@ describe("syncEngine core branches", function () {
       ).to.equal(undefined);
     });
 
-    describe("isSelfSave 窗口", function () {
-      it("标记后窗口期内判定为自写", function () {
-        markSelfSave("KEYSELF1");
-        expect(isSelfSave("KEYSELF1")).to.equal(true);
+    describe("自保存 token 关联", function () {
+      it("带 token 的自我写入事件被识别并消费", function () {
+        const marker = markSelfSave("KEYSELF1");
+        expect(consumeSelfSaveEvent("KEYSELF1", marker)).to.equal(true);
+        expect(consumeSelfSaveEvent("KEYSELF1", marker)).to.equal(false);
       });
 
-      it("未标记的 key 判定为否", function () {
-        expect(isSelfSave("KEYOTHER")).to.equal(false);
+      it("未标记的 key / 无 token 的真实编辑判定为否", function () {
+        expect(consumeSelfSaveEvent("KEYOTHER", {})).to.equal(false);
+        expect(consumeSelfSaveEvent("KEYOTHER", undefined)).to.equal(false);
       });
 
-      it("窗口过期（>10s）后判定为否并清除记录", function () {
-        markSelfSave("KEYEXPIRE");
-        expect(isSelfSave("KEYEXPIRE")).to.equal(true);
+      it("过期（>10s）未派发的 token 失效并被清理", function () {
+        const marker = markSelfSave("KEYEXPIRE");
         const realNow = Date.now;
         try {
-          // 快进 11 秒越过 10s 窗口
+          // 快进 11 秒越过 token TTL
           Date.now = () => realNow() + 11_000;
-          expect(isSelfSave("KEYEXPIRE")).to.equal(false);
+          expect(consumeSelfSaveEvent("KEYEXPIRE", marker)).to.equal(false);
         } finally {
           Date.now = realNow;
         }
         // 记录已清除：恢复真实时间后仍为否
-        expect(isSelfSave("KEYEXPIRE")).to.equal(false);
+        expect(consumeSelfSaveEvent("KEYEXPIRE", marker)).to.equal(false);
       });
 
       it("超过 1000 条上限时淘汰最早的 key", function () {
         // 插入 1005 个全新 key：无论此前集合里有多少条目，
         // 超出上限 1000 的部分都应按插入序淘汰最早的
+        const markers = new Map<string, any>();
         for (let i = 0; i < 1005; i += 1) {
-          markSelfSave(`KEYCAP${i}`);
+          const key = `KEYCAP${i}`;
+          markers.set(key, markSelfSave(key));
         }
-        // 最早的 5 个被淘汰（仍在 10s 窗口内，只能是上限淘汰）
-        expect(isSelfSave("KEYCAP0")).to.equal(false);
-        expect(isSelfSave("KEYCAP4")).to.equal(false);
+        // 最早的 5 个被淘汰（仍在 TTL 内，只能是上限淘汰）
+        expect(
+          consumeSelfSaveEvent("KEYCAP0", markers.get("KEYCAP0")),
+        ).to.equal(false);
+        expect(
+          consumeSelfSaveEvent("KEYCAP4", markers.get("KEYCAP4")),
+        ).to.equal(false);
         // 边界之后的 key 保留
-        expect(isSelfSave("KEYCAP5")).to.equal(true);
-        expect(isSelfSave("KEYCAP1004")).to.equal(true);
+        expect(
+          consumeSelfSaveEvent("KEYCAP5", markers.get("KEYCAP5")),
+        ).to.equal(true);
+        expect(
+          consumeSelfSaveEvent("KEYCAP1004", markers.get("KEYCAP1004")),
+        ).to.equal(true);
       });
     });
   });

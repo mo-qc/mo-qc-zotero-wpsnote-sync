@@ -21,6 +21,8 @@ export interface CraftClientOptions {
   /** Bearer token */
   token: string;
   timeoutMs?: number;
+  /** 外部取消信号（用户取消 / 插件关闭）。传入时 fetch 与退避 sleep 都可被中断 */
+  signal?: AbortSignal;
 }
 
 export interface CraftBlock {
@@ -44,6 +46,21 @@ export function extractLastModified(block: CraftBlock): string | undefined {
   return block.metadata?.lastModifiedAt ?? block.lastModifiedAt;
 }
 
+/**
+ * 解析数值型响应头。头缺失时 `headers.get()` 返回 null，而 `Number(null) === 0`，
+ * 直接 Number() 会把「没有这个头」误判成「预算已耗尽」，导致每个响应白等数秒。
+ * 缺失 / 空串 / 非有限数值一律返回 null，由调用方跳过对应 pacing。
+ */
+export function parseNumericHeader(
+  value: string | null | undefined,
+): number | null {
+  if (value === null || value === undefined) return null;
+  const text = String(value).trim();
+  if (!text) return null;
+  const num = Number(text);
+  return Number.isFinite(num) ? num : null;
+}
+
 /** POST /blocks 单请求体上限保护：超过会 413 PAYLOAD_TOO_LARGE（真机实测 95KB 级笔记触发） */
 const INSERT_CHUNK_BYTES = 48 * 1024;
 
@@ -53,32 +70,46 @@ const INSERT_CHUNK_BYTES = 48 * 1024;
  * 无安全切点的超长段整段保留（宁可单块偏大也不破坏内容）。
  */
 export function splitMarkdownForInsert(md: string, limit: number): string[] {
-  const size = (s: string) => new Blob([s]).size;
-  if (size(md) <= limit) return [md];
-  const cuts: number[] = [];
+  const encoder = new TextEncoder();
+  if (encoder.encode(md).length <= limit) return [md];
+  // 一次遍历记录「围栏外空行」安全切点及其累计 UTF-8 字节数，
+  // 之后按字节预算取切点即可。旧实现每个候选切点都 slice 出整段前缀
+  // 再 new Blob 测字节，长文档上是 O(n²) 的分配与编码。
+  const cutPoints: { end: number; bytes: number }[] = [];
   let inFence = false;
   let idx = 0;
+  let bytes = 0;
   for (const line of md.split("\n")) {
     const end = idx + line.length + 1;
+    bytes += encoder.encode(line).length + 1; // + 换行符
     if (/^\s*```/.test(line)) inFence = !inFence;
-    else if (!inFence && line.trim() === "") cuts.push(end);
+    else if (!inFence && line.trim() === "") cutPoints.push({ end, bytes });
     idx = end;
   }
   const chunks: string[] = [];
   let start = 0;
+  let startBytes = 0;
   let ci = 0;
   while (start < md.length) {
+    while (ci < cutPoints.length && cutPoints[ci].end <= start) ci++;
     let cut = -1;
-    while (ci < cuts.length && cuts[ci] <= start) ci++;
-    for (let j = ci; j < cuts.length; j++) {
-      if (size(md.slice(start, cuts[j])) <= limit) {
-        cut = cuts[j];
+    let cutBytes = 0;
+    for (let j = ci; j < cutPoints.length; j++) {
+      const cp = cutPoints[j];
+      if (cp.bytes - startBytes <= limit) {
+        cut = cp.end;
+        cutBytes = cp.bytes;
         ci = j + 1;
       } else break;
     }
-    if (cut < 0) cut = md.length;
+    if (cut < 0) {
+      // 没有安全切点的超长段整段保留（宁可单块偏大也不破坏内容）
+      cut = md.length;
+      cutBytes = bytes;
+    }
     chunks.push(md.slice(start, cut));
     start = cut;
+    startBytes = cutBytes;
   }
   return chunks.filter((c) => c.trim().length > 0);
 }
@@ -103,7 +134,42 @@ export interface CraftFolder {
   folders?: CraftFolder[];
 }
 
+/**
+ * Zotero 沙箱里全局 AbortController 不一定存在，回退主窗口构造器；
+ * 都拿不到时退化为只超时、不中断底层连接（行为同旧实现）。
+ */
+function getAbortControllerCtor(): typeof AbortController | null {
+  const g = globalThis as any;
+  if (typeof g.AbortController !== "undefined") return g.AbortController;
+  const win = g.Zotero?.getMainWindow?.();
+  return win?.AbortController || null;
+}
+
 export class CraftClient {
+  /** 退避 / pacing 的等待同样响应取消，避免取消后还在睡到超时 */
+  private sleep(ms: number): Promise<void> {
+    const signal = this.opts.signal;
+    if (!signal) return new Promise((r) => setTimeout(r, ms));
+    if (signal.aborted) {
+      return Promise.reject(new CraftError("Craft 请求已取消", 0, "ABORTED"));
+    }
+    return new Promise<void>((resolve, reject) => {
+      const onAbort = () => {
+        cleanup();
+        reject(new CraftError("Craft 请求已取消", 0, "ABORTED"));
+      };
+      const cleanup = () => {
+        clearTimeout(timer);
+        signal.removeEventListener("abort", onAbort);
+      };
+      const timer = setTimeout(() => {
+        cleanup();
+        resolve();
+      }, ms);
+      signal.addEventListener("abort", onAbort, { once: true });
+    });
+  }
+
   private readonly base: string;
   private spaceId: string | undefined;
   private inflight: Map<string, Promise<unknown>> = new Map();
@@ -146,18 +212,29 @@ export class CraftClient {
         .join("&");
       if (qs) url += `?${qs}`;
     }
-    // Zotero 插件沙箱没有全局 AbortController（WPS 路径走 Zotero.HTTP 故未暴露），
-    // 用 Promise.race 实现超时，不依赖 signal
     const timeoutMs = this.opts.timeoutMs ?? 20000;
+    const externalSignal = this.opts.signal;
+    if (externalSignal?.aborted) {
+      throw new CraftError("Craft 请求已取消", 0, "ABORTED");
+    }
+    const Controller = getAbortControllerCtor();
+    const controller = Controller ? new Controller() : undefined;
+    let timedOut = false;
+    let abortedByCaller = false;
+    const onExternalAbort = () => {
+      abortedByCaller = true;
+      controller?.abort();
+    };
+    externalSignal?.addEventListener("abort", onExternalAbort, { once: true });
     let timer: ReturnType<typeof setTimeout> | undefined;
     const timeout = new Promise<never>((_, reject) => {
-      timer = setTimeout(
-        () =>
-          reject(
-            new CraftError(`Craft 请求超时 (${timeoutMs}ms)`, 0, "TIMEOUT"),
-          ),
-        timeoutMs,
-      );
+      timer = setTimeout(() => {
+        timedOut = true;
+        // 真正中断底层请求：旧实现只让 Promise.race 提前 reject，
+        // 原 fetch 仍在后台读写，可能出现「界面报失败、远端其实已写入」
+        controller?.abort();
+        reject(new CraftError(`Craft 请求超时 (${timeoutMs}ms)`, 0, "TIMEOUT"));
+      }, timeoutMs);
     });
     let res: Response;
     try {
@@ -166,21 +243,40 @@ export class CraftClient {
           method,
           headers: this.headers(),
           body: body === undefined ? undefined : JSON.stringify(body),
+          signal: controller?.signal,
         }),
         timeout,
       ]);
     } catch (e) {
-      // 网络失败/超时：幂等方法（GET/PUT/DELETE）重试一次；
-      // POST 不重试——insert 重试会重复插入、create 重试会重复建文档
-      const isTimeout = e instanceof CraftError && e.code === "TIMEOUT";
+      if (abortedByCaller || externalSignal?.aborted) {
+        throw new CraftError("Craft 请求已取消", 0, "ABORTED");
+      }
+      const isTimeout =
+        timedOut || (e instanceof CraftError && e.code === "TIMEOUT");
       const transient = isTimeout || !(e instanceof CraftError);
-      if (transient && method !== "POST" && attempt < 1) {
+      if (transient && method === "POST") {
+        // 写请求发出后超时/断网：服务端可能已执行。绝不能直接重放
+        // （create 会重复建文档、insert 会重复插块），标记结果未知，
+        // 由下一次同步先读取远端状态核对。
+        throw new CraftError(
+          `Craft 写入结果未知（${isTimeout ? "超时" : "网络中断"}），未自动重试；请重新同步以核对远端状态`,
+          0,
+          "OUTCOME_UNKNOWN",
+        );
+      }
+      // 幂等方法（GET/PUT/DELETE）重试一次
+      if (transient && attempt < 1) {
         ztoolkit.log(
           `Craft network error, retrying ${method} ${path} (attempt ${attempt + 1})`,
           e,
         );
-        await new Promise((r) => setTimeout(r, 800));
+        await this.sleep(800);
         return this.request<T>(method, path, query, body, attempt + 1);
+      }
+      // 主动 abort 会让 race 先拿到 fetch 的 AbortError；超时就统一报超时，
+      // 不要把底层取消异常误归类成普通网络错误
+      if (isTimeout) {
+        throw new CraftError(`Craft 请求超时 (${timeoutMs}ms)`, 0, "TIMEOUT");
       }
       if (e instanceof CraftError) throw e;
       throw new CraftError(
@@ -190,6 +286,7 @@ export class CraftClient {
       );
     } finally {
       clearTimeout(timer);
+      externalSignal?.removeEventListener("abort", onExternalAbort);
     }
 
     // 429：尊重 Retry-After，否则指数退避 + 抖动（Craft 文档建议），最多重试 3 次
@@ -205,18 +302,20 @@ export class CraftClient {
         method,
         path,
       );
-      await new Promise((r) => setTimeout(r, backoffMs));
+      await this.sleep(backoffMs);
       return this.request<T>(method, path, query, body, attempt + 1);
     }
     // 主动 pacing：空间级预算（100 req/60s，所有客户端共享）接近打满时暂缓，
     // 读 X-RateLimit-Remaining/Reset，避免撞墙后才被动退避。
     // 实测 X-RateLimit-Reset 是「距重置的秒数」（如 60），不是 epoch 时间戳；
     // 两者都兼容（>1e9 视为 epoch）。
-    const remaining = Number(res.headers.get("X-RateLimit-Remaining"));
-    if (Number.isFinite(remaining) && remaining >= 0 && remaining < 20) {
-      const reset = Number(res.headers.get("X-RateLimit-Reset"));
+    const remaining = parseNumericHeader(
+      res.headers.get("X-RateLimit-Remaining"),
+    );
+    if (remaining !== null && remaining >= 0 && remaining < 20) {
+      const reset = parseNumericHeader(res.headers.get("X-RateLimit-Reset"));
       let waitMs = 5000;
-      if (Number.isFinite(reset) && reset > 0) {
+      if (reset !== null && reset > 0) {
         waitMs = reset > 1e9 ? reset - Date.now() + 200 : reset * 1000 + 50;
       }
       waitMs = Math.max(0, Math.min(waitMs, 60000));
@@ -224,27 +323,31 @@ export class CraftClient {
         ztoolkit.log(
           `Craft rate limit low (${remaining} left), pacing ${waitMs}ms`,
         );
-        await new Promise((r) => setTimeout(r, waitMs));
+        await this.sleep(waitMs);
       }
     }
 
     // 块预算 pacing：空间级 20000 blocks/60s（含读写），大文档批量同步时
     // 接近上限先暂缓，避免被 429 打断整批。头缺失（新窗口首次读）时跳过。
-    const blockRemaining = Number(res.headers.get("X-BlockBudget-Remaining"));
+    const blockRemaining = parseNumericHeader(
+      res.headers.get("X-BlockBudget-Remaining"),
+    );
     if (
-      Number.isFinite(blockRemaining) &&
+      blockRemaining !== null &&
       blockRemaining >= 0 &&
       blockRemaining < 500
     ) {
-      const blockReset = Number(res.headers.get("X-BlockBudget-Reset"));
+      const blockReset = parseNumericHeader(
+        res.headers.get("X-BlockBudget-Reset"),
+      );
       const waitMs =
-        Number.isFinite(blockReset) && blockReset > 0
+        blockReset !== null && blockReset > 0
           ? Math.max(0, Math.min(blockReset * 1000 + 50, 60000))
           : 3000;
       ztoolkit.log(
         `Craft block budget low (${blockRemaining} left), pacing ${waitMs}ms`,
       );
-      await new Promise((r) => setTimeout(r, waitMs));
+      await this.sleep(waitMs);
     }
     if (!res.ok) {
       let detail = "";
@@ -463,7 +566,14 @@ let sharedClient: CraftClient | null = null;
 let sharedKey = "";
 
 /** 按当前 prefs 构造共享客户端（配置变化时自动重建） */
-export function getCraftClient(link: string, token: string): CraftClient {
+export function getCraftClient(
+  link: string,
+  token: string,
+  signal?: AbortSignal,
+): CraftClient {
+  // 带取消信号的调用使用独立实例：共享客户端的一个请求被取消时，
+  // 不能连带影响其它正在使用同一配置的请求
+  if (signal) return new CraftClient({ link, token, signal });
   const key = `${link}\n${token}`;
   if (!sharedClient || sharedKey !== key) {
     sharedClient = new CraftClient({ link, token });

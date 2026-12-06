@@ -56,6 +56,11 @@ export interface SyncResult {
   error?: string;
   errorType?: SyncErrorType;
   errorCode?: number | string;
+  /**
+   * 正文已写入但图片/标签等附属内容未推全时的提示。
+   * 出现该标记时不提交完整内容基准，下次同步会重试剩余部分。
+   */
+  partialWarning?: string;
   /** WPS 分区 marker 块 id（本次写入后记录，随 recordSyncResult 落映射） */
   wpsMarkerBlockId?: string;
   /** 仅双目标聚合时有值：各目标独立的成功状态与链接 */

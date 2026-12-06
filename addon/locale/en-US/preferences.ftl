@@ -43,8 +43,11 @@ pref-help = Build { $version }
 
 # MCP Server (external endpoint)
 pref-mcpServerWriteEnabled = Allow external MCP clients to write (sync / pull)
-pref-mcpServerToken = Access token (optional)
-pref-mcpServer-help = The plugin serves an MCP endpoint at 127.0.0.1:23119/wpsnote/mcp for external AI clients (Claude, llm-for-zotero, ...) to read sync status or trigger sync. Write operations are off by default; if a token is set, clients must send Authorization: Bearer <token> or X-API-Key.
+pref-mcpServerToken = Access token (required for writes)
+pref-mcpServerToken-placeholder =
+    .placeholder = Optional for read-only; generate before enabling writes
+pref-mcpServerToken-generate = Generate random token
+pref-mcpServer-help = The plugin serves an MCP endpoint at 127.0.0.1:23119/wpsnote/mcp for external AI clients (Claude, llm-for-zotero, ...) to read sync status or trigger sync. Write operations are off by default; enabling them now also requires an access token, otherwise write tools are neither advertised nor callable. Clients must send Authorization: Bearer <token> or X-API-Key.
 
 # Sync target & Craft connection
 pref-syncTarget = Sync Target

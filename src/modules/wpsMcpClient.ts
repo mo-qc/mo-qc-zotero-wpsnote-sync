@@ -27,18 +27,39 @@ export interface McpEnvelope<T = unknown> {
 export class McpError extends Error {
   public code: number | string;
   public isRetryable: boolean;
+  /** 服务端 Retry-After 换算出的等待毫秒数（优先于本地退避） */
+  public retryAfterMs?: number;
 
   constructor(options: {
     code: number | string;
     message: string;
     isRetryable?: boolean;
+    retryAfterMs?: number;
   }) {
     super(options.message);
     this.name = "McpError";
     this.code = options.code;
     this.isRetryable = options.isRetryable ?? false;
+    this.retryAfterMs = options.retryAfterMs;
   }
 }
+
+/** Retry-After 支持秒数与 HTTP 日期；无法解析时返回 undefined 走本地退避 */
+export function parseRetryAfterMs(
+  header: string | null | undefined,
+): number | undefined {
+  const raw = String(header || "").trim();
+  if (!raw) return undefined;
+  if (/^\d+$/.test(raw)) return Math.min(Number(raw) * 1000, 60_000);
+  const at = Date.parse(raw);
+  if (Number.isFinite(at)) {
+    return Math.max(0, Math.min(at - Date.now(), 60_000));
+  }
+  return undefined;
+}
+
+/** 工具信封里可重试的服务端/限流错误码（HTTP 层错误由 post 自行处理） */
+const ENVELOPE_RETRYABLE_CODES = new Set([429, 500, 502, 503, 504]);
 
 export interface NoteBlock {
   id: string;
@@ -124,19 +145,14 @@ function parseMcpSseResponse(
   );
 
   if (expectedId === undefined || expectedId === null) {
-    // notification 不需要 id，返回最后一个事件
-    return events[events.length - 1] || {};
+    // notification 不需要 id，返回最后一个事件；没有事件时返回 undefined
+    return events[events.length - 1];
   }
 
-  const match = events.find((e) => e.id === expectedId);
-  if (match) return match;
-
-  // 兜底：返回第一个含 result/error 的事件
-  return (
-    events.find((e) => e.result !== undefined || e.error !== undefined) ||
-    events[0] ||
-    {}
-  );
+  // 只接受 id 精确匹配的响应。绝不能退回「第一个含 result/error 的事件」
+  // 或空对象：通知与其他请求的响应交错时会把别人的结果当成本次成功，
+  // 空响应则会让 batch_edit 等写操作被误判为已写入。
+  return events.find((e) => e.id === expectedId);
 }
 
 export class WpsMcpClient {
@@ -230,6 +246,9 @@ export class WpsMcpClient {
         code: xhr.status,
         message: `MCP HTTP ${xhr.status}: ${text.slice(0, 200)}`,
         isRetryable: xhr.status >= 500 || xhr.status === 429,
+        retryAfterMs: parseRetryAfterMs(
+          this.getResponseHeader(xhr, "Retry-After"),
+        ),
       });
     }
 
@@ -238,7 +257,21 @@ export class WpsMcpClient {
     if (!parsed) {
       throw new McpError({
         code: "EMPTY_RESPONSE",
-        message: "MCP response is empty",
+        message: "MCP response is empty or has no matching response id",
+        isRetryable: true,
+      });
+    }
+    // 有 id 的请求必须拿到 result 或 error 字段（result 允许为 null）。
+    // 否则只是收到了通知/半截流，不能当成调用成功。
+    if (
+      id !== undefined &&
+      id !== null &&
+      !("result" in parsed) &&
+      !("error" in parsed)
+    ) {
+      throw new McpError({
+        code: "BAD_RESPONSE",
+        message: "MCP response carries neither result nor error",
         isRetryable: true,
       });
     }
@@ -285,7 +318,11 @@ export class WpsMcpClient {
         if (!retryable || attempt === maxRetries) {
           throw err;
         }
-        const delay = Math.min(1000 * 2 ** attempt, 5000);
+        const delay =
+          err instanceof McpError && err.retryAfterMs !== undefined
+            ? err.retryAfterMs
+            : Math.min(1000 * 2 ** attempt, 5000) +
+              Math.floor(Math.random() * 500);
         ztoolkit.log(
           `MCP request failed, retrying in ${delay}ms`,
           method,
@@ -521,22 +558,11 @@ export class WpsMcpClient {
     // 读类工具幂等可安全重试；其余（create/edit/delete 等写操作）按非幂等处理
     const idempotent = /^(get_|list_|search_|read_|query_)/.test(name);
 
-    try {
-      const result = await this.post(
-        "tools/call",
-        { name, arguments: args },
-        this.nextId(),
-        idempotent,
-      );
-      return this.parseToolResult(result);
-    } catch (err: any) {
-      if (this.isSessionOrInitError(err)) {
-        ztoolkit.log(
-          "MCP session/init error, resetting and retrying once",
-          err?.message || String(err),
-        );
-        this.reset();
-        await this.initialize();
+    // 工具信封里的 429/5xx 发生在 HTTP 成功之后，post 的重试覆盖不到，
+    // 只能在这一层补；写工具不参与，避免重复创建 / 重复插入
+    const maxEnvelopeRetries = idempotent ? 2 : 0;
+    for (let envelopeAttempt = 0; ; envelopeAttempt++) {
+      try {
         const result = await this.post(
           "tools/call",
           { name, arguments: args },
@@ -544,8 +570,39 @@ export class WpsMcpClient {
           idempotent,
         );
         return this.parseToolResult(result);
+      } catch (err: any) {
+        if (this.isSessionOrInitError(err)) {
+          ztoolkit.log(
+            "MCP session/init error, resetting and retrying once",
+            err?.message || String(err),
+          );
+          this.reset();
+          await this.initialize();
+          const result = await this.post(
+            "tools/call",
+            { name, arguments: args },
+            this.nextId(),
+            idempotent,
+          );
+          return this.parseToolResult(result);
+        }
+        if (
+          err instanceof McpError &&
+          ENVELOPE_RETRYABLE_CODES.has(Number(err.code)) &&
+          envelopeAttempt < maxEnvelopeRetries
+        ) {
+          const delay =
+            Math.min(1000 * 2 ** envelopeAttempt, 5000) +
+            Math.floor(Math.random() * 500);
+          ztoolkit.log(
+            `MCP tool error ${err.code}, retrying in ${delay}ms`,
+            name,
+          );
+          await new Promise((resolve) => setTimeout(resolve, delay));
+          continue;
+        }
+        throw err;
       }
-      throw err;
     }
   }
 
@@ -637,15 +694,15 @@ export class WpsMcpClient {
 
   /** 分页读全整篇笔记 XML（长笔记跨多页；偏移以服务端 next_offset 为准，避免重复拼接） */
   async readNoteFull(noteId: string): Promise<string> {
-    let xml = "";
+    const xmlParts: string[] = [];
     let offset = 0;
     for (let page = 0; page < 500; page++) {
       const r = await this.readNote(noteId, offset, 100);
-      xml += r.content;
+      xmlParts.push(r.content);
       if (!r.hasMore || r.nextOffset <= offset) break;
       offset = r.nextOffset;
     }
-    return xml;
+    return xmlParts.join("");
   }
 
   /**

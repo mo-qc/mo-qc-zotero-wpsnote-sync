@@ -117,6 +117,6 @@ describe("noteProfile", function () {
       Date.now = realNow;
     }
     const keys = listNoteProfiles().map((p) => p.itemKey);
-    expect(keys.indexOf("NEWER")).to.be.lessThan(keys.indexOf("OLDER"));
+    expect(keys.indexOf("1:NEWER")).to.be.lessThan(keys.indexOf("1:OLDER"));
   });
 });

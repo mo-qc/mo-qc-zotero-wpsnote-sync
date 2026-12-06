@@ -171,4 +171,84 @@ describe("renderItemTemplate", function () {
     expect(result).to.include("Red:1");
     expect(result).to.include("Green:1");
   });
+
+  describe("tag XML sanitization", function () {
+    it("escapes XML metacharacters coming from Zotero tag names", function () {
+      const item = makeItem({ tags: ["a&b"] });
+      const result = renderItemTemplate("{{{tagsXmlDoc}}}", item);
+      expect(result).to.equal("<tag>#a&amp;b</tag>");
+    });
+
+    it("replaces characters forbidden by WPS tag rules", function () {
+      const item = makeItem({ tags: ["x<y", 'a:b*c"d'] });
+      const result = renderItemTemplate("{{{tagsXmlDoc}}}", item);
+      expect(result).to.equal("<tag>#x_y</tag> <tag>#a_b_c_d</tag>");
+    });
+
+    it("strips emoji and keeps multi-level tags readable", function () {
+      const item = makeItem({ tags: ["笔记📚", "reading list"] });
+      const result = renderItemTemplate("{{{tagsXmlDoc}}}", item);
+      expect(result).to.equal("<tag>#笔记</tag> <tag>#reading/list</tag>");
+    });
+  });
+
+  describe("lazy derived context", function () {
+    function instrumentedItem() {
+      const counters = { annotations: 0, notes: 0 };
+      const wrap = (target: any, key: "annotations" | "notes") =>
+        new Proxy(target, {
+          get(t, prop, receiver) {
+            counters[key]++;
+            return Reflect.get(t, prop, receiver);
+          },
+        });
+      const item = makeItem({
+        annotations: [
+          wrap(
+            {
+              text: "highlight",
+              comment: "note",
+              color: "#ffd400",
+              pageLabel: "3",
+              type: "highlight",
+              tags: [],
+            },
+            "annotations",
+          ),
+        ],
+        notes: [
+          wrap({ title: "n1", content: "<p>hello</p>", images: [] }, "notes"),
+        ],
+      });
+      return { item, counters };
+    }
+
+    it("does not touch annotations or notes for a title-only template", function () {
+      const { item, counters } = instrumentedItem();
+      const title = renderItemTemplate("[Zotero] {{title}}", item);
+      expect(title).to.equal("[Zotero] Example Title");
+      // 旧实现即使只渲染标题也会转换所有批注与子笔记
+      expect(counters.annotations).to.equal(0);
+      expect(counters.notes).to.equal(0);
+    });
+
+    it("still computes derivatives when the template uses them", function () {
+      const { item, counters } = instrumentedItem();
+      const out = renderItemTemplate(
+        "{{#each annotations}}{{seq}}:{{text}}{{/each}}",
+        item,
+      );
+      expect(out).to.equal("1:highlight");
+      expect(counters.annotations).to.be.greaterThan(0);
+    });
+
+    it("computes each derived list only once per render", function () {
+      const { item } = instrumentedItem();
+      const out = renderItemTemplate(
+        "{{#each annotations}}{{text}}{{/each}}{{#each annotations}}{{text}}{{/each}}",
+        item,
+      );
+      expect(out).to.equal("highlighthighlight");
+    });
+  });
 });

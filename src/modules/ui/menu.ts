@@ -186,11 +186,14 @@ export function registerMenus(win: Window) {
   const runQuick = () => {
     if (analyzeBusy) return;
     analyzeBusy = true;
-    try {
-      analyzeSelection();
-    } finally {
-      analyzeBusy = false;
-    }
+    // analyzeSelection 内部是异步的模型调用 + 写笔记：busy 必须覆盖整个任务，
+    // 否则启动后立即复位，command / click 双通道会触发两次分析
+    Promise.resolve()
+      .then(() => analyzeSelection())
+      .catch((e) => ztoolkit.log("Quick analysis failed", e))
+      .finally(() => {
+        analyzeBusy = false;
+      });
   };
   appendMenuItem(
     win,

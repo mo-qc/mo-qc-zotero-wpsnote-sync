@@ -173,4 +173,22 @@ describe("markdown", function () {
       expect(result.after).to.equal("");
     });
   });
+
+  describe("markdown link protocol handling", function () {
+    it("drops anchors whose protocol is not allowed", function () {
+      const out = markdownToWpsXml("[click](javascript:alert(1))");
+      expect(out).to.not.include("javascript:");
+      expect(out).to.not.include("<a ");
+      expect(out).to.include("click");
+    });
+
+    it("keeps zotero:// backlinks as anchors", function () {
+      const out = markdownToWpsXml(
+        "[open](zotero://select/library/items/ABCD2345)",
+      );
+      expect(out).to.include(
+        '<a href="zotero://select/library/items/ABCD2345">',
+      );
+    });
+  });
 });

@@ -87,6 +87,31 @@
 
 每次同步写入 `extensions.zotero.zoterowpsnotesync.syncMapping` 时，Zotero 报写入约 9.5KB 的大字符串警告。
 
-### 约束与后续
+### 状态：已解决（2026-12-06，v0.2.2 候选）
 
-映射表目前以 Prefs 为同步权威源，文件 JSON 仅作恢复镜像；改为异步文件权威源会影响 9 个同步调用点。先保留现状并观察，后续单独规划“内存缓存 + 文件权威源 + 原子写”的迁移，不与 UI/附件修复混做。
+按既定“内存缓存 + 文件权威源 + 原子写”方向完成迁移，公开同步 API 签名不变（实际消费者为 10 个模块，非早先估计的 9 个）：
+
+- meta pref `syncMappingMeta.v=2` 后 JSON 文件为权威，`saveMapping()` 只更新内存缓存并 500ms 防抖原子落盘，不再例行重写大 pref；
+- pref 保留迁移时快照（旧版本回装可读），仅在文件写失败时兜底写入并记录 `prefSavedAt`，启动按 savedAt 取较新者；
+- 文件丢失/损坏回退 pref，schema 更新则不覆盖文件；`onShutdown` 改 async 并 `await flushMappingMirror()`（3s 超时兜底）。
+- 同批改动把映射主键升级为 `libraryID:itemKey`（旧裸 key 启动自动迁移），公开 API 入口 `normalizeMappingKey` 兼容旧式裸 key 调用。
+- 验证：test/syncMappingStorage.test.ts（不再写大 pref / 失败兜底）、test/mappingStore.test.ts（reconcile/init/迁移）、test/scopedMapping.test.ts（跨库隔离与群组库轮询）。真机复验待做。
+
+## Decision Record: v0.2.2 正确性优先的语义变更（2026-12-06）
+
+**背景**：静态审计发现多处"看起来保守、实则 fail-open"的同步行为，按知识库《Craft 同步插件接入开发文档》的状态机与网络规范统一纠偏。改动未提交 git，明细见 doc/HANDOFF.md §〇。
+
+| 决策              | 旧行为                         | 新行为                              | 理由                               |
+| ----------------- | ------------------------------ | ----------------------------------- | ---------------------------------- |
+| 远端检测失败      | 按"远端未变"继续写             | 中止本次同步（REMOTE_CHECK_FAILED） | 自动同步会覆盖他人远端修改         |
+| 冲突 skip         | 对齐 noteModified/itemModified | 不动任何基准                        | 防止 both 退化为 item 后被自动覆盖 |
+| 图片/标签部分失败 | 记为完整成功并提交 hash        | 不提交完整基准，下次补试            | 缺失内容永不补试                   |
+| 新建笔记          | 末尾才登记 noteId              | 创建即登记（SYNC_INCOMPLETE）       | 中途失败不再产生孤儿笔记           |
+| 目标失效清理      | removeMappedNote 整条删        | clearTargetMapping 按目标清字段     | 不再误删另一目标的 docId/基准      |
+| 自保存过滤        | itemKey 10 秒时间窗            | saveTx notifierData 一次性 token    | 时间窗会吞真实用户编辑             |
+| 并发失败          | 立即 reject、worker 继续跑     | 停领新任务、等在途 settle 再抛      | 操作锁不会在 worker 存活时提前释放 |
+| 模板上下文        | 标题也算全部批注/子笔记        | 惰性求值 + enrich 缓存 + AST 缓存   | 标题 9.01ms → 0.01ms               |
+
+**撤销条件**：以上均为行为语义修正而非格式变更（映射键与存储迁移除外，二者均带自动迁移与 pref 降级快照）；如需回退，`git diff` 按文件 revert 即可，旧版插件仍读 pref 快照。
+
+**已知残留**：Agent 模式 confirmation 全自动批准、AI 正文 token 预算、WPS_KEEP 属性白名单、双目标 lastSuccess 共享，均未在本轮处理（见 HANDOFF §〇"本轮未做"）。

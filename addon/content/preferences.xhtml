@@ -728,11 +728,17 @@
             ></html:label>
             <html:input
               class="zws-input"
-              type="text"
+              type="password"
               id="zotero-prefpane-__addonRef__-mcpServerToken"
               preference="mcpServerToken"
-              placeholder="留空则不校验"
+              data-l10n-id="pref-mcpServerToken-placeholder"
+              data-l10n-attrs="placeholder"
             ></html:input>
+            <button
+              native="true"
+              id="zotero-prefpane-__addonRef__-mcpServerTokenGenerate"
+              data-l10n-id="pref-mcpServerToken-generate"
+            />
           </html:div>
           <html:p
             class="zws-help-text"

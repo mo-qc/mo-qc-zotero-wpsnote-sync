@@ -20,6 +20,7 @@ declare namespace _ZoteroTypes {
       "titleTemplate": string;
       "bodyTemplate": string;
       "syncMapping": string;
+      "syncMappingMeta": string;
       "syncIncludeAbstract": boolean;
       "syncIncludeAttachments": boolean;
       "syncIncludeAnnotations": boolean;

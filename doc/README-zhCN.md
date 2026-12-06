@@ -22,12 +22,13 @@
 - **受控双向同步**：后台轮询比对 WPS 端 `update_time`，发现改动先提醒再拉取；手动「从 WPS 拉取」把笔记写回 Zotero 子笔记，重复拉取复用同一篇（不堆重复）。
 - **回收站感知**：同步的笔记在 WPS 端被删除（进回收站）后，自动清理映射与条目 extra 中的 `ZWS-Note-Id` 冗余，下次同步重建新笔记。
 - **映射自愈**：WPS 笔记 ID 冗余写入条目 extra 字段，映射存储丢失后可自动恢复。
+- **持久化映射存储**：映射主键为 `libraryID:itemKey`（群组库与个人库不再互相覆盖），保存在 Zotero 数据目录的 `zotero-wpsnote-sync-state.json`（原子写 + 备份）；常规同步不再重写大体积 pref，prefs 仅保留降级快照。
 - **MCP 配置验证**：粘贴 MCP JSON 后可一键「验证配置」（格式结构 + 真实连接测试），防复制粘贴错误。
 - **语义富文本输出**：内容按 WPS 原生块渲染（高亮块、分栏、表格、引用、代码块），而非拍平纯文本。
 - **自动同步触发**：按标签自动同步；元数据/批注/子笔记修改后数秒内自动重新同步（AI 工具写入的子笔记改动也能触发）。
 - **并发控制**：批量同步支持可配置并发数，避免触发 WPS 限流。
-- **MCP Server 对外端点**：插件在本机 `http://127.0.0.1:23119/wpsnote/mcp`（Streamable HTTP）提供 MCP 端点，供 Claude、llm-for-zotero 等外部 AI 客户端读取同步状态、检出 WPS 改动，并在设置中显式开启后触发同步/回流。写工具默认关闭，可选配访问令牌。
-- **AI 对话式同步**：向 llm-for-zotero 注册 `wps_sync_status`、`wps_poll_changes`、`wps_sync_item`、`wps_pull_note` 四个 agent 工具，可在对话中让 AI 代为同步或回流（写操作需聊天内确认卡）。注册以对方 `listTools()` 为准并自动对账补注册。
+- **MCP Server 对外端点**：插件在本机 `http://127.0.0.1:23119/wpsnote/mcp`（Streamable HTTP）提供 MCP 端点，供 Claude、llm-for-zotero 等外部 AI 客户端读取同步状态、检出 WPS 改动，并在设置中显式开启后触发同步/回流。写工具默认关闭，且必须配置非空访问令牌（设置页提供一键生成）；仅接受回环 Host 头，并保留 Zotero 10 内置的浏览器请求拦截。
+- **AI 对话式同步**：向 llm-for-zotero 注册 `wps_sync_status`、`wps_poll_changes`、`wps_sync_item`、`wps_pull_note` 四个 agent 工具，可在对话中让 AI 代为同步或回流（写操作需聊天内确认卡）。注册以对方 `listTools()` 为准并自动对账补注册。条目 key 支持 `libraryID:itemKey` 形式以覆盖群组库；`wps_poll_changes` 为严格只读（不清映射、不弹窗）。
 - **Better Notes 笔记链接转换**：子笔记中的 Better Notes `zotero://note/u/<KEY>/` 链接自动改写为目标笔记的 WPS 可点击链接；未同步或死链降级为纯文本。
 
 ## 环境要求
@@ -127,7 +128,7 @@ npm run test:contract   # 分析 i18n 键覆盖、旧键禁用与 prompt 占位�
 | ------ | ---- |
 
 | MCP Server 写操作 | 允许外部 MCP 客户端调用同步 / 回流工具（默认关闭） |
-| MCP Server 令牌 | 可选：要求 MCP 客户端携带的访问令牌 |
+| MCP Server 令牌 | 开启写操作时必填：要求 MCP 客户端携带的访问令牌，可一键生成 |
 
 ### 模板语法
 

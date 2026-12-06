@@ -7,10 +7,15 @@
  * GET 返回 405（规范要求不提供 SSE 流时返回 Method Not Allowed）。
  *
  * 安全：
- * - 仅绑定 Zotero 本机回环端口；
+ * - 传输层绑定由 Zotero core 决定。Zotero 10 的内置 server 已要求 Host 为
+ *   localhost / 127.0.0.1 / [::1]，并默认丢弃带 Origin 或 Mozilla/ UA 的
+ *   浏览器请求；本端点不设置 allowRequestsFromUnsafeWebContent，保留该默认。
+ * - 在此之上再做一层端点自检：Host 非回环主机名直接 403，不依赖宿主配置。
  * - pref `mcpServerToken` 非空时校验 Authorization: Bearer / X-API-Key；
- * - 写工具（sync/pull）受 pref `mcpServerWriteEnabled` 门控，默认关闭，
- *   关闭时既不在 tools/list 广告也不可调用。
+ *   空 token 时只读工具保持可用（兼容既有只读集成）。
+ * - 写工具（sync/pull）fail-closed：既要 pref `mcpServerWriteEnabled` 打开，
+ *   也必须配置了非空 token，否则既不广告也拒绝执行——
+ *   「开了写开关却没设令牌」不得等于「无认证可写」。
  */
 
 import { config } from "../../package.json";
@@ -31,6 +36,37 @@ function tokenConfigured(): string {
   return String(getPref("mcpServerToken") || "").trim();
 }
 
+/** 仅允许回环主机名（可带端口）。拒绝 127.0.0.1.evil.example 之类的前缀伪装。 */
+export function isLoopbackHost(hostHeader: string): boolean {
+  const host = String(hostHeader || "")
+    .trim()
+    .toLowerCase();
+  if (!host) return false;
+  const hostname = host.startsWith("[")
+    ? host.slice(0, host.indexOf("]") + 1)
+    : host.split(":")[0];
+  return (
+    hostname === "127.0.0.1" || hostname === "localhost" || hostname === "[::1]"
+  );
+}
+
+function requestHostAllowed(requestData: any): boolean {
+  const headers = requestData?.headers || {};
+  return isLoopbackHost(String(headers["host"] || headers["Host"] || ""));
+}
+
+/** 写工具可用 = 用户打开写开关 且 已配置访问令牌。 */
+function writeToolsAvailable(): boolean {
+  return writeEnabled() && Boolean(tokenConfigured());
+}
+
+function writeGateMessage(): string {
+  if (!writeEnabled()) {
+    return "Write tools are disabled. Enable 'MCP Server write' in the plugin preferences to allow sync/pull calls.";
+  }
+  return "Write tools require an access token. Set 'MCP Server token' in the plugin preferences (use the generate button) and send it as Authorization: Bearer <token>.";
+}
+
 function checkAuth(requestData: any): boolean {
   const token = tokenConfigured();
   if (!token) return true;
@@ -47,7 +83,8 @@ function checkAuth(requestData: any): boolean {
 
 function listTools(): object[] {
   return TOOL_DEFS.filter((t) => {
-    if (WRITE_TOOL_NAMES.has(t.spec.name) && !writeEnabled()) return false;
+    if (WRITE_TOOL_NAMES.has(t.spec.name) && !writeToolsAvailable())
+      return false;
     return true;
   }).map((t) => ({
     name: t.spec.name,
@@ -102,7 +139,7 @@ async function handleJsonRpc(msg: any): Promise<[number, string, string]> {
     if (method === "tools/call") {
       const name = String(params?.name || "");
       const args = (params?.arguments || {}) as Record<string, unknown>;
-      if (WRITE_TOOL_NAMES.has(name) && !writeEnabled()) {
+      if (WRITE_TOOL_NAMES.has(name) && !writeToolsAvailable()) {
         return [
           200,
           "application/json",
@@ -111,7 +148,7 @@ async function handleJsonRpc(msg: any): Promise<[number, string, string]> {
               content: [
                 {
                   type: "text",
-                  text: "Write tools are disabled. Enable 'MCP 写操作' in the plugin preferences to allow sync/pull calls.",
+                  text: writeGateMessage(),
                 },
               ],
               isError: true,
@@ -153,6 +190,13 @@ export function registerMcpServer(): boolean {
       if (requestData.method === "GET") {
         // Streamable HTTP：不提供 SSE 流时按规范返回 405
         return [405, "text/plain", "Method Not Allowed"];
+      }
+      if (!requestHostAllowed(requestData)) {
+        return [
+          403,
+          "application/json",
+          JSON.stringify({ error: "forbidden: loopback Host required" }),
+        ];
       }
       if (!checkAuth(requestData)) {
         return [

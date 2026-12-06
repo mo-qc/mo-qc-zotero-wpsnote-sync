@@ -108,8 +108,8 @@ describe("syncMapping", function () {
     recordSyncResult("ITEM2", { success: true, noteId: "NOTE2" });
     const all = getAllMappings();
     expect(Object.keys(all)).to.have.lengthOf(2);
-    expect(all.ITEM1.noteId).to.equal("NOTE1");
-    expect(all.ITEM2.noteId).to.equal("NOTE2");
+    expect(all["1:ITEM1"].noteId).to.equal("NOTE1");
+    expect(all["1:ITEM2"].noteId).to.equal("NOTE2");
   });
 
   it("records pull note id for re-pull reuse", function () {
@@ -141,11 +141,11 @@ describe("syncMapping", function () {
   it("returns a defensive copy from getAllMappings", function () {
     recordSyncResult("ITEM1", { success: true, noteId: "NOTE1" });
     const all = getAllMappings();
-    all.ITEM1.noteId = "MUTATED";
-    delete all.ITEM1;
+    all["1:ITEM1"].noteId = "MUTATED";
+    delete all["1:ITEM1"];
     expect(getMappedEntry("ITEM1")?.noteId).to.equal("NOTE1");
-    expect(getAllMappings().ITEM1?.noteId).to.equal("NOTE1");
-    expect(Object.keys(getAllMappings())).to.include("ITEM1");
+    expect(getAllMappings()["1:ITEM1"]?.noteId).to.equal("NOTE1");
+    expect(Object.keys(getAllMappings())).to.include("1:ITEM1");
   });
 
   it("records and preserves wpsMarkerBlockId independently of craft marker", function () {

@@ -26,14 +26,19 @@ import {
   getAllMappings,
   getWpsContentHash,
   recordSyncResult,
-  removeMappedNote,
+  clearTargetMapping,
+  mappingKeyFor,
 } from "./syncMapping";
 import { computeContentHash, classifySyncChange } from "../utils/contentHash";
 import { runWithConcurrency } from "../utils/concurrencyHelper";
 import { operationLock, withOperationLock } from "../utils/operationLock";
 import { getDefaultExtractOptions } from "../utils/extractOptions";
 import { checkCancelled } from "../utils/cancellation";
-import { markSelfSave, isSelfSave } from "../utils/selfSave";
+import {
+  markSelfSave,
+  consumeSelfSaveEvent,
+  discardSelfSave,
+} from "../utils/selfSave";
 import type {
   ConflictResolution,
   ConflictKind,
@@ -53,7 +58,7 @@ export type {
   TargetSyncResult,
   SyncResult,
 } from "./syncTypes";
-export { markSelfSave, isSelfSave };
+export { markSelfSave, consumeSelfSaveEvent };
 
 /** WPS 分区 marker（语义 XML 段落）：短语与 Craft 端一致，标记前 = Zotero 区 */
 const WPS_MARKER_XML = `<p>✍️ ${PARTITION_PHRASE}（Zotero 同步不会覆盖此区域）</p>`;
@@ -101,6 +106,11 @@ function sanitizeWpsTag(tag: string): string {
     .join("/");
 }
 
+/**
+ * 同步笔记图片，返回插入失败的图片数（0 = 全部成功 / 无图片）。
+ * 调用方用它决定能否提交完整内容基准：图片没推全就按未变更跳过，
+ * 会让缺失的图片永远没有补试机会。
+ */
 async function syncNoteImages(
   client: WpsMcpClient,
   noteId: string,
@@ -108,9 +118,10 @@ async function syncNoteImages(
   notes: ZoteroNote[],
   libraryID: number,
   position: "before" | "after" = "after",
-) {
+): Promise<number> {
   const noteImages = collectSyncImages(notes);
-  if (!noteImages.length) return;
+  if (!noteImages.length) return 0;
+  let failed = 0;
 
   const resolvedImages = (
     await Promise.all(
@@ -121,7 +132,7 @@ async function syncNoteImages(
     )
   ).filter(Boolean) as { src: string; alt: string }[];
 
-  if (!resolvedImages.length) return;
+  if (!resolvedImages.length) return 0;
 
   try {
     // 先插入一个标题块，作为图片分组的锚点
@@ -142,6 +153,7 @@ async function syncNoteImages(
         try {
           await client.insertImage(noteId, imageAnchorId, img.src, img.alt);
         } catch (e: any) {
+          failed++;
           ztoolkit.log(
             "Sync single image failed",
             img.src.slice(0, 120),
@@ -152,8 +164,11 @@ async function syncNoteImages(
       { concurrency: 3 },
     );
   } catch (e: any) {
+    // 分组锚点插入失败等整体故障：至少有图片没推上去，按部分失败处理
+    failed = Math.max(failed, 1);
     ztoolkit.log("Sync note images failed", e?.message || String(e));
   }
+  return failed;
 }
 
 // 操作互斥锁：同步 / 回流 / 轮询检测 / 外部 API 共用一个槽位，
@@ -349,7 +364,7 @@ export async function syncItem(
   item: Zotero.Item,
   options?: SyncOptions,
 ): Promise<SyncResult> {
-  if (syncingItemKeys.has(item.key)) {
+  if (syncingItemKeys.has(mappingKeyFor(item))) {
     return {
       success: false,
       itemKey: item.key,
@@ -358,11 +373,11 @@ export async function syncItem(
       errorType: "other",
     };
   }
-  syncingItemKeys.add(item.key);
+  syncingItemKeys.add(mappingKeyFor(item));
   try {
     return await syncItemUnlocked(item, options);
   } finally {
-    syncingItemKeys.delete(item.key);
+    syncingItemKeys.delete(mappingKeyFor(item));
   }
 }
 
@@ -472,7 +487,9 @@ async function syncItemWps(
     // 1. 优先使用本地映射表
     const updateExisting =
       options?.updateExisting ?? Boolean(getPref("updateExisting"));
-    let mappedEntry = updateExisting ? getMappedEntry(item.key) : undefined;
+    let mappedEntry = updateExisting
+      ? getMappedEntry(mappingKeyFor(item))
+      : undefined;
     let mapped = mappedEntry
       ? { noteId: mappedEntry.noteId!, noteUrl: mappedEntry.noteUrl || "" }
       : undefined;
@@ -532,7 +549,8 @@ async function syncItemWps(
           item.key,
           mappedNoteId,
         );
-        removeMappedNote(item.key);
+        // WPS 笔记进回收站：仅清 WPS 目标映射，保留 Craft 目标
+        clearTargetMapping(mappingKeyFor(item), "wps");
         await clearNoteIdFromExtra(item);
         mapped = undefined;
         mappedEntry = undefined;
@@ -557,7 +575,7 @@ async function syncItemWps(
       result.success = true;
       result.noteId = mappedEntry.noteId;
       result.noteUrl = mappedEntry.noteUrl;
-      recordSyncResult(item.key, {
+      recordSyncResult(mappingKeyFor(item), {
         success: true,
         title: data.title,
         noteId: mappedEntry.noteId,
@@ -601,9 +619,16 @@ async function syncItemWps(
             wpsModified,
           );
         }
-      } catch (e) {
-        // 检测失败不阻断同步，保守按「远端未变」处理
-        ztoolkit.log("WPS-side modification check failed (non-fatal)", e);
+      } catch (e: any) {
+        // fail-closed：读不到远端状态就中止本次写入。
+        // 旧行为按「远端未变」继续，自动同步会因此直接覆盖掉别人刚在
+        // WPS 端做的修改。失败会保留旧基准，下次同步再试。
+        ztoolkit.log("WPS-side modification check failed, aborting sync", e);
+        const err: any = new Error(
+          `无法确认 WPS 端是否有新改动，已中止本次同步以避免覆盖远端修改（${e?.message || e}）`,
+        );
+        err.code = "REMOTE_CHECK_FAILED";
+        throw err;
       }
     }
 
@@ -645,16 +670,15 @@ async function syncItemWps(
         result.success = true;
         result.noteId = mappedEntry.noteId;
         result.noteUrl = mappedEntry.noteUrl;
-        // 对齐已处理过的基准：itemModified 永远对齐；远端基准仅在本端确实
-        // 检测到改动时更新，避免用空值/过期值覆盖旧基准。
-        recordSyncResult(item.key, {
+        // skip = 用户选择「这次先不同步」，冲突并没有被解决。
+        // 因此 itemModified / noteModified / 内容基准全部保持原值：
+        // 一旦把远端基准对齐到新值，下次本地再改时 both 冲突会退化成 item，
+        // 自动同步就会直接覆盖掉当初被跳过的那批远端修改。
+        recordSyncResult(mappingKeyFor(item), {
           success: true,
           title: data.title,
           noteId: mappedEntry.noteId,
           noteUrl: mappedEntry.noteUrl,
-          itemModified,
-          ...(remoteChanged ? { noteModified: wpsModified } : {}),
-          ...(verdict.hasBaseline ? { wpsContentHash: wpsBaseHash } : {}),
         });
         return result;
       }
@@ -684,7 +708,7 @@ async function syncItemWps(
         !id
           ? false
           : Object.entries(mappings).some(
-              ([k, e]) => k !== item.key && e.noteId === id,
+              ([k, e]) => k !== mappingKeyFor(item) && e.noteId === id,
             );
       const match = pickWpsSearchMatch(
         existing,
@@ -701,12 +725,28 @@ async function syncItemWps(
       }
     }
 
+    // 新建成功立刻登记 noteId（标记为未完成同步）：之后无论是大纲读取、
+    // 正文写入还是图片推送失败，下次同步都能沿用这条笔记继续，
+    // 而不是因为映射里没有记录再建一篇孤儿笔记。
+    const registerCreatedNote = () => {
+      if (!noteId) return;
+      recordSyncResult(mappingKeyFor(item), {
+        success: false,
+        title: data.title,
+        noteId,
+        noteUrl,
+        itemModified,
+        error: "SYNC_INCOMPLETE",
+      });
+    };
+
     // 3. 仍无匹配则新建笔记
     if (!noteId) {
       const created = await client.createNote(title);
       noteId = created.noteId;
       noteUrl = created.noteUrl;
       wasCreated = true;
+      registerCreatedNote();
     }
 
     // 获取笔记大纲；若本地映射失效（笔记被删除/不存在），自动重建
@@ -716,11 +756,13 @@ async function syncItemWps(
     } catch (err: any) {
       if (mapped && isMappingInvalidError(err)) {
         ztoolkit.log("Mapped note invalid, recreating", item.key, noteId);
-        removeMappedNote(item.key);
+        // 只清 WPS 目标字段：Craft 侧的 docId / 基准不能跟着丢
+        clearTargetMapping(mappingKeyFor(item), "wps");
         const created = await client.createNote(title);
         noteId = created.noteId;
         noteUrl = created.noteUrl;
         wasCreated = true;
+        registerCreatedNote();
         outline = await client.getNoteOutline(noteId);
       } else {
         throw err;
@@ -775,7 +817,7 @@ async function syncItemWps(
     }
 
     // 同步 Zotero 笔记中的图片（外网 URL、内嵌 data URL、本地附件转 base64）
-    await syncNoteImages(
+    const failedImages = await syncNoteImages(
       client,
       noteId,
       imageAnchorId,
@@ -785,17 +827,25 @@ async function syncItemWps(
     );
 
     // 同步标签（清理非法字符、emoji、超长层级）
+    let tagSyncFailed = false;
     const tagsToAdd = [...data.tags, ...(options?.addTags || [])]
       .filter(isValidWpsTag)
       .map(sanitizeWpsTag)
       .filter(Boolean);
     if (tagsToAdd.length) {
-      // 标签失败不阻断：正文已写入，降级为警告，保证映射正常保存
+      // 标签失败不阻断正文，但要记下来：不能据此提交完整内容基准
       try {
         await client.addNoteTags(noteId, tagsToAdd);
       } catch (e) {
+        tagSyncFailed = true;
         ztoolkit.log("Add note tags failed (non-fatal)", e);
       }
+    }
+    if (failedImages > 0 || tagSyncFailed) {
+      const parts: string[] = [];
+      if (failedImages > 0) parts.push(`${failedImages} 张图片`);
+      if (tagSyncFailed) parts.push("标签");
+      result.partialWarning = `正文已同步，但 ${parts.join("、")}未能推送，下次同步会重试`;
     }
 
     // 保存/更新映射
@@ -830,7 +880,7 @@ async function syncItemWps(
     );
   }
 
-  recordSyncResult(item.key, {
+  recordSyncResult(mappingKeyFor(item), {
     success: result.success,
     title: result.title,
     noteId: result.noteId,
@@ -838,8 +888,12 @@ async function syncItemWps(
     itemModified,
     noteModified: result.noteModified,
     wpsMarkerBlockId: result.wpsMarkerBlockId,
-    // 只在成功且渲染成功时更新内容基准；失败必须保留旧基准，否则下次会误判"未变更"
-    wpsContentHash: result.success && contentHash ? contentHash : undefined,
+    // 只在成功且渲染成功时更新内容基准；失败必须保留旧基准，否则下次会误判"未变更"。
+    // 图片/标签部分失败同样不提交基准：正文虽写入，但剩余部分要在下次同步补试。
+    wpsContentHash:
+      result.success && contentHash && !result.partialWarning
+        ? contentHash
+        : undefined,
     error: result.error,
     errorType: result.errorType,
     errorCode: result.errorCode,
@@ -878,8 +932,13 @@ export async function writeNoteIdToExtra(
     item.setField("extra", next);
     // saveTx 触发的 modify 属于自我修改：标记后由 hooks.onNotify 过滤，
     // 避免自动同步再排一轮全量同步
-    markSelfSave(item.key);
-    await item.saveTx();
+    const selfSaveMarker = markSelfSave(item.key);
+    try {
+      await item.saveTx({ notifierData: selfSaveMarker });
+    } catch (e) {
+      discardSelfSave(item.key, selfSaveMarker);
+      throw e;
+    }
     ztoolkit.log("Wrote noteId to item extra", item.key, noteId);
   } catch (e) {
     ztoolkit.log("Write noteId to extra failed (non-fatal)", e);
@@ -919,8 +978,13 @@ export async function clearNoteIdFromExtra(item: Zotero.Item): Promise<void> {
     const next = lines.join("\n");
     if (next === base) return;
     item.setField("extra", next);
-    markSelfSave(item.key);
-    await item.saveTx();
+    const selfSaveMarker = markSelfSave(item.key);
+    try {
+      await item.saveTx({ notifierData: selfSaveMarker });
+    } catch (e) {
+      discardSelfSave(item.key, selfSaveMarker);
+      throw e;
+    }
     ztoolkit.log("Cleared noteId from item extra", item.key);
   } catch (e) {
     ztoolkit.log("Clear noteId from extra failed (non-fatal)", e);

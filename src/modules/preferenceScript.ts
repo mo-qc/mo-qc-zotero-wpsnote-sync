@@ -29,6 +29,7 @@ import {
 import { openAnalysisWorkbench } from "./analysis/workbench";
 import { getString } from "../utils/locale";
 import { injectNativeStyles } from "../utils/nativeStyles";
+import { generateAccessToken } from "../utils/secret";
 
 /** 预览数据源：真实选中文献（优先）或 null（回退示例） */
 let previewData: { data: ZoteroItemData; label: string } | null = null;
@@ -513,7 +514,16 @@ function bindPrefEvents() {
     `zotero-prefpane-${config.addonRef}-mcpTestResult`,
   ) as HTMLSpanElement | null;
 
-  const refresh = () => refreshTemplatePreview();
+  // 逐键触发全量渲染很贵（子笔记/批注转换 + 语义 HTML + DOM 重建），
+  // 250ms 防抖合并连续输入；切回渲染视图时立即刷新一次（见下方 viewSwitch）
+  let previewTimer: ReturnType<typeof setTimeout> | undefined;
+  const refresh = () => {
+    if (previewTimer) clearTimeout(previewTimer);
+    previewTimer = setTimeout(() => {
+      previewTimer = undefined;
+      refreshTemplatePreview();
+    }, 250);
+  };
 
   titleInput?.addEventListener("input", refresh);
   bodyInput?.addEventListener("input", refresh);
@@ -592,6 +602,8 @@ function bindPrefEvents() {
       .forEach((b: Element) => b.classList.toggle("active", b === btn));
     bodyPreviewEl?.classList.toggle("zws-hidden", view !== "source");
     renderEl?.classList.toggle("zws-hidden", view !== "render");
+    // 源码视图期间渲染预览是暂停的，切回来时立即补一次
+    if (view === "render") refreshTemplatePreview();
   });
 
   // MCP 简单配置：接口类型 + 单密钥输入
@@ -627,6 +639,24 @@ function bindPrefEvents() {
     `zotero-prefpane-${config.addonRef}-changePollEnabled`,
   );
   pollToggle?.addEventListener("synctopreference", () => restartChangePoller());
+
+  // MCP Server 访问令牌：一键生成 32 字节随机 token。
+  // 直接写 pref——XUL preference 绑定要等 change 才落盘，而开启写操作后
+  // 端点立刻要求 token 已配置，不能出现「界面显示了、pref 还是空」的窗口。
+  const serverTokenInput = doc.getElementById(
+    `zotero-prefpane-${config.addonRef}-mcpServerToken`,
+  ) as HTMLInputElement | null;
+  doc
+    .getElementById(`zotero-prefpane-${config.addonRef}-mcpServerTokenGenerate`)
+    ?.addEventListener("command", () => {
+      try {
+        const token = generateAccessToken();
+        setPref("mcpServerToken", token);
+        if (serverTokenInput) serverTokenInput.value = token;
+      } catch (e) {
+        ztoolkit.log("Failed to generate MCP server token", e);
+      }
+    });
   // 打字即防抖保存：change 要等失焦才触发，期间切换接口/重开设置页会用
   // pref 旧值覆盖未保存的输入（用户看到"输入的 key 变成了别的"）
   let authSaveTimer: ReturnType<typeof setTimeout> | undefined;
@@ -884,7 +914,11 @@ function refreshTemplatePreview() {
     });
   }
 
-  if (bodyPreviewRender) {
+  // 源码视图下不生成渲染 DOM：此时用户只看 XML，语义转换纯属浪费主线程
+  if (
+    bodyPreviewRender &&
+    !bodyPreviewRender.classList.contains("zws-hidden")
+  ) {
     const html = xml ? renderSemanticXml(xml) : "";
     if (html) {
       // XUL 文档内元素直接赋 innerHTML 会被剥掉标签，经游离元素中转再移动子节点

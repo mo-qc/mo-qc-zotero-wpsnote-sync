@@ -74,13 +74,20 @@ function annotationTypeLabel(type: string): string {
 }
 
 function tagToXml(tag: string): string {
-  let normalized = String(tag || "").trim();
+  let normalized = String(tag || "")
+    .normalize("NFC")
+    .trim();
   if (!normalized) return "";
   if (!normalized.startsWith("#")) {
     normalized = "#" + normalized;
   }
-  // WPS <tag> 要求：不能有空格、方括号；多级用 / 分隔
-  normalized = normalized.replace(/\s+/g, "/").replace(/[[\]]/g, "");
+  // WPS <tag> 要求：不能有空格、方括号；多级用 / 分隔；
+  // 另按 WPS 标签规范剔除控制字符与 emoji，并把 \ : * ? " < > | 归为 "_"
+  normalized = normalized
+    .replace(/[\p{Cc}\p{Extended_Pictographic}]/gu, "")
+    .replace(/[\\:*?"<>|]/g, "_")
+    .replace(/\s+/g, "/")
+    .replace(/[[\]]/g, "");
 
   // 限制每级最多 20 字，最多 10 级
   const parts = normalized.slice(1).split("/").slice(0, 10);
@@ -88,7 +95,8 @@ function tagToXml(tag: string): string {
   normalized = "#" + limited.join("/");
 
   if (normalized === "#") return "";
-  return `<tag>${normalized}</tag>`;
+  // 标签名来自用户数据，必须转义，否则 & < 会直接破坏整篇 XML
+  return `<tag>${escapeXml(normalized)}</tag>`;
 }
 
 function annotationColorName(color?: string): string {
@@ -380,18 +388,68 @@ function renderNode(node: TemplateNode, ctx: any, root: any): string {
   return "";
 }
 
+/** 标题/正文模板在每次同步都被重复解析，按模板串缓存 AST（节点渲染期只读） */
+const TEMPLATE_AST_CACHE_MAX = 50;
+const templateAstCache = new Map<string, TemplateNode[]>();
+
 function renderTemplate(template: string, ctx: any, root: any): string {
-  const tokens = tokenizeTemplate(template);
-  const nodes = parseTemplate(tokens);
+  let nodes = templateAstCache.get(template);
+  if (!nodes) {
+    nodes = parseTemplate(tokenizeTemplate(template));
+    if (templateAstCache.size >= TEMPLATE_AST_CACHE_MAX) {
+      const oldest = templateAstCache.keys().next();
+      if (!oldest.done) templateAstCache.delete(oldest.value);
+    }
+    templateAstCache.set(template, nodes);
+  }
   return renderNodes(nodes, ctx, root);
+}
+
+/** 惰性派生字段：只有模板真正引用时才计算，且每次渲染至多算一次 */
+function defineLazy(
+  target: Record<string, unknown>,
+  key: string,
+  compute: () => unknown,
+): void {
+  let computed = false;
+  let value: unknown;
+  Object.defineProperty(target, key, {
+    enumerable: true,
+    configurable: true,
+    get() {
+      if (!computed) {
+        value = compute();
+        computed = true;
+      }
+      return value;
+    },
+  });
 }
 
 export function renderItemTemplate(
   template: string,
   item: ZoteroItemData,
 ): string {
+  // 批注派生数据共享：普通列表 / 按页分组 / 按颜色分组都引用同一份 enrich 结果，
+  // 序号用 Map 取（旧实现 indexOf 在分组里是 O(A²)）
+  const seqByAnnotation = new Map<ZoteroAnnotation, number>();
+  item.annotations.forEach((a, i) => seqByAnnotation.set(a, i + 1));
+  const seqOf = (a: ZoteroAnnotation) => seqByAnnotation.get(a) ?? 0;
+  const enrichCache = new Map<
+    ZoteroAnnotation,
+    ReturnType<typeof enrichAnnotation>
+  >();
+  const enrichOnce = (a: ZoteroAnnotation) => {
+    let cached = enrichCache.get(a);
+    if (!cached) {
+      cached = enrichAnnotation(a);
+      enrichCache.set(a, cached);
+    }
+    return cached;
+  };
+
   // 提供一些便于模板使用的别名和派生字段
-  const enriched = {
+  const enriched: Record<string, unknown> = {
     ...item,
     itemKey: item.key,
     zoteroLink: item.zoteroLink || "",
@@ -413,7 +471,19 @@ export function renderItemTemplate(
         a.isPDF ? "在 Zotero 中打开 PDF" : "在 Zotero 中打开",
       ),
     })),
-    notes: item.notes.map((n) => ({
+    doiLink: item.DOI
+      ? link(`https://doi.org/${encodeURIComponent(item.DOI)}`, item.DOI)
+      : "",
+    urlLink: item.url ? link(item.url, item.url) : "",
+    abstractParagraph: item.abstract ? paragraph(item.abstract) : "",
+    tagsJoined: item.tags.join(" · "),
+    // 文档头标签行：复用 tagToXml 规范化（Zotero 标签名可能自带 #，防双井号）
+    tagsXmlDoc: item.tags.map((t) => tagToXml(t)).join(" "),
+    annotationCount: item.annotations.length,
+    noteCount: item.notes.length,
+  };
+  defineLazy(enriched, "notes", () =>
+    item.notes.map((n) => ({
       ...n,
       plainText: n.content
         .replace(/<br\s*\/?>/gi, "\n")
@@ -424,67 +494,61 @@ export function renderItemTemplate(
       hasImages: Array.isArray(n.images) && n.images.length > 0,
       imageCount: Array.isArray(n.images) ? n.images.length : 0,
     })),
-    doiLink: item.DOI
-      ? link(`https://doi.org/${encodeURIComponent(item.DOI)}`, item.DOI)
-      : "",
-    urlLink: item.url ? link(item.url, item.url) : "",
-    abstractParagraph: item.abstract ? paragraph(item.abstract) : "",
-    tagsJoined: item.tags.join(" · "),
-    // 文档头标签行：复用 tagToXml 规范化（Zotero 标签名可能自带 #，防双井号）
-    tagsXmlDoc: item.tags.map((t) => tagToXml(t)).join(" "),
-    annotations: item.annotations.map((a, i) => ({
-      ...enrichAnnotation(a),
-      seq: i + 1,
+  );
+  defineLazy(enriched, "annotations", () =>
+    item.annotations.map((a) => ({
+      ...enrichOnce(a),
+      seq: seqOf(a),
     })),
-    annotationCount: item.annotations.length,
-    noteCount: item.notes.length,
-    annotationGroups: groupAnnotationsByPage(item.annotations).map((g) => ({
+  );
+  defineLazy(enriched, "annotationGroups", () =>
+    groupAnnotationsByPage(item.annotations).map((g) => ({
       pageLabel: g.pageLabel,
       items: g.items.map((a) => ({
-        ...enrichAnnotation(a),
-        seq: item.annotations.indexOf(a) + 1,
+        ...enrichOnce(a),
+        seq: seqOf(a),
       })),
     })),
-    annotationGroupsByColor: groupAnnotationsByColor(item.annotations).map(
-      (g) => ({
-        color: g.color,
-        colorName: g.colorName,
-        count: g.items.length,
-        items: g.items.map((a) => {
-          const seq = item.annotations.indexOf(a) + 1;
-          const ea = enrichAnnotation(a);
-          // 相邻批注交替色：批注正文色底 + 无批注卡元信息条同色轮换，
-          // Craft callout 不可调色，用行内 highlight 色块切分长串
-          const altColor = seq % 2 === 1 ? "mint" : "yellow";
-          return {
-            ...ea,
-            seq,
-            altColor,
-            bgAlpha: seq % 2 === 1 ? "1F" : "33",
-            commentBeforeTableXml: ea.commentBeforeTableXml
-              ? // 段内已有 fontHighlightColor 时跳过包色底（highlight 不能嵌套，
-                // 嵌套会被 Craft 400 拒绝导致整篇同步失败）
-                ea.commentBeforeTableXml
-                  .split(/(<p>)/)
-                  .map((seg) =>
-                    seg === "<p>" || !seg.startsWith("<p>")
+  );
+  defineLazy(enriched, "annotationGroupsByColor", () =>
+    groupAnnotationsByColor(item.annotations).map((g) => ({
+      color: g.color,
+      colorName: g.colorName,
+      count: g.items.length,
+      items: g.items.map((a) => {
+        const seq = seqOf(a);
+        const ea = enrichOnce(a);
+        // 相邻批注交替色：批注正文色底 + 无批注卡元信息条同色轮换，
+        // Craft callout 不可调色，用行内 highlight 色块切分长串
+        const altColor = seq % 2 === 1 ? "mint" : "yellow";
+        return {
+          ...ea,
+          seq,
+          altColor,
+          bgAlpha: seq % 2 === 1 ? "1F" : "33",
+          commentBeforeTableXml: ea.commentBeforeTableXml
+            ? // 段内已有 fontHighlightColor 时跳过包色底（highlight 不能嵌套，
+              // 嵌套会被 Craft 400 拒绝导致整篇同步失败）
+              ea.commentBeforeTableXml
+                .split(/(<p>)/)
+                .map((seg) =>
+                  seg === "<p>" || !seg.startsWith("<p>")
+                    ? seg
+                    : seg.includes("fontHighlightColor")
                       ? seg
-                      : seg.includes("fontHighlightColor")
-                        ? seg
-                        : seg
-                            .replace(
-                              /<p>/,
-                              `<p><span fontHighlightColor="${altColor}">`,
-                            )
-                            .replace(/<\/p>/, "</span></p>"),
-                  )
-                  .join("")
-              : "",
-          };
-        }),
+                      : seg
+                          .replace(
+                            /<p>/,
+                            `<p><span fontHighlightColor="${altColor}">`,
+                          )
+                          .replace(/<\/p>/, "</span></p>"),
+                )
+                .join("")
+            : "",
+        };
       }),
-    ),
-  };
+    })),
+  );
 
   let rendered = renderTemplate(template, enriched, enriched);
 

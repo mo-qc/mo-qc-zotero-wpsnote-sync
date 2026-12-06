@@ -148,21 +148,62 @@ describe("mappingStore", function () {
       ).to.equal("restore");
     });
 
-    it("seeds the file when no mirror exists", function () {
+    it("migrates legacy prefs when no mirror exists", function () {
       const plan = reconcileMappingSources(one, null);
-      expect(plan.action).to.equal("seed");
+      expect(plan.action).to.equal("migrate");
+      expect(plan.mode).to.equal("file");
       expect(plan.mappings).to.deep.equal(one);
     });
 
-    it("keeps prefs authoritative but backs up a divergent mirror", function () {
+    it("migrates divergent legacy data from prefs and backs up the file", function () {
       const plan = reconcileMappingSources(one, {
         schemaVersion: 1,
         savedAt: 1,
         mappings: two,
       });
-      expect(plan.action).to.equal("keep");
+      expect(plan.action).to.equal("migrate");
       expect(plan.backupFile).to.equal(true);
       expect(plan.mappings).to.deep.equal(one);
+    });
+
+    it("keeps the file authoritative once migrated, ignoring the stale pref snapshot", function () {
+      const plan = reconcileMappingSources(
+        one,
+        { schemaVersion: 1, savedAt: 100, mappings: two },
+        { v: 2, prefSavedAt: 0 },
+      );
+      expect(plan.action).to.equal("keep");
+      expect(plan.mode).to.equal("file");
+      expect(plan.refreshFile).to.equal(false);
+      expect(plan.mappings).to.deep.equal(two);
+    });
+
+    it("prefers the pref snapshot when a fallback write is newer than the file", function () {
+      const plan = reconcileMappingSources(
+        one,
+        { schemaVersion: 1, savedAt: 100, mappings: two },
+        { v: 2, prefSavedAt: 500 },
+      );
+      expect(plan.action).to.equal("keep");
+      expect(plan.refreshFile).to.equal(true);
+      expect(plan.mappings).to.deep.equal(one);
+    });
+
+    it("falls back to prefs when the authoritative file is unreadable", function () {
+      const plan = reconcileMappingSources(one, null, { v: 2, prefSavedAt: 0 });
+      expect(plan.action).to.equal("pref-fallback");
+      expect(plan.mode).to.equal("pref");
+      expect(plan.mappings).to.deep.equal(one);
+    });
+
+    it("never overwrites a newer schema file", function () {
+      const plan = reconcileMappingSources(one, {
+        schemaVersion: 99,
+        savedAt: 1,
+        mappings: two,
+      });
+      expect(plan.action).to.equal("incompatible");
+      expect(plan.mode).to.equal("pref");
     });
 
     it("does not back up when both sides agree", function () {
@@ -194,29 +235,65 @@ describe("mappingStore", function () {
         },
       });
       expect(result.action).to.equal("restore");
-      expect(writes).to.have.lengthOf(1);
-      expect(JSON.parse(writes[0]).A.noteId).to.equal("N1");
+      expect(result.mode).to.equal("file");
+      // 文件权威后不再回写大 pref；损坏原文只留档，映射从文件恢复
+      expect(writes).to.have.lengthOf(0);
       expect((cached as any).A.noteId).to.equal("N1");
+      expect(parseMappingState(text(STATE_PATH))?.mappings.A.noteId).to.equal(
+        "N1",
+      );
       // 损坏原文留档
       expect(
         text("/zotero-data/zotero-wpsnote-sync-state.corrupt.txt"),
       ).to.equal("{broken");
     });
 
-    it("seeds a first mirror from prefs", async function () {
+    it("migrates a first mirror from prefs and marks the meta version", async function () {
+      let cached: any = null;
+      let meta: any = null;
       const result = await initMappingStore({
         readPref: () => '{"A":{"noteId":"N1"}}',
         writePref: () => {
           throw new Error("should not rewrite prefs");
         },
-        setMappings: () => {
-          throw new Error("should not replace cache");
+        writeMeta: (m) => {
+          meta = m;
+        },
+        setMappings: (m) => {
+          cached = m;
         },
       });
-      expect(result.action).to.equal("seed");
+      expect(result.action).to.equal("migrate");
+      expect(result.mode).to.equal("file");
+      expect(meta?.v).to.equal(2);
+      expect(cached.A.noteId).to.equal("N1");
       expect(parseMappingState(text(STATE_PATH))?.mappings.A.noteId).to.equal(
         "N1",
       );
+    });
+
+    it("stays on prefs when the mapping file cannot be written", async function () {
+      (globalThis as any).IOUtils.write = async () => {
+        throw new Error("disk full");
+      };
+      const result = await initMappingStore({
+        readPref: () => '{"A":{"noteId":"N1"}}',
+        writePref: () => {},
+        setMappings: () => {},
+      });
+      expect(result.mode).to.equal("pref");
+    });
+
+    it("reports mirror write failures so the caller can fall back to prefs", async function () {
+      (globalThis as any).IOUtils.write = async () => {
+        throw new Error("disk full");
+      };
+      let fallback: any = null;
+      scheduleMappingMirror({ A: { noteId: "N1" } }, (m) => {
+        fallback = m;
+      });
+      await flushMappingMirror();
+      expect(fallback?.A?.noteId).to.equal("N1");
     });
 
     it("backs up a divergent mirror before refreshing it", async function () {
@@ -234,7 +311,8 @@ describe("mappingStore", function () {
         writePref: () => {},
         setMappings: () => {},
       });
-      expect(result.action).to.equal("keep");
+      expect(result.action).to.equal("migrate");
+      expect(result.mode).to.equal("file");
       expect(parseMappingState(text(BACKUP_PATH))?.mappings.B.noteId).to.equal(
         "N2",
       );

@@ -22,10 +22,11 @@ import {
   getClient,
   beginOperation,
   endOperation,
-  isSelfSave,
   type ConflictKind,
   type ConflictResolution,
 } from "./modules/syncEngine";
+import { consumeSelfSaveEvent } from "./utils/selfSave";
+import { closeAnalysisWorkbench } from "./modules/analysis/workbench";
 import {
   startChangePoller,
   stopChangePoller,
@@ -39,10 +40,9 @@ import { getPref, isAutoSyncLibrary } from "./utils/prefs";
 import { operationLock } from "./utils/operationLock";
 import { createAutoSyncQueue } from "./utils/autoSyncQueue";
 import {
-  getMappedEntry,
-  removeMappedNote,
   updateNoteModified,
   initMappingPersistence,
+  mappingKeyFor,
 } from "./modules/syncMapping";
 import { flushMappingMirror } from "./utils/mappingStore";
 
@@ -168,12 +168,22 @@ async function onMainWindowUnload(win: Window): Promise<void> {
     styleSheetRegistry.delete(win);
   }
   unregisterMenus(win);
-  ztoolkit.unregisterAll();
+  // 这里只清理当前窗口的资源：ztoolkit.unregisterAll() 会把其它仍存活
+  // 主窗口的菜单/样式一并注销，全局清理只应在 onShutdown 做一次
 }
 
-function onShutdown(): void {
-  // 插件关闭前把尚未落盘的映射镜像立即写出
-  void flushMappingMirror();
+async function onShutdown(): Promise<void> {
+  // 关闭前把尚未落盘的映射写入文件，并真正等待串行写链结束。
+  // 旧实现 void 掉 Promise，bootstrap await 到的只是同步返回，可能提前卸载。
+  // 加超时兜底：文件系统异常时也不能卡住 Zotero 的关闭流程。
+  try {
+    await Promise.race([
+      flushMappingMirror(),
+      new Promise<void>((resolve) => setTimeout(resolve, 3000)),
+    ]);
+  } catch (e) {
+    ztoolkit.log("Failed to flush sync mapping on shutdown", e);
+  }
 
   // 注销 Notifier observer
   if (notifierObserverID !== null) {
@@ -205,7 +215,8 @@ function onShutdown(): void {
   unregisterAgentTools();
   unregisterMcpServer();
 
-  // 关闭同步历史窗口，避免插件更新/禁用后残留孤儿窗口
+  // 关闭分析工作台与同步历史窗口，避免插件更新/禁用后残留孤儿窗口
+  closeAnalysisWorkbench();
   closeSyncHistoryWindow();
   unregisterMenus();
   ztoolkit.unregisterAll();
@@ -359,7 +370,7 @@ function notifyAutoSyncDeferredGiveUp(itemKey: string): void {
 
 /** 已取得全局锁的前提下执行自动同步；finally 必定释放锁并清理去重标记。 */
 async function runAutoSync(item: Zotero.Item): Promise<void> {
-  syncingItems.add(item.key);
+  syncingItems.add(mappingKeyFor(item));
   try {
     await syncItem(item, {
       addTags: ["Zotero"],
@@ -375,7 +386,7 @@ async function runAutoSync(item: Zotero.Item): Promise<void> {
   } catch (e: any) {
     ztoolkit.log("Auto-sync failed", item.key, e?.message || String(e));
   } finally {
-    syncingItems.delete(item.key);
+    syncingItems.delete(mappingKeyFor(item));
     endOperation();
   }
 }
@@ -408,7 +419,8 @@ async function flushPendingAutoSync(): Promise<void> {
 }
 
 function scheduleAutoSync(item: Zotero.Item, delay = 2000): void {
-  const itemKey = item.key;
+  // 队列 / 去重键带库作用域：不同库的同 key 条目不再互相阻塞
+  const itemKey = mappingKeyFor(item);
   const existing = autoSyncTimers.get(itemKey);
   if (existing) {
     clearTimeout(existing);
@@ -464,9 +476,9 @@ async function onNotify(
     // 合并到 dirty 队列，正在跑的那一轮结束后补推，避免中途编辑丢失。
     const itemKey = item.key;
 
-    // 插件自己写 extra 冗余触发的 modify：跳过，避免每次同步后再
-    // 白白多跑一轮全量同步（内容未变，纯双倍请求）
-    if (isSelfSave(itemKey)) continue;
+    // 插件自己写 extra / AI 子笔记触发的事件：extraData 里的一次性 token
+    // 匹配才跳过。不再按时间窗吞事件——用户紧跟其后的真实编辑必须照常入队
+    if (consumeSelfSaveEvent(itemKey, extraData?.[itemId])) continue;
 
     const tags = getItemTags(item);
     const shouldSyncByTag = autoSyncTag && tags.includes(autoSyncTag);
