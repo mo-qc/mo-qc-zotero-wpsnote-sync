@@ -67,14 +67,14 @@ export function resolveModelConfigFromGroups(
       }
     }
   }
-  // 兜底：第一个配了 key 的 provider 的第一个模型（标记后由调用方提示用户）
-  for (const g of groups) {
-    const m = (g.models || [])[0];
-    if (m?.model) {
-      const cfg = build(g, m.model, true);
-      if (cfg) return cfg;
-    }
-  }
+  // 无 last-used 标记时，唯一可用配置是确定选择；多个候选才算回退。
+  const candidates = groups.flatMap((g) =>
+    (g.models || [])
+      .map((m) => (m?.model ? build(g, m.model) : null))
+      .filter((cfg): cfg is ModelConfig => cfg !== null),
+  );
+  if (candidates.length === 1) return candidates[0];
+  if (candidates.length > 1) return { ...candidates[0], usedFallback: true };
   return null;
 }
 

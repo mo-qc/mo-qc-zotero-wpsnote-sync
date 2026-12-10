@@ -29,15 +29,6 @@ export function setPref<K extends keyof PluginPrefsMap>(
 }
 
 /**
- * Clear preference value.
- * Wrapper of `Zotero.Prefs.clear`.
- * @param key
- */
-export function clearPref(key: string) {
-  return Zotero.Prefs.clear(`${PREFS_PREFIX}.${key}`, true);
-}
-
-/**
  * Read the WPS MCP API Key, transparently handling legacy plaintext values.
  */
 export function getApiKey(): string {

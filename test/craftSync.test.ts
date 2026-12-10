@@ -22,19 +22,30 @@ type Block = { id: string };
 /** 可编排的 CraftClient mock：fetchBlocks 按调用次序返回预设快照 */
 function makeClient(opts: {
   snapshots: Block[][];
+  initialize?: boolean;
   deleteFailTimes?: number; // 前 N 次 deleteBlocks 抛错
 }) {
   let fetchCount = 0;
   let deleteCount = 0;
   const deleteCalls: string[][] = [];
   const client = {
+    initial: opts.snapshots[0],
     fetchBlocks: async (_docId: string, _o?: any) => {
       const snap =
         opts.snapshots[Math.min(fetchCount, opts.snapshots.length - 1)];
       fetchCount += 1;
-      return { content: snap.map((b) => ({ id: b.id })) };
+      return {
+        content: [
+          ...snap.map((b) => ({ id: b.id })),
+          ...(opts.initialize
+            ? []
+            : [{ id: "marker", markdown: "以下为我的笔记" }]),
+        ],
+      };
     },
-    insertBlocks: async (_docId: string, _md: string) => ({ ok: true }),
+    insertBlocks: async (_docId: string, _md: string) => ({
+      items: [{ id: "inserted" }],
+    }),
     deleteBlocks: async (ids: string[]) => {
       deleteCalls.push(ids);
       deleteCount += 1;
@@ -52,9 +63,11 @@ function makeClient(opts: {
 describe("craftSync replaceDocumentContent / DELETE_LEFTOVER", function () {
   let replaceDocumentContent: any;
   let CraftError: any;
+  let fingerprint: (blocks: Block[]) => string;
 
   before(async function () {
     const mod = await import("../src/modules/craftSync");
+    fingerprint = mod.partitionFingerprint;
     replaceDocumentContent = (mod as any).replaceDocumentContent;
     const cc = await import("../src/modules/craftClient");
     CraftError = (cc as any).CraftError;
@@ -65,14 +78,27 @@ describe("craftSync replaceDocumentContent / DELETE_LEFTOVER", function () {
       snapshots: [[{ id: "old1" }, { id: "old2" }], [{ id: "new1" }]],
       deleteFailTimes: 0,
     });
-    await replaceDocumentContent(client as any, "DOC", "# new");
+    await replaceDocumentContent(
+      client as any,
+      "DOC",
+      "# new",
+      "marker",
+      false,
+      fingerprint(client.initial),
+    );
     expect(client.getDeleteCalls().length).to.equal(1);
     expect(client.getDeleteCalls()[0]).to.deep.equal(["old1", "old2"]);
   });
 
   it("首次写入（无旧块）：不调用删除", async function () {
-    const client = makeClient({ snapshots: [[]] });
-    await replaceDocumentContent(client as any, "DOC", "# new");
+    const client = makeClient({ snapshots: [[]], initialize: true });
+    await replaceDocumentContent(
+      client as any,
+      "DOC",
+      "# new",
+      undefined,
+      true,
+    );
     expect(client.getDeleteCalls().length).to.equal(0);
   });
 
@@ -82,7 +108,14 @@ describe("craftSync replaceDocumentContent / DELETE_LEFTOVER", function () {
       snapshots: [[{ id: "old1" }], [{ id: "new1" }]],
       deleteFailTimes: 1,
     });
-    await replaceDocumentContent(client as any, "DOC", "# new");
+    await replaceDocumentContent(
+      client as any,
+      "DOC",
+      "# new",
+      "marker",
+      false,
+      fingerprint(client.initial),
+    );
     // 只尝试删了一轮，复核后无滞留不再重删
     expect(client.getDeleteCalls().length).to.equal(1);
     expect(client.getFetchCount()).to.equal(2);
@@ -94,7 +127,14 @@ describe("craftSync replaceDocumentContent / DELETE_LEFTOVER", function () {
       snapshots: [[{ id: "old1" }], [{ id: "new1" }, { id: "old1" }]],
       deleteFailTimes: 1,
     });
-    await replaceDocumentContent(client as any, "DOC", "# new");
+    await replaceDocumentContent(
+      client as any,
+      "DOC",
+      "# new",
+      "marker",
+      false,
+      fingerprint(client.initial),
+    );
     expect(client.getDeleteCalls().length).to.equal(2);
     expect(client.getDeleteCalls()[1]).to.deep.equal(["old1"]);
   });
@@ -105,7 +145,14 @@ describe("craftSync replaceDocumentContent / DELETE_LEFTOVER", function () {
       deleteFailTimes: 2, // 首删 + 重删都失败
     });
     try {
-      await replaceDocumentContent(client as any, "DOC", "# new");
+      await replaceDocumentContent(
+        client as any,
+        "DOC",
+        "# new",
+        "marker",
+        false,
+        fingerprint(client.initial),
+      );
       expect.fail("should have thrown");
     } catch (e: any) {
       expect(e).to.be.instanceOf(CraftError);
@@ -120,7 +167,14 @@ describe("craftSync replaceDocumentContent / DELETE_LEFTOVER", function () {
       snapshots: [[{ id: "old1" }], [{ id: "new1" }]],
       deleteFailTimes: 1,
     });
-    await replaceDocumentContent(client as any, "DOC", "# new");
+    await replaceDocumentContent(
+      client as any,
+      "DOC",
+      "# new",
+      "marker",
+      false,
+      fingerprint(client.initial),
+    );
     // 交集为空：没有第二次 delete 调用
     expect(client.getDeleteCalls().length).to.equal(1);
   });

@@ -3,7 +3,6 @@ target-craft = Craft Documents
 target-both = WPS Notes + Craft Documents
 sync-begin = Syncing to { $target }…
 prefs-title = Zotero → WPS/Craft Notes Sync
-prefs-source = Source Code
 menu-submenu-title = Literature Note
 menu-sync-to = Generate / update note ({ $target })
 menu-force-sync-to-wpsnote = Rebuild note ({ $target })
@@ -95,7 +94,6 @@ history-th-error = Error
 history-th-actions = Actions
 
 # —— Pull back changes ——
-pull-wps-title = Zotero → WPS note sync
 pull-craft-title = Zotero → Craft document sync
 dialog-generic-title = Zotero → WPS/Craft note sync
 pull-wps-begin = Pulling { $n } notes from WPS…
@@ -159,6 +157,8 @@ err-craft-unconfigured = Craft not configured: fill in the API link and token in
 err-craft-no-doc-id = Craft create document returned no id
 err-craft-body-pending = Document created; body write failed and will be retried
 err-craft-restored-pending = Trashed document rebuilt; body write failed and will be retried
+err-craft-partition-edited = The Craft sync region changed after the last sync and was preserved. Review the differences before retrying.
+err-craft-partition-unverified = This Craft document has no verified sync-region record. Writing was stopped to preserve the existing content.
 
 history-btn-retry = Retry
 history-btn-clear-mapping = Clear mapping
@@ -167,6 +167,9 @@ menu-analysis-item = AI Analyze This Paper
 menu-analysis-workbench = AI Analysis Workbench…
 menu-analysis-group = AI Analysis
 analysis-workbench-title = AI Paper Analysis
+analysis-local-note = Create local reading note
+analysis-local-note-select-one = Select one paper to create a local reading note.
+analysis-local-note-created = Created the Zotero reading note.
 analysis-workbench-help = Tick the papers to process, pick an analysis prompt, then hit "Run". Body text comes from llm-for-zotero's MinerU Markdown first and falls back to PDF text; the result is written as a child note and pushed to WPS / Craft.
 analysis-workbench-empty = Nothing is selected in the main window. Select items in the item list, then hit "Refresh selection".
 analysis-refresh-selection = Refresh selection
@@ -193,3 +196,20 @@ analysis-body-unknown = Unknown source
 analysis-done = Analysis of "{ $title }" written to the child note
 analysis-failed = Analysis failed: { $error }
 analysis-no-selection = Please select at least one item to analyse
+
+error-label-craft-protection = [Craft write protection]
+advice-craft-protection = Review the existing Craft document first. Checking the network or forcing a sync will not override write protection.
+
+analysis-preview-title = Preview Zotero analysis child note
+analysis-preview-save = Save locally
+analysis-preview-sync = Save and sync
+analysis-preview-cancel = Cancel
+
+menu-export-copy = Export copy
+menu-export-markdown = Export Markdown copy
+
+analysis-evidence-expired = Evidence expired: { $count } source attachment(s) changed. Run the analysis again to verify citations.
+analysis-file-option = Also save a Markdown file ({ $directory })
+analysis-file-unavailable = Set a valid Markdown directory in Archive to save a file copy.
+analysis-file-saved = Saved Markdown file { $name }
+analysis-file-failed = The child note was saved. The Markdown file could not be written: { $error }

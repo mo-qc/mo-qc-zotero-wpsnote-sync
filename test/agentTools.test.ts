@@ -2,6 +2,7 @@ import { expect } from "chai";
 import {
   registerAgentTools,
   unregisterAgentTools,
+  TOOL_DEFS,
 } from "../src/modules/agentTools";
 
 function deferred<T>() {
@@ -57,6 +58,24 @@ describe("agent tool registration lifecycle", function () {
     };
   }
 
+  it("registers analysis preview with paired host review hooks", function () {
+    const tool = TOOL_DEFS.find(
+      (entry) => entry.spec.name === "wps_analyze_item",
+    );
+    const commit = TOOL_DEFS.find(
+      (entry) => entry.spec.name === "wps_commit_analysis",
+    );
+    expect(tool?.createResultReviewAction).to.be.a("function");
+    expect(tool?.resolveResultReview).to.be.a("function");
+    expect(commit?.createResultReviewAction).to.equal(undefined);
+    expect(
+      commit?.validate({ previewId: "pv_test", approvedByUser: false }).ok,
+    ).to.equal(false);
+    expect(
+      commit?.validate({ previewId: "pv_test", approvedByUser: true }).ok,
+    ).to.equal(true);
+  });
+
   it("does not re-register after shutdown while a listing is in flight", async function () {
     const pending = deferred<unknown>();
     const registered: string[] = [];
@@ -70,6 +89,26 @@ describe("agent tool registration lifecycle", function () {
     await tickAsync();
     await tickAsync();
     expect(registered).to.deep.equal([]);
+  });
+
+  it("passes both result-review hooks to the host tool contract", async function () {
+    const registered: any[] = [];
+    const names: string[] = [];
+    installHost(async () => names.map((name) => ({ name })), names);
+    (g.Zotero.LLMForZotero.api.agent as any).registerTool = (def: any) => {
+      names.push(def.spec.name);
+      registered.push(def);
+    };
+
+    registerAgentTools();
+    await tickAsync();
+    await tickAsync();
+
+    const analyze = registered.find(
+      (entry) => entry.spec.name === "wps_analyze_item",
+    );
+    expect(analyze?.createResultReviewAction).to.be.a("function");
+    expect(analyze?.resolveResultReview).to.be.a("function");
   });
 
   it("still registers missing tools while the plugin is alive", async function () {

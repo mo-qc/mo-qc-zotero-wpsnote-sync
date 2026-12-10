@@ -29,6 +29,7 @@ const LLMFZ_PREF_PREFIX = "extensions.zotero.llmforzotero";
 const MIN_TEXT_CHARS = 400;
 
 export type PaperBodyKind =
+  | "agent-context"
   | "mineru-cache"
   | "mineru-package"
   | "pdf-text"
@@ -39,6 +40,9 @@ export interface PaperBody {
   text: string;
   /** Markdown 来源时的本地路径（解包来源没有路径） */
   markdownPath?: string;
+  manifestText?: string;
+  manifestPath?: string;
+  zipAttachmentId?: number;
   pages: number;
   attachmentId: number | null;
   attachmentName: string;
@@ -49,6 +53,7 @@ export interface PaperBody {
 export interface PaperBodyOptions {
   /** 没有 Markdown 时是否触发对方的后台转换（默认 true） */
   convert?: boolean;
+  includeManifest?: boolean;
   onProgress?: (message: string) => void;
 }
 
@@ -138,7 +143,14 @@ export function readZipEntryText(
 }
 
 /** 在条目的子附件里找对方同步的 cache 包，取出 full.md */
-async function readPackageMarkdown(item: Zotero.Item): Promise<string | null> {
+async function readPackageMarkdown(
+  item: Zotero.Item,
+  includeManifest: boolean,
+): Promise<{
+  text: string;
+  zipAttachmentId: number;
+  manifestText?: string;
+} | null> {
   const ids = item.getAttachments ? item.getAttachments() : [];
   for (const id of ids || []) {
     const attachment = Zotero.Items.get(id);
@@ -154,7 +166,12 @@ async function readPackageMarkdown(item: Zotero.Item): Promise<string | null> {
     const path = await attachment.getFilePathAsync();
     if (!path) continue;
     const text = readZipEntryText(path, "full.md");
-    if (text) return text;
+    if (text) {
+      const manifestText = includeManifest
+        ? (readZipEntryText(path, "manifest.json") ?? undefined)
+        : undefined;
+      return { text, zipAttachmentId: id, manifestText };
+    }
   }
   return null;
 }
@@ -198,6 +215,7 @@ export function requestMineruConversion(attachmentId: number): boolean {
 /** PDF 文本提取：PDFWorker 优先，不依赖全文索引是否建好。 */
 export async function extractPdfText(
   attachment: Zotero.Item,
+  minChars = MIN_TEXT_CHARS,
 ): Promise<{ text: string; pages: number }> {
   let text = "";
   let pages = 0;
@@ -208,7 +226,7 @@ export async function extractPdfText(
   } catch (error) {
     ztoolkit.log("paper body: PDFWorker failed", attachment.id, error);
   }
-  if (text.trim().length < MIN_TEXT_CHARS) {
+  if (text.trim().length < minChars) {
     text = String((attachment as any).attachmentText || "");
   }
   return { text, pages };
@@ -231,37 +249,54 @@ export async function readPaperBody(
     ? String(pdf.attachmentFilename || pdf.getField("title") || "")
     : "";
 
+  const minChars = options.includeManifest ? 1 : MIN_TEXT_CHARS;
+  let conversionQueued = false;
   if (pdf) {
     const cachePath = mineruMarkdownPath(pdf.id);
     const cached = await readTextIfExists(cachePath);
-    if (cached && cached.length >= MIN_TEXT_CHARS) {
+    if (cached && cached.length >= minChars) {
+      const cacheDir = options.includeManifest
+        ? PathUtils.parent(cachePath)
+        : null;
+      const manifestPath = cacheDir
+        ? PathUtils.join(cacheDir, "manifest.json")
+        : undefined;
+      const manifestText = manifestPath
+        ? ((await readTextIfExists(manifestPath)) ?? undefined)
+        : undefined;
       return {
         kind: "mineru-cache",
         text: cached,
         markdownPath: cachePath,
+        ...(manifestText ? { manifestPath, manifestText } : {}),
         pages: 0,
         attachmentId,
         attachmentName,
       };
     }
 
-    const packaged = await readPackageMarkdown(item);
-    if (packaged && packaged.length >= MIN_TEXT_CHARS) {
+    const packaged = await readPackageMarkdown(
+      item,
+      options.includeManifest === true,
+    );
+    if (packaged && packaged.text.length >= minChars) {
       return {
         kind: "mineru-package",
-        text: packaged,
+        ...(options.includeManifest ? packaged : { text: packaged.text }),
         pages: 0,
         attachmentId,
         attachmentName,
       };
     }
 
-    let conversionQueued = false;
-    if (options.convert !== false) {
+    if (
+      options.convert === true ||
+      (!options.includeManifest && options.convert !== false)
+    ) {
       conversionQueued = requestMineruConversion(pdf.id);
     }
-    const extracted = await extractPdfText(pdf);
-    if (extracted.text.trim().length >= MIN_TEXT_CHARS) {
+    const extracted = await extractPdfText(pdf, minChars);
+    if (extracted.text.trim().length >= minChars) {
       return {
         kind: "pdf-text",
         text: extracted.text,
@@ -277,13 +312,14 @@ export async function readPaperBody(
   const plain = String(
     (item as any).attachmentText || item.getField?.("abstractNote") || "",
   ).trim();
-  if (plain.length >= MIN_TEXT_CHARS) {
+  if (plain.length >= minChars) {
     return {
       kind: "abstract",
       text: plain,
       pages: 0,
       attachmentId,
       attachmentName,
+      ...(conversionQueued ? { conversionQueued } : {}),
     };
   }
 

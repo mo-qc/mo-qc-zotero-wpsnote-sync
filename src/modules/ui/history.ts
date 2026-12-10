@@ -1,4 +1,6 @@
 /** 文献笔记档案窗口（列表 / 筛选 / 行内操作 / 重试） */
+import { exportItems } from "./markdownExport";
+import { hostExportFormats, supportsHostExport } from "../exportSuite";
 import { getString } from "../../utils/locale";
 import { ZOTERO_NATIVE_CSS } from "../../utils/nativeStyles";
 import { getPref, getCraftConfig } from "../../utils/prefs";
@@ -51,11 +53,11 @@ export function isWindowClosed(win: Window | null): boolean {
   }
 }
 export function refreshSyncHistory() {
-  if (!isWindowClosed(syncHistoryWindow)) {
-    syncHistoryWindow!.close();
-  }
-  syncHistoryWindow = null;
-  openSyncHistory();
+  if (isWindowClosed(syncHistoryWindow)) return;
+  const iframe = syncHistoryWindow!.document.querySelector<HTMLIFrameElement>(
+    "#zws-history-host iframe",
+  );
+  if (iframe) loadHistoryFrame(iframe);
 }
 export const DEFAULT_RETRY_CONCURRENCY = 2;
 
@@ -184,6 +186,18 @@ export function bindHistoryActions(iframe: HTMLIFrameElement): () => void {
         if (noteUrl) {
           openUrlSafely(noteUrl);
         }
+      } else if (action === "export-copy") {
+        const format = target.dataset.exportFormat;
+        if (
+          format !== "md" &&
+          format !== "docx" &&
+          format !== "mm" &&
+          format !== "tex"
+        )
+          return;
+        target.closest("details")?.removeAttribute("open");
+        const item = findItemByKey(itemKey);
+        void exportItems(item ? [item] : [], format);
       } else if (action === "retry") {
         (async () => {
           const item = findItemByKey(itemKey);
@@ -331,11 +345,7 @@ export function bindHistoryActions(iframe: HTMLIFrameElement): () => void {
     listeners.length = 0;
   };
 
-  // 窗口卸载时自动清理，同时把缓存引用置空
-  addListener(win, "unload", () => {
-    syncHistoryWindow = null;
-    cleanup();
-  });
+  addListener(win, "unload", cleanup);
 
   return cleanup;
 }
@@ -369,19 +379,25 @@ export function closeSyncHistoryWindow() {
   syncHistoryWindow = null;
 }
 
-export function openSyncHistory() {
-  // 如果窗口已存在且未关闭，则聚焦并返回
-  if (!isWindowClosed(syncHistoryWindow)) {
-    syncHistoryWindow!.focus();
-    return;
-  }
-
+function renderHistoryDocument() {
   // 状态读取统一走 note profile（itemKey 为主键的聚合视图，见 utils/noteProfile）
   const profiles = listNoteProfiles();
   // 双目标条目的 ID 列要放下 WPS + Craft 两个 id；显示时截断、完整值放
   // title 与搜索文本，避免长 UUID 撑破表格造成横向滚动 / 操作列被裁切。
   const shortId = (value: string) =>
     value.length > 16 ? `${value.slice(0, 14)}…` : value;
+
+  const exportLabel = escapeHtml(getString("menu-export-copy"));
+  const formats = [
+    "md" as const,
+    ...hostExportFormats.filter(supportsHostExport),
+  ];
+  const formatLabels = {
+    md: "Markdown",
+    docx: "DOCX",
+    mm: "FreeMind",
+    tex: "LaTeX",
+  };
 
   const rows = profiles
     .map((profile) => {
@@ -433,7 +449,7 @@ export function openSyncHistory() {
 <td class="zws-history-cell zws-history-mono zws-history-ids" title="${escapeHtml(noteIdTitle)}">${noteIdCell}</td>
 <td class="zws-history-cell zws-history-error" title="${escapeHtml(error)}">${errorTypeLabel(errorType, errorCode)}${escapeHtml(error.slice(0, 80))}</td>
 <td class="zws-history-cell zws-history-actions">
-${openBtn}<button data-history-action="retry" data-item-key="${escapeHtml(itemKey)}" class="zws-history-btn zws-history-btn-primary">${getString("history-btn-retry")}</button><button data-history-action="clear-mapping" data-item-key="${escapeHtml(itemKey)}" class="zws-history-btn zws-history-btn-danger">${getString("history-btn-clear-mapping")}</button>
+${openBtn}<details><summary class="zws-history-btn">${exportLabel}</summary><div class="zws-history-export-options">${formats.map((format) => `<button type="button" data-history-action="export-copy" data-export-format="${format}" data-item-key="${escapeHtml(itemKey)}" class="zws-history-btn">${formatLabels[format]}</button>`).join("")}</div></details><button data-history-action="retry" data-item-key="${escapeHtml(itemKey)}" class="zws-history-btn zws-history-btn-primary">${getString("history-btn-retry")}</button><button data-history-action="clear-mapping" data-item-key="${escapeHtml(itemKey)}" class="zws-history-btn zws-history-btn-danger">${getString("history-btn-clear-mapping")}</button>
 </td>
 </tr>`;
     })
@@ -441,7 +457,7 @@ ${openBtn}<button data-history-action="retry" data-item-key="${escapeHtml(itemKe
 
   const failedCount = profiles.filter((p) => p.status === "failed").length;
 
-  const historyDocHtml = `
+  return `
 <!doctype html>
 <html>
 <head>
@@ -450,6 +466,7 @@ ${openBtn}<button data-history-action="retry" data-item-key="${escapeHtml(itemKe
 ${ZOTERO_NATIVE_CSS}
 html, body { height: 100%; margin: 0; background: var(--zws-page-bg); }
 body { overflow: auto; }
+.zws-history-export-options { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
 </style>
 </head>
 <body>
@@ -485,9 +502,52 @@ body { overflow: auto; }
 </div>
 </body>
 </html>`;
+}
 
-  const dialog = new (ztoolkit as any).Dialog(1, 1);
-  const win = dialog
+function loadHistoryFrame(iframe: HTMLIFrameElement) {
+  const previous = iframe.contentDocument;
+  iframe.srcdoc = renderHistoryDocument();
+  let attempts = 0;
+  const bind = () => {
+    if (!iframe.isConnected) return;
+    const current = iframe.contentDocument;
+    if (
+      current !== previous &&
+      current?.getElementById("zws-history-refresh")
+    ) {
+      bindHistoryActions(iframe);
+    } else if (++attempts < 100) {
+      setTimeout(bind, 50);
+    }
+  };
+  bind();
+}
+
+export function openSyncHistory() {
+  // 如果窗口已存在且未关闭，则聚焦并返回
+  if (!isWindowClosed(syncHistoryWindow)) {
+    syncHistoryWindow!.focus();
+    return;
+  }
+  const dialog = new ztoolkit.Dialog(1, 1);
+  dialog.setDialogData({
+    loadCallback: () => {
+      const doc = dialog.window?.document;
+      const host = doc?.getElementById("zws-history-host");
+      if (!doc || !host) return;
+      const iframe = doc.createElementNS(
+        "http://www.w3.org/1999/xhtml",
+        "iframe",
+      ) as HTMLIFrameElement;
+      iframe.style.cssText = "width:100%;height:100%;border:0;margin:0;";
+      host.appendChild(iframe);
+      loadHistoryFrame(iframe);
+    },
+    unloadCallback: () => {
+      if (syncHistoryWindow === dialog.window) syncHistoryWindow = null;
+    },
+  });
+  dialog
     .addCell(0, 0, {
       tag: "div",
       namespace: "html",
@@ -500,7 +560,7 @@ body { overflow: auto; }
       },
     })
     .open(getString("sync-history-title"), {
-      // 7 列 + 操作列 3 个按钮的 min-content 约 1080px；ID 列现在可能
+      // 7 列 + 操作列 4 个按钮的 min-content 约 1080px；ID 列现在可能
       // 同时显示 WPS / Craft 两行，额外留出余量避免操作按钮被裁。
       width: 1200,
       height: 540,
@@ -508,91 +568,5 @@ body { overflow: auto; }
       resizable: true,
     });
 
-  syncHistoryWindow = win;
-
-  // Dialog.open 返回时窗口 document 可能尚未就绪（win.document 为 undefined），
-  // 轮询等待 host 渲染完成后再挂载 iframe
-  let mountTries = 0;
-  const findHistoryDoc = (): Document | undefined => {
-    try {
-      if (
-        win &&
-        win.document &&
-        win.document.getElementById("zws-history-host")
-      ) {
-        return win.document;
-      }
-    } catch (e) {
-      // win.document 尚未就绪，走枚举兜底
-    }
-    try {
-      const wins = Services.wm.getEnumerator(null);
-      while (wins.hasMoreElements()) {
-        const w = wins.getNext();
-        try {
-          const d = w.document;
-          // 只认空 host：插件热重载残留的孤儿窗口也带同名 host，
-          // 挂到孤儿上会让新窗口永远空白
-          const host = d && d.getElementById("zws-history-host");
-          if (host && !host.querySelector("iframe")) return d;
-        } catch (e) {
-          // 个别窗口 document 暂不可访问
-        }
-      }
-    } catch (e) {
-      // 枚举失败时继续重试
-    }
-    return undefined;
-  };
-  const mountHistoryIframe = () => {
-    try {
-      const doc = findHistoryDoc();
-      if (!doc) return false;
-      const host = doc.getElementById("zws-history-host");
-      if (!host) return false;
-      let iframe = host.querySelector("iframe") as HTMLIFrameElement | null;
-      if (!iframe) {
-        iframe = doc.createElement("iframe");
-        iframe.style.cssText = "width:100%;height:100%;border:0;margin:0;";
-        // bootstrap sandbox 对 about:blank 文档执行 document.write 会抛
-        // SecurityError("The operation is insecure")，改用 srcdoc 由引擎注入；
-        // srcdoc 文档继承宿主 chrome principal，load 后可正常读 contentDocument。
-        // iframe 首次 load 可能是初始 about:blank（body 为空），此时轮询等待
-        // srcdoc 文档就绪后再绑定，避免错过唯一一次 load
-        let bound = false;
-        const tryBind = () => {
-          if (bound) return;
-          try {
-            const idoc = iframe!.contentDocument;
-            if (idoc && idoc.body && idoc.body.childElementCount > 0) {
-              bindHistoryActions(iframe!);
-              bound = true;
-              return;
-            }
-          } catch (e) {
-            ztoolkit.log("bind history actions failed", e);
-            bound = true;
-            return;
-          }
-          setTimeout(tryBind, 50);
-        };
-        iframe.addEventListener("load", tryBind);
-        iframe.srcdoc = historyDocHtml;
-        host.appendChild(iframe);
-        // load 未触发的兜底（srcdoc 就绪早于监听等极端时序）
-        setTimeout(tryBind, 100);
-      }
-      return true;
-    } catch (e) {
-      ztoolkit.log("mount history iframe failed", e);
-      return false;
-    }
-  };
-  const tryMount = () => {
-    if (mountHistoryIframe()) return;
-    if (++mountTries < 100) {
-      setTimeout(tryMount, 50);
-    }
-  };
-  tryMount();
+  syncHistoryWindow = dialog.window ?? null;
 }

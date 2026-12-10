@@ -50,6 +50,7 @@ export interface SyncMappingEntry {
   craftContentHash?: string;
   /** Craft 分区标记块 id：标记之前为 Zotero 区（同步器独占），之后为用户笔记区（永不覆盖） */
   markerBlockId?: string;
+  craftOwnership?: string;
   /** WPS 分区标记块 id：与 Craft markerBlockId 并存，双目标同时开时互不覆盖 */
   wpsMarkerBlockId?: string;
 }
@@ -294,6 +295,7 @@ export function recordSyncResult(
     wpsContentHash?: string;
     craftContentHash?: string;
     markerBlockId?: string;
+    craftOwnership?: string;
     wpsMarkerBlockId?: string;
   },
 ): void {
@@ -346,6 +348,8 @@ export function recordSyncResult(
   if (result.wpsMarkerBlockId !== undefined) {
     entry.wpsMarkerBlockId = result.wpsMarkerBlockId;
   }
+  if (result.craftOwnership !== undefined)
+    entry.craftOwnership = result.craftOwnership;
   mapping[itemKey] = entry;
   saveMapping(mapping);
 }
@@ -370,6 +374,7 @@ const CRAFT_MAPPING_FIELDS = [
   "craftNoteModified",
   "craftContentHash",
   "markerBlockId",
+  "craftOwnership",
 ] as const;
 
 /**

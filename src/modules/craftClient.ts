@@ -146,12 +146,31 @@ function getAbortControllerCtor(): typeof AbortController | null {
 }
 
 export class CraftClient {
+  /**
+   * Only opt into abort listeners when the supplied signal really implements
+   * EventTarget.  Older callers (and third-party integrations) may provide an
+   * `{ aborted }` duck type; calling addEventListener on it used to throw and
+   * kill the whole Craft sync with "externalSignal.addEventListener is not a
+   * function".  The `aborted` flag is still honoured at every check point.
+   */
+  private canListen(signal: AbortSignal | undefined): boolean {
+    return (
+      typeof (signal as unknown as { addEventListener?: unknown })
+        ?.addEventListener === "function" &&
+      typeof (signal as unknown as { removeEventListener?: unknown })
+        ?.removeEventListener === "function"
+    );
+  }
+
   /** 退避 / pacing 的等待同样响应取消，避免取消后还在睡到超时 */
   private sleep(ms: number): Promise<void> {
     const signal = this.opts.signal;
     if (!signal) return new Promise((r) => setTimeout(r, ms));
     if (signal.aborted) {
       return Promise.reject(new CraftError("Craft 请求已取消", 0, "ABORTED"));
+    }
+    if (!this.canListen(signal)) {
+      return new Promise((resolve) => setTimeout(resolve, ms));
     }
     return new Promise<void>((resolve, reject) => {
       const onAbort = () => {
@@ -225,7 +244,10 @@ export class CraftClient {
       abortedByCaller = true;
       controller?.abort();
     };
-    externalSignal?.addEventListener("abort", onExternalAbort, { once: true });
+    const listenExternal = externalSignal && this.canListen(externalSignal);
+    if (listenExternal) {
+      externalSignal.addEventListener("abort", onExternalAbort, { once: true });
+    }
     let timer: ReturnType<typeof setTimeout> | undefined;
     const timeout = new Promise<never>((_, reject) => {
       timer = setTimeout(() => {
@@ -286,7 +308,9 @@ export class CraftClient {
       );
     } finally {
       clearTimeout(timer);
-      externalSignal?.removeEventListener("abort", onExternalAbort);
+      if (listenExternal) {
+        externalSignal?.removeEventListener("abort", onExternalAbort);
+      }
     }
 
     // 429：尊重 Retry-After，否则指数退避 + 抖动（Craft 文档建议），最多重试 3 次

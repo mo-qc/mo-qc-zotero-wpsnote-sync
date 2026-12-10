@@ -3,14 +3,14 @@ import { getString } from "../../utils/locale";
 import { getPref, getSyncTargetsLabel } from "../../utils/prefs";
 import { syncSelectedItems } from "../syncEngine";
 import { getSelectedItems } from "../zoteroItem";
-import { AbortControllerImpl, parseDefaultTags } from "./shared";
+import { createAbortController, parseDefaultTags } from "./shared";
 import {
   promptConflict,
   resetConflictBatchChoice,
   showResults,
 } from "./dialogs";
 export async function runSync(force = false) {
-  const controller = new AbortControllerImpl();
+  const controller = createAbortController();
   let cancelled = false;
   // 成稿管线：锁定本次生成的选择集，笔记落地后可选接续 AI 深化（同一批文献）
   const selectedItems = getSelectedItems();

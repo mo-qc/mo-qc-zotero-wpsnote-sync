@@ -1,4 +1,5 @@
 /** 取回修改：从 WPS / Craft 拉取远端内容回流为子笔记 */
+import { saveZoteroHtml } from "../pko/render/zoteroHtml";
 import { getString } from "../../utils/locale";
 import {
   getPref,
@@ -196,8 +197,7 @@ export async function pullFromWps(itemsArg?: Zotero.Item[]) {
           child = new Zotero.Item("note");
           child.parentID = item.id;
         }
-        child.setNote(PULL_NOTE_MARK + html);
-        await child.saveTx();
+        await saveZoteroHtml(child, PULL_NOTE_MARK + html);
         recordPullNoteId(mappingKeyFor(item), String(child.id));
 
         // 本地已拿到最新内容，更新改动检测基准，避免下次同步误报
@@ -349,8 +349,7 @@ export async function pullFromCraft(itemsArg?: Zotero.Item[]) {
           child = new Zotero.Item("note");
           child.parentID = item.id;
         }
-        child.setNote(PULL_NOTE_MARK + html);
-        await child.saveTx();
+        await saveZoteroHtml(child, PULL_NOTE_MARK + html);
         recordPullNoteId(mappingKeyFor(item), String(child.id));
 
         // 刷新改动检测基准（Craft ISO 时间），避免下次轮询误报；

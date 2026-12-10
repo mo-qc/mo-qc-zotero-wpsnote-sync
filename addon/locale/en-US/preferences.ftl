@@ -1,4 +1,3 @@
-pref-title = Zotero → WPS/Craft Notes Sync Settings
 pref-subtitle = One paper, one living note: draft → process → align → archive
 pref-mcpInterfaceType = Interface
 pref-mcpInterfaceType-cloud =
@@ -9,7 +8,6 @@ pref-mcpAuth = API Key / Authorization
 pref-mcpAuth-help = Use the X-API-Key value for cloud, or the Authorization Bearer / API_KEY value for local. Saving here takes over the JSON config below.
 pref-mcpConfigJson = Advanced: Full MCP JSON (optional)
 pref-mcpConfigJson-help = Optional: paste a full MCP JSON config; it takes priority over the simple settings above. Supports cloud (X-API-Key) and local (Authorization Bearer / API_KEY) formats. Leave empty to use the settings above.
-pref-mcpConfigJson-status-fallback = No JSON pasted; using simple settings.
 pref-mcpTest = Test Config
 pref-previewRender = Rendered
 pref-previewSource = Source
@@ -106,3 +104,14 @@ pref-prompt-name-placeholder = Prompt name, e.g. "Writing craft breakdown"
 pref-prompt-content-placeholder = Tell the AI how to handle this paper… available placeholders: { $placeholders }
 pref-prompt-mode-single = Single call (call the model directly)
 pref-prompt-mode-agent = Agent (llm-for-zotero processes step by step)
+
+pref-craft-markdown-preview = Craft body preview (Markdown, excluding sync footer)
+
+pref-markdown-directory = Markdown export directory (absolute path)
+
+pref-markdown-nickname = Directory nickname
+pref-markdown-subdirectory = Default subdirectory (relative path)
+pref-markdown-test = Test Write Access
+pref-markdown-test-ok = The export directory is writable.
+
+pref-markdown-images = Images folder (relative to the Markdown file)

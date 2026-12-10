@@ -13,6 +13,10 @@ declare namespace _ZoteroTypes {
       "wpsMcpApiKey": string;
       "localMcpUrl": string;
       "localMcpToken": string;
+      "markdownDirectory": string;
+      "markdownNickname": string;
+      "markdownImagesDirectory": string;
+      "markdownSubdirectory": string;
       "defaultTags": string;
       "updateExisting": boolean;
       "incrementalSync": boolean;
@@ -43,6 +47,7 @@ declare namespace _ZoteroTypes {
       "colorSemanticMap": string;
       "readingPreset": string;
       "craftArchiveByTag": boolean;
+      "pkoAutoQueue": boolean;
     };
   }
 }

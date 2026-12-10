@@ -9,6 +9,7 @@
  * - 映射 craftDocId + extra 冗余 ZWS-Craft-Id 双保险
  */
 
+import { saveZoteroItem } from "./pko/render/zoteroHtml";
 import type { SyncOptions, SyncResult, ConflictKind } from "./syncTypes";
 import { markSelfSave, discardSelfSave } from "../utils/selfSave";
 import { getDefaultExtractOptions } from "../utils/extractOptions";
@@ -18,8 +19,8 @@ import {
   getItemModifiedTime,
   hydrateAttachmentPaths,
 } from "./zoteroItem";
-import { buildNoteTitle, buildNoteXml } from "../utils/xmlBuilder";
-import { wpsXmlToCraftMarkdown } from "../utils/craftMarkdown";
+import { buildNoteTitle } from "../utils/xmlBuilder";
+import { renderCraftBody } from "../utils/craftLayout";
 import { splitTopLevelBlocks, buildDiffPlan } from "../utils/blockDiff";
 import { getCraftConfig, getPref } from "../utils/prefs";
 import { getString } from "../utils/locale";
@@ -29,6 +30,7 @@ import {
   CraftError,
   extractLastModified,
   type CraftClient,
+  type CraftBlock,
 } from "./craftClient";
 import {
   getCraftMappedEntry,
@@ -49,6 +51,16 @@ import { PARTITION_PHRASE } from "../utils/partition";
 const PARTITION_MARKER_MARKDOWN = `---\n\n**✍️ ${PARTITION_PHRASE}**（Zotero 同步不会覆盖此区域）`;
 
 export { computeContentHash };
+
+export function partitionFingerprint(blocks: readonly CraftBlock[]): string {
+  const shape = (block: CraftBlock): unknown => [
+    block.id,
+    block.type || "",
+    block.markdown || "",
+    (block.content || []).map(shape),
+  ];
+  return computeContentHash(JSON.stringify(blocks.map(shape)));
+}
 
 function findFolderByName(
   nodes: { id: string; name?: string; folders?: unknown[] }[],
@@ -140,7 +152,7 @@ export async function writeCraftDocIdToExtra(
     item.setField("extra", next);
     const selfSaveMarker = markSelfSave(item.key);
     try {
-      await item.saveTx({ notifierData: selfSaveMarker });
+      await saveZoteroItem(item, { notifierData: selfSaveMarker });
     } catch (e) {
       discardSelfSave(item.key, selfSaveMarker);
       throw e;
@@ -165,7 +177,7 @@ export async function clearCraftDocIdFromExtra(
     item.setField("extra", next);
     const selfSaveMarker = markSelfSave(item.key);
     try {
-      await item.saveTx({ notifierData: selfSaveMarker });
+      await saveZoteroItem(item, { notifierData: selfSaveMarker });
     } catch (e) {
       discardSelfSave(item.key, selfSaveMarker);
       throw e;
@@ -178,6 +190,12 @@ export async function clearCraftDocIdFromExtra(
 
 function classifyCraftError(err: unknown): SyncResult["errorType"] {
   if (err instanceof CraftError) {
+    if (
+      ["CRAFT_ANCHOR_REQUIRED", "CRAFT_OWNERSHIP_CONFLICT"].includes(
+        String(err.code),
+      )
+    )
+      return "other";
     if (err.status === 0 || err.code === "NETWORK") return "network";
     if (err.status === 401 || err.status === 403 || err.status === 429) {
       return "network";
@@ -210,30 +228,43 @@ export async function replaceDocumentContent(
   docId: string,
   markdown: string,
   markerBlockId?: string,
-): Promise<{ markerBlockId?: string }> {
-  const root = await client.fetchBlocks(docId, { maxDepth: 1 });
+  initialize = false,
+  ownership?: string,
+): Promise<{ markerBlockId?: string; ownership?: string }> {
+  const root = await client.fetchBlocks(docId, { maxDepth: -1 });
   const blocks = (root.content || []).filter((b) => b.id && b.id !== docId);
 
-  // 定位标记块：已知 id 优先（抗用户改文案），内容短语兜底（id 丢失/被移动）。
-  // id 命中须排除分隔线块：`---` 开头的 marker markdown 会被 Craft 拆成
-  // 「*** 分隔线 + 文本」两块，历史版本误把分隔线 id 记成了 marker
-  const isDivider = (md: string) => {
-    const t = md.trim();
-    return t === "***" || t === "---";
-  };
-  let markerIdx = markerBlockId
-    ? blocks.findIndex(
-        (b) => b.id === markerBlockId && !isDivider(String(b.markdown || "")),
-      )
-    : -1;
-  if (markerIdx < 0) {
-    markerIdx = blocks.findIndex((b) =>
-      String(b.markdown || "").includes(PARTITION_PHRASE),
+  // ID 不是归属证明；分区短语不唯一时也不猜测边界。
+  const candidates = blocks.filter((block) =>
+    String(block.markdown || "").includes(PARTITION_PHRASE),
+  );
+  if (
+    candidates.length > 1 ||
+    (markerBlockId && candidates[0]?.id !== markerBlockId)
+  ) {
+    throw new CraftError(
+      "Craft 同步锚点不唯一或与已登记锚点不符，已停止写入。",
+      0,
+      "CRAFT_ANCHOR_REQUIRED",
     );
   }
+  const markerIdx =
+    candidates.length === 1 ? blocks.indexOf(candidates[0]) : -1;
   const marker = markerIdx >= 0 ? blocks[markerIdx] : undefined;
 
   if (marker) {
+    if (
+      !ownership ||
+      ownership !== partitionFingerprint(blocks.slice(0, markerIdx))
+    ) {
+      throw new CraftError(
+        ownership
+          ? getString("err-craft-partition-edited")
+          : getString("err-craft-partition-unverified"),
+        0,
+        "CRAFT_OWNERSHIP_CONFLICT",
+      );
+    }
     // P1 块级增量：PUT 变更块（保留 id）、删多余、插缺失；匹配率不足回退全量
     const remote = blocks
       .slice(0, markerIdx)
@@ -242,28 +273,8 @@ export async function replaceDocumentContent(
     const plan = buildDiffPlan(remote, rendered);
 
     if (plan) {
-      try {
-        if (plan.puts.length) {
-          await client.updateBlocks(plan.puts);
-        }
-      } catch (e) {
-        // PUT 失败（如 MARKDOWN_PARSING_ERROR）→ 记录诊断并回退全量分区替换
-        ztoolkit.log(
-          "Craft block PUT failed, fallback to full partition replace",
-          e,
-          plan.puts
-            .slice(0, 3)
-            .map((p) => ({ id: p.id, md: p.markdown.slice(0, 120) })),
-        );
-        const fbIds = blocks.slice(0, markerIdx).map((b) => b.id);
-        await deleteBlocksWithRecheck(client, docId, fbIds);
-        if (markdown.trim()) {
-          await client.insertBlocks(docId, markdown, {
-            position: "before",
-            siblingId: marker.id,
-          });
-        }
-        return { markerBlockId: marker.id };
+      if (plan.puts.length) {
+        await client.updateBlocks(plan.puts);
       }
       // 先插后删：降级插入的锚点可能是待删块，先插保锚点存在
       if (plan.inserts.length) {
@@ -285,7 +296,13 @@ export async function replaceDocumentContent(
         }
       }
       if (plan.deletes.length) {
-        await deleteBlocksWithRecheck(client, docId, plan.deletes);
+        await deleteBlocksWithRecheck(
+          client,
+          docId,
+          plan.deletes,
+          marker.id,
+          blocks.slice(0, markerIdx),
+        );
       }
       return { markerBlockId: marker.id };
     }
@@ -299,12 +316,24 @@ export async function replaceDocumentContent(
         siblingId: marker.id,
       });
     }
-    await deleteBlocksWithRecheck(client, docId, oldIds);
+    await deleteBlocksWithRecheck(
+      client,
+      docId,
+      oldIds,
+      marker.id,
+      blocks.slice(0, markerIdx),
+    );
     return { markerBlockId: marker.id };
   }
 
-  // 无标记：全量替换（先插后删保底）+ 末尾建立标记块
-  const oldIds = blocks.map((b) => b.id);
+  // 旧文档缺锚点时无法判断哪些块属于用户，不允许自动接管。
+  if (!initialize || blocks.length !== 0) {
+    throw new CraftError(
+      "Craft 文档缺少可验证的同步锚点，已停止写入并保留原正文。",
+      0,
+      "CRAFT_ANCHOR_REQUIRED",
+    );
+  }
   if (markdown.trim()) {
     await client.insertBlocks(docId, markdown, {
       position: "end",
@@ -326,7 +355,9 @@ export async function replaceDocumentContent(
       String(it.markdown || "").includes(PARTITION_PHRASE),
     ) ?? markerItems[markerItems.length - 1];
   const newMarkerId = markerItem?.id;
-  await deleteBlocksWithRecheck(client, docId, oldIds);
+  if (!newMarkerId) {
+    throw new CraftError("Craft 未返回同步锚点 ID", 0, "CRAFT_ANCHOR_REQUIRED");
+  }
   return { markerBlockId: newMarkerId };
 }
 
@@ -335,6 +366,8 @@ async function deleteBlocksWithRecheck(
   client: CraftClient,
   docId: string,
   oldIds: string[],
+  anchorId: string,
+  originalRegion: CraftBlock[],
 ): Promise<void> {
   if (!oldIds.length) return;
 
@@ -353,9 +386,34 @@ async function deleteBlocksWithRecheck(
   // 复核：重取子块后，滞留块 = 失败批次 ∩ 仍存在的块
   // （新内容 id 不在 oldIds 里，不会误判；Craft 端合并/重排后
   // 部分旧 id 已消失，交集才是真滞留）
-  const after = await client.fetchBlocks(docId, { maxDepth: 1 });
-  const afterIds = new Set((after.content || []).map((b) => b.id));
-  const leftover = failed.filter((id) => afterIds.has(id));
+  const after = await client.fetchBlocks(docId, { maxDepth: -1 });
+  const current = after.content || [];
+  const boundary = current.findIndex(
+    (b) =>
+      b.id === anchorId && String(b.markdown || "").includes(PARTITION_PHRASE),
+  );
+  const leftover = failed.filter((id) =>
+    current.some((block) => block.id === id),
+  );
+  const original = new Map(
+    originalRegion.map((block) => [block.id, partitionFingerprint([block])]),
+  );
+  if (
+    boundary < 0 ||
+    leftover.some((id) => {
+      const index = current.findIndex((block) => block.id === id);
+      return (
+        index >= boundary ||
+        partitionFingerprint([current[index]]) !== original.get(id)
+      );
+    })
+  ) {
+    throw new CraftError(
+      "删除复核时同步边界或块内容已变化，已停止重试。",
+      0,
+      "CRAFT_OWNERSHIP_CONFLICT",
+    );
+  }
   if (!leftover.length) return;
 
   for (let i = 0; i < leftover.length; i += 100) {
@@ -373,31 +431,15 @@ async function deleteBlocksWithRecheck(
   }
 }
 
-/** 读取文档 lastModifiedAt（映射基准用） */
-async function fetchDocModified(
-  client: CraftClient,
-  docId: string,
-): Promise<string | undefined> {
-  try {
-    const root = await client.fetchBlocks(docId, {
-      maxDepth: 0,
-      fetchMetadata: true,
-    });
-    return extractLastModified(root);
-  } catch {
-    return undefined;
-  }
-}
-
 /** 同步元信息脚注：灰色小字 + 回链（Craft 块级 <caption>），追加在正文末尾 */
-function buildSyncFootNote(data: { zoteroLink?: string }): string {
+function buildSyncFootNote(data: { zoteroLink?: string }, v3: boolean): string {
   const now = new Date();
   const pad = (n: number) => String(n).padStart(2, "0");
   const time = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())} ${pad(now.getHours())}:${pad(now.getMinutes())}`;
   const link = data.zoteroLink
     ? ` · [在 Zotero 中打开](${data.zoteroLink})`
     : "";
-  return `\n\n---\n<caption>同步于 ${time}${link}</caption>`;
+  return `\n\n${v3 ? "****" : "---"}\n\n<caption>同步于 ${time}${link}</caption>`;
 }
 
 export async function syncItemCraft(
@@ -433,11 +475,13 @@ export async function syncItemCraft(
     const title = buildNoteTitle(data, titleTemplate);
     // 正文与脚注分离：脚注含同步时间（每次渲染必变），指纹只算正文，
     // 否则幂等跳过永远不命中
-    const bodyMarkdown = wpsXmlToCraftMarkdown(
-      buildNoteXml(data, bodyTemplate),
+    const { markdown: bodyMarkdown, native: v3Layout } = renderCraftBody(
+      data,
+      bodyTemplate,
+      String(getPref("readingPreset") || "full"),
     );
     const contentHash = computeContentHash(bodyMarkdown);
-    const markdown = bodyMarkdown + buildSyncFootNote(data);
+    const markdown = bodyMarkdown + buildSyncFootNote(data, v3Layout);
     result.title = data.title;
 
     checkCancelled(options?.signal);
@@ -458,18 +502,62 @@ export async function syncItemCraft(
       }
     }
 
-    // 增量跳过：渲染正文与上次推送一致（纯本地判断，零远端请求）。
+    // 回收站文档仍可读，必须在内容未变的快捷返回之前确认状态。
+    let recreateDeleted = false;
+    if (docId && updateExisting) {
+      const trash = await client.listDocuments({ location: "trash" });
+      if (trash.items.some((document) => document.id === docId)) {
+        recreateDeleted = true;
+        docId = undefined;
+        mappedEntry = undefined;
+      }
+    }
+
+    // 确认不在回收站后，渲染正文未变则跳过远端写入。
     // 用内容指纹而非 itemModified：子笔记/批注修改不 bump 父条目时间，
     // 旧判定会永久漏推。要求分区标记与 craft 基准都就绪：老映射先走一次
     // 完整流程补基准/建分区，否则 changePoller 的 filter 会永远跳过该条。
     const incrementalSync =
       options?.incrementalSync ?? Boolean(getPref("incrementalSync"));
     const craftBaseHash = mappedEntry ? getCraftContentHash(mappedEntry) : "";
+    const promptOnConflict =
+      options?.promptOnConflict ?? Boolean(getPref("promptOnConflict"));
+    let forceNewDoc = false;
+
+    // 存在性校验：文档被删（回收站）则清映射走新建。
+    // fetchMetadata 顺带取 lastModifiedAt，零额外请求即可检测 Craft 侧手工修改
+    let remoteModified: string | undefined;
+    let remoteReachable = false;
+    if (docId && updateExisting) {
+      try {
+        const root = await client.fetchBlocks(docId, {
+          maxDepth: 0,
+          fetchMetadata: true,
+        });
+        remoteModified = extractLastModified(root);
+        remoteReachable = true;
+      } catch (e) {
+        if (e instanceof CraftError && e.status === 404) {
+          ztoolkit.log(
+            "Mapped craft document missing, clearing mapping",
+            item.key,
+            docId,
+          );
+          recreateDeleted = true;
+          docId = undefined;
+          mappedEntry = undefined;
+        }
+        // 其余错误（网络/限流）保守沿用映射，避免误建重复文档
+      }
+    }
+
     if (
       incrementalSync &&
       docId &&
+      remoteReachable &&
       mappedEntry?.lastSuccess &&
       mappedEntry.markerBlockId &&
+      mappedEntry.craftOwnership &&
       getCraftBaseline(mappedEntry) &&
       craftBaseHash &&
       craftBaseHash === contentHash
@@ -486,66 +574,6 @@ export async function syncItemCraft(
         itemModified,
         craftContentHash: craftBaseHash,
       });
-      await writeCraftDocIdToExtra(item, docId);
-      return result;
-    }
-
-    const promptOnConflict =
-      options?.promptOnConflict ?? Boolean(getPref("promptOnConflict"));
-    let forceNewDoc = false;
-
-    // 存在性校验：文档被删（回收站）则清映射走新建。
-    // fetchMetadata 顺带取 lastModifiedAt，零额外请求即可检测 Craft 侧手工修改
-    let remoteModified: string | undefined;
-    if (docId && updateExisting) {
-      try {
-        const root = await client.fetchBlocks(docId, {
-          maxDepth: 0,
-          fetchMetadata: true,
-        });
-        remoteModified = extractLastModified(root);
-      } catch (e) {
-        if (e instanceof CraftError && (e.status === 404 || e.status === 400)) {
-          ztoolkit.log(
-            "Mapped craft document missing, clearing mapping",
-            item.key,
-            docId,
-          );
-          clearTargetMapping(mappingKeyFor(item), "craft");
-          await clearCraftDocIdFromExtra(item);
-          docId = undefined;
-          mappedEntry = undefined;
-        }
-        // 其余错误（网络/限流）保守沿用映射，避免误建重复文档
-      }
-    }
-
-    // 内容指纹跳过：渲染正文与上次写入一致（条目改了不参与同步的字段、
-    // 标签重排等渲染等价场景）→ 对齐基准后零写入返回。
-    // 要求分区标记就绪：老映射无标记时走完整流程完成首次分区建标
-    if (
-      incrementalSync &&
-      docId &&
-      mappedEntry?.lastSuccess &&
-      mappedEntry.markerBlockId &&
-      craftBaseHash &&
-      craftBaseHash === contentHash
-    ) {
-      ztoolkit.log("Content-hash craft sync: skip unchanged render", item.key);
-      recordSyncResult(mappingKeyFor(item), {
-        success: true,
-        title: data.title,
-        craftDocId: docId,
-        craftNoteUrl: getCraftNoteUrl(mappedEntry),
-        itemModified,
-        // 存在性校验已拿到的远端现状即新基准（Craft 区手改不再触发冲突）
-        ...(remoteModified ? { craftNoteModified: remoteModified } : {}),
-        craftContentHash: contentHash,
-        markerBlockId: mappedEntry.markerBlockId,
-      });
-      result.success = true;
-      result.noteId = docId;
-      result.noteUrl = getCraftNoteUrl(mappedEntry);
       await writeCraftDocIdToExtra(item, docId);
       return result;
     }
@@ -649,7 +677,7 @@ export async function syncItemCraft(
       // 搜索兜底：按标题召回已存在文档（映射丢失/extra 缺失场景）。
       // forceNewDoc（冲突选了"新建副本"）时跳过——否则会按同标题召回原文档，
       // 把"新建副本"退化成"覆盖原文档"
-      if (updateExisting && !forceNewDoc) {
+      if (updateExisting && !forceNewDoc && !recreateDeleted) {
         try {
           const hits = await client.searchDocuments(data.title);
           const hit = (hits.items || []).find(
@@ -688,6 +716,7 @@ export async function syncItemCraft(
         throw new CraftError(getString("err-craft-no-doc-id"), 0, "NO_DOC_ID");
       }
       docId = doc.id;
+      if (recreateDeleted) clearTargetMapping(mappingKeyFor(item), "craft");
       wasCreated = true;
       ztoolkit.log("Created craft document", item.key, docId, title);
       // 正文写入可能失败（如 Craft 拒绝解析 markdown）：先持久化 docId，
@@ -711,6 +740,8 @@ export async function syncItemCraft(
         docId,
         markdown,
         mappedEntry?.markerBlockId,
+        wasCreated,
+        mappedEntry?.craftOwnership,
       );
       newMarkerId = replaced.markerBlockId || newMarkerId;
     } catch (e) {
@@ -745,14 +776,40 @@ export async function syncItemCraft(
           errorType: "mcp",
         });
         await writeCraftDocIdToExtra(item, docId);
-        const replaced = await replaceDocumentContent(client, docId, markdown);
+        const replaced = await replaceDocumentContent(
+          client,
+          docId,
+          markdown,
+          undefined,
+          true,
+        );
         newMarkerId = replaced.markerBlockId;
       } else {
         throw e;
       }
     }
 
-    const craftModified = await fetchDocModified(client, docId);
+    const verified = await client.fetchBlocks(docId, {
+      maxDepth: -1,
+      fetchMetadata: true,
+    });
+    const verifiedBlocks = verified.content || [];
+    const anchorIndex = verifiedBlocks.findIndex(
+      (block) =>
+        block.id === newMarkerId &&
+        String(block.markdown || "").includes(PARTITION_PHRASE),
+    );
+    if (anchorIndex < 0) {
+      throw new CraftError(
+        "Craft 回读未找到同步锚点",
+        0,
+        "CRAFT_ANCHOR_REQUIRED",
+      );
+    }
+    const craftOwnership = partitionFingerprint(
+      verifiedBlocks.slice(0, anchorIndex),
+    );
+    const craftModified = extractLastModified(verified);
     // 写入后立读可能拿到 Craft 端尚未更新的旧时间：基准必须单调递增，
     // 读到早于旧基准的时间时保留旧基准，防止基准回退导致每次同步误报改动。
     // 旧基准非 ISO（WPS 数字时间戳）时 getCraftBaseline 返回空，比较不成立，天然不触发
@@ -776,6 +833,7 @@ export async function syncItemCraft(
       // 读取失败（空串）时不传，避免空值覆盖既有基准
       ...(effectiveModified ? { craftNoteModified: effectiveModified } : {}),
       craftContentHash: contentHash,
+      craftOwnership,
       ...(newMarkerId ? { markerBlockId: newMarkerId } : {}),
     });
     await writeCraftDocIdToExtra(item, docId);

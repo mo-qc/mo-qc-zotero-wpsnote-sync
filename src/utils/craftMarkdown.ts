@@ -238,7 +238,7 @@ function renderList(
   });
 }
 
-function blockWalk(node: Node | null, out: string[]): void {
+function blockWalk(node: Node | null, out: string[], nested = false): void {
   if (!node) return;
   if (node.nodeType === 3) {
     const text = (node.nodeValue || "").replace(/\s+/g, " ").trim();
@@ -256,9 +256,11 @@ function blockWalk(node: Node | null, out: string[]): void {
     case "h4":
     case "h5":
     case "h6": {
-      const level = Number(tag[1]);
+      const level = nested
+        ? Math.min(4, Math.max(3, Number(tag[1])))
+        : Number(tag[1]);
       // h2 及以下章节前加轻分隔线（对齐 Craft 原生文档的分区节奏），文档开头不加
-      if (level >= 2 && out.some((s) => s.trim().length > 0)) {
+      if (!nested && level >= 2 && out.some((s) => s.trim().length > 0)) {
         out.push("***\n\n");
       }
       out.push(`${"#".repeat(level)} ${inlineWalk(el).trim()}\n\n`);
@@ -315,7 +317,7 @@ function blockWalk(node: Node | null, out: string[]): void {
       // 旧行内上色逻辑会把 #tag 误包成高亮块
       const body: string[] = [];
       Array.from(el.childNodes).forEach((c) => {
-        if (c) blockWalk(c, body);
+        if (c) blockWalk(c, body, nested);
       });
       const inner = body
         .join("")
@@ -386,7 +388,7 @@ function blockWalk(node: Node | null, out: string[]): void {
           return;
         }
       }
-      Array.from(el.childNodes).forEach((c) => blockWalk(c, out));
+      Array.from(el.childNodes).forEach((c) => blockWalk(c, out, nested));
       return;
     }
     case "column":
@@ -395,7 +397,7 @@ function blockWalk(node: Node | null, out: string[]): void {
     case "article":
     case "pre": {
       // 孤立列/容器：顺序降级输出
-      Array.from(el.childNodes).forEach((c) => blockWalk(c, out));
+      Array.from(el.childNodes).forEach((c) => blockWalk(c, out, nested));
       return;
     }
     case "ul":
@@ -425,7 +427,7 @@ function blockWalk(node: Node | null, out: string[]): void {
 }
 
 /** 将 buildNoteXml 产出的语义 XML 片段转换为 Craft Markdown */
-export function wpsXmlToCraftMarkdown(xml: string): string {
+export function wpsXmlToCraftMarkdown(xml: string, nested = false): string {
   if (!xml || !xml.trim()) return "";
   const wrapped = `<zws-root>${xml}</zws-root>`;
   const parser = new DOMParser();
@@ -433,7 +435,7 @@ export function wpsXmlToCraftMarkdown(xml: string): string {
   const root = doc.querySelector("zws-root") || (doc.body as Element | null);
   if (!root) return "";
   const out: string[] = [];
-  Array.from(root.childNodes).forEach((c) => blockWalk(c, out));
+  Array.from(root.childNodes).forEach((c) => blockWalk(c, out, nested));
   return out
     .join("")
     .replace(/\n{3,}/g, "\n\n")

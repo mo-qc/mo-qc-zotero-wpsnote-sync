@@ -30,7 +30,7 @@ function extractYear(date?: string): string | undefined {
   return m ? m[1] : undefined;
 }
 
-function extractCiteKey(item: Zotero.Item): string | undefined {
+export function extractCiteKey(item: Zotero.Item): string | undefined {
   // Better BibTeX 会在 item.getField("citationKey") 或 extra 中提供
   try {
     const key = (item as any).getField("citationKey");
@@ -61,29 +61,6 @@ function getAttachmentByKey(
 ): Zotero.Item | undefined {
   if (!Number.isFinite(libraryID)) return undefined;
   return Zotero.Items.getByLibraryAndKey(libraryID, attachmentKey) || undefined;
-}
-
-export function getAttachmentDataUrl(
-  attachmentKey: string,
-  libraryID: number,
-): string | undefined {
-  try {
-    const att = getAttachmentByKey(attachmentKey, libraryID);
-    if (!att || !att.isAttachment() || !att.isImageAttachment()) {
-      return undefined;
-    }
-    const path = att.getFilePath();
-    if (!path) return undefined;
-    const contentType = att.attachmentContentType || "image/png";
-    return Zotero.File.generateDataURI(path, contentType);
-  } catch (e: any) {
-    ztoolkit.log(
-      "Generate attachment data URI failed",
-      attachmentKey,
-      e?.message || String(e),
-    );
-    return undefined;
-  }
 }
 
 /**

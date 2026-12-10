@@ -1,4 +1,3 @@
-pref-title = Zotero → WPS/Craft 笔记同步设置
 pref-subtitle = 一篇文献，一份活的笔记：成稿 → 加工 → 对齐 → 沉淀
 pref-mcpInterfaceType = 接口类型
 pref-mcpInterfaceType-cloud =
@@ -9,7 +8,6 @@ pref-mcpAuth = API Key / Authorization
 pref-mcpAuth-help = 云端填 X-API-Key 的值；本地填 Authorization Bearer 或 API_KEY 的值。在此保存后将接管下方的 JSON 配置。
 pref-mcpConfigJson = 高级：完整 MCP JSON（可选）
 pref-mcpConfigJson-help = 可选：粘贴完整的 MCP JSON 配置，优先于上方简单配置；支持云端（X-API-Key）与本地（Authorization Bearer / API_KEY）两种格式，留空则使用上方配置。
-pref-mcpConfigJson-status-fallback = 未粘贴 JSON，当前使用简单配置。
 pref-mcpTest = 验证配置
 pref-previewRender = 渲染预览
 pref-previewSource = 源码
@@ -105,3 +103,14 @@ pref-prompt-name-placeholder = 指令名称，如「论文写作方法拆解」
 pref-prompt-content-placeholder = 告诉 AI 怎么处理这篇论文…可用 { $placeholders } 占位
 pref-prompt-mode-single = 单轮（直接调用模型）
 pref-prompt-mode-agent = Agent（llm-for-zotero 逐步处理）
+
+pref-craft-markdown-preview = Craft 正文预览（Markdown，不含同步尾注）
+
+pref-markdown-directory = Markdown 导出目录（绝对路径）
+
+pref-markdown-nickname = 目录昵称
+pref-markdown-subdirectory = 默认子目录（相对路径）
+pref-markdown-test = 测试写入权限
+pref-markdown-test-ok = 导出目录可写。
+
+pref-markdown-images = 图片目录（相对于 Markdown 文件）

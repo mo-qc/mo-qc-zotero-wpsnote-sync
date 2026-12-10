@@ -254,6 +254,15 @@
             rows="10"
             readonly="readonly"
           ></html:textarea>
+          <html:details>
+            <html:summary data-l10n-id="pref-craft-markdown-preview" />
+            <html:textarea
+              class="zws-textarea zws-preview"
+              id="zotero-prefpane-__addonRef__-craftMarkdownPreview"
+              rows="10"
+              readonly="readonly"
+            />
+          </html:details>
         </html:div>
 
         <html:div class="zws-card">
@@ -705,6 +714,18 @@
       </html:div>
 
       <html:div class="zws-tab-panel" data-panel="export">
+        <html:div class="zws-card">
+          <html:label for="zotero-prefpane-__addonRef__-markdownDirectory" data-l10n-id="pref-markdown-directory"></html:label>
+          <html:input class="zws-input" type="text" id="zotero-prefpane-__addonRef__-markdownDirectory" preference="markdownDirectory"></html:input>
+          <html:label for="zws-markdown-nickname" data-l10n-id="pref-markdown-nickname"></html:label>
+          <html:input class="zws-input" type="text" id="zws-markdown-nickname" preference="markdownNickname"></html:input>
+          <html:label for="zws-markdown-subdirectory" data-l10n-id="pref-markdown-subdirectory"></html:label>
+          <html:input class="zws-input" type="text" id="zws-markdown-subdirectory" preference="markdownSubdirectory"></html:input>
+          <html:label for="zws-markdown-images" data-l10n-id="pref-markdown-images"></html:label>
+          <html:input class="zws-input" type="text" id="zws-markdown-images" preference="markdownImagesDirectory"></html:input>
+          <button id="zws-markdown-test" data-l10n-id="pref-markdown-test" />
+          <html:p id="zws-markdown-test-result" role="status" aria-live="polite"></html:p>
+        </html:div>
         <html:div class="zws-card">
           <html:h3
             class="zws-card-title"

@@ -187,10 +187,6 @@ export function getDefaultAnalysisPrompt(): AnalysisPrompt | null {
   return list.find((prompt) => prompt.isDefault) || list[0] || null;
 }
 
-export function getAnalysisPrompt(id: string): AnalysisPrompt | null {
-  return loadAnalysisPrompts().find((prompt) => prompt.id === id) || null;
-}
-
 function persist(list: AnalysisPrompt[]): AnalysisPrompt[] {
   saveAnalysisPrompts(list);
   // 读回一次：load 会补齐「没人标默认就让第一项当默认」，直接返回 list 会漏掉

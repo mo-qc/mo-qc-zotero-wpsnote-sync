@@ -2,6 +2,7 @@
  * Zotero → WPS/Craft 笔记同步引擎。
  */
 
+import { saveZoteroItem } from "./pko/render/zoteroHtml";
 import { WpsMcpClient, NoteOutline } from "./wpsMcpClient";
 import {
   getSelectedItems,
@@ -934,7 +935,7 @@ export async function writeNoteIdToExtra(
     // 避免自动同步再排一轮全量同步
     const selfSaveMarker = markSelfSave(item.key);
     try {
-      await item.saveTx({ notifierData: selfSaveMarker });
+      await saveZoteroItem(item, { notifierData: selfSaveMarker });
     } catch (e) {
       discardSelfSave(item.key, selfSaveMarker);
       throw e;
@@ -980,7 +981,7 @@ export async function clearNoteIdFromExtra(item: Zotero.Item): Promise<void> {
     item.setField("extra", next);
     const selfSaveMarker = markSelfSave(item.key);
     try {
-      await item.saveTx({ notifierData: selfSaveMarker });
+      await saveZoteroItem(item, { notifierData: selfSaveMarker });
     } catch (e) {
       discardSelfSave(item.key, selfSaveMarker);
       throw e;

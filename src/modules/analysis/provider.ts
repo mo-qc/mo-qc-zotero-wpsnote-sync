@@ -302,15 +302,19 @@ function getAbortControllerCtor(): typeof AbortController | null {
 
 function sleep(ms: number, signal?: AbortSignal): Promise<void> {
   return new Promise((resolve, reject) => {
-    const timer = setTimeout(resolve, ms);
-    signal?.addEventListener(
-      "abort",
-      () => {
-        clearTimeout(timer);
-        reject(new ModelCallError("aborted", "aborted"));
-      },
-      { once: true },
-    );
+    if (signal?.aborted) {
+      reject(new ModelCallError("aborted", "已取消"));
+      return;
+    }
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(new ModelCallError("aborted", "已取消"));
+    };
+    const timer = setTimeout(() => {
+      signal?.removeEventListener?.("abort", onAbort);
+      resolve();
+    }, ms);
+    signal?.addEventListener?.("abort", onAbort, { once: true });
   });
 }
 
@@ -345,7 +349,7 @@ export async function callChatModel(
     const Ctor = getAbortControllerCtor();
     const controller = Ctor ? new Ctor() : null;
     const onAbort = () => controller?.abort();
-    opts.signal?.addEventListener("abort", onAbort, { once: true });
+    opts.signal?.addEventListener?.("abort", onAbort, { once: true });
     const timer = controller
       ? setTimeout(() => controller.abort(), timeoutMs)
       : null;
@@ -433,79 +437,12 @@ export async function callChatModel(
       throw lastError;
     } finally {
       if (timer) clearTimeout(timer);
-      opts.signal?.removeEventListener("abort", onAbort);
+      opts.signal?.removeEventListener?.("abort", onAbort);
     }
   }
   throw lastError instanceof Error
     ? lastError
     : new ModelCallError("unknown", "模型调用失败");
-}
-
-/**
- * 从模型输出里抠出 JSON。
- * 8B 级模型经常带 ```json 围栏、前后解释、尾随逗号，这里逐级降级修复，
- * 仍然失败才返回 null（由调用方按"本块分析失败"处理，不编造内容）。
- */
-export function extractJson(text: string): unknown | null {
-  const raw = String(text || "").trim();
-  if (!raw) return null;
-  const direct = tryParse(raw);
-  if (direct !== undefined) return direct;
-
-  const fenced = raw.match(/```(?:json)?\s*([\s\S]*?)```/i);
-  if (fenced) {
-    const parsed = tryParse(fenced[1].trim());
-    if (parsed !== undefined) return parsed;
-  }
-
-  const start = raw.search(/[[{]/);
-  if (start < 0) return null;
-  const opener = raw[start];
-  const closer = opener === "{" ? "}" : "]";
-  let depth = 0;
-  let inString = false;
-  let escaped = false;
-  for (let i = start; i < raw.length; i += 1) {
-    const ch = raw[i];
-    if (inString) {
-      if (escaped) escaped = false;
-      else if (ch === "\\") escaped = true;
-      else if (ch === '"') inString = false;
-      continue;
-    }
-    if (ch === '"') {
-      inString = true;
-      continue;
-    }
-    if (ch === opener) depth += 1;
-    else if (ch === closer) {
-      depth -= 1;
-      if (depth === 0) {
-        const candidate = raw.slice(start, i + 1);
-        const parsed = tryParse(candidate) ?? tryParse(repairJson(candidate));
-        if (parsed !== undefined) return parsed;
-        break;
-      }
-    }
-  }
-  return null;
-}
-
-function tryParse(text: string): unknown | undefined {
-  try {
-    return JSON.parse(text);
-  } catch {
-    return undefined;
-  }
-}
-
-/** 常见修复：尾随逗号、中文引号、裸换行。 */
-export function repairJson(text: string): string {
-  return String(text || "")
-    .replace(/[“”]/g, '"')
-    .replace(/[‘’]/g, "'")
-    .replace(/,\s*([}\]])/g, "$1")
-    .replace(/}\s*{/g, "},{");
 }
 
 /**

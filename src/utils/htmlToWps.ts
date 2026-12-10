@@ -6,6 +6,7 @@
 import { escapeXml, link } from "./xmlHelpers";
 import { codeBlockXml } from "./markdown";
 import { getMappedEntry, mappingKeyFor } from "../modules/syncMapping";
+import { parseBetterNotesLink } from "../modules/bnBridge";
 
 const KNOWN_ENTITIES = /&(amp|lt|gt|quot|apos|#\d+|#x[0-9a-fA-F]+);/g;
 
@@ -17,18 +18,21 @@ const KNOWN_ENTITIES = /&(amp|lt|gt|quot|apos|#\d+|#x[0-9a-fA-F]+);/g;
 function resolveZoteroNoteLink(
   href: string,
 ): { href: string; text: string } | null {
-  const m = href.match(/^zotero:\/\/note\/u\/([A-Za-z0-9]{8})\/?/i);
-  if (!m) return null;
+  if (!/^zotero:\/\/note\//i.test(href)) return null;
   try {
-    const noteItem = Zotero.Items.getByLibraryAndKey(
-      Zotero.Libraries.userLibraryID,
-      m[1],
-    );
+    const source = new URL(href);
+    const host = parseBetterNotesLink(href);
+    const personal = /^\/u\/([A-Za-z0-9]{8})\/?$/i.exec(source.pathname);
+    const libraryID = host?.libraryID ?? Zotero.Libraries.userLibraryID;
+    const noteKey = host ? host.noteKey : personal?.[1];
+    if (!Number.isSafeInteger(libraryID) || libraryID <= 0 || !noteKey)
+      return null;
+    const noteItem = Zotero.Items.getByLibraryAndKey(libraryID, noteKey);
     if (!noteItem) return null;
     const parent = noteItem.parentItem;
     if (!parent) return null;
     const mapped = getMappedEntry(mappingKeyFor(parent));
-    if (mapped?.noteUrl) {
+    if (mapped?.noteUrl && /^https?:\/\//i.test(mapped.noteUrl)) {
       return {
         href: mapped.noteUrl,
         text: String(parent.getField("title") || "") || mapped.noteUrl,
@@ -38,6 +42,38 @@ function resolveZoteroNoteLink(
   } catch (e) {
     return null;
   }
+}
+
+function renderLink(href: string, text: string): string {
+  if (/^zotero:\/\/note\//i.test(href)) {
+    const target = resolveZoteroNoteLink(href);
+    const label = text || escapeXml(target?.text || "笔记");
+    let location = "";
+    try {
+      const source = new URL(href);
+      const line = source.searchParams.get("line");
+      const section = source.searchParams.get("section");
+      let selection = source.hash.slice(1);
+      try {
+        selection = decodeURIComponent(selection);
+      } catch {
+        // Preserve malformed percent escapes as visible text.
+      }
+      const details = [
+        line !== null && `行 ${line}`,
+        section && `章节 ${section}`,
+        selection && `选区 ${selection}`,
+      ].filter(Boolean);
+      if (details.length) location = `（${escapeXml(details.join(" · "))}）`;
+    } catch {
+      // Keep the visible label when the source URL cannot be parsed.
+    }
+    return target
+      ? link(target.href, decodeEntities(label + location))
+      : `${label}${location}（未映射）`;
+  }
+  if (/^zotero:\/\//i.test(href)) return text;
+  return link(href, text ? decodeEntities(text) : href);
 }
 
 function decodeEntities(text: string): string {
@@ -87,12 +123,7 @@ function convertInline(html: string): string {
       if (tag === "a") {
         const a = aStack.pop();
         if (a) {
-          const resolved = resolveZoteroNoteLink(a.href);
-          if (resolved) out += link(resolved.href, a.text || resolved.text);
-          else if (a.href.startsWith("zotero://"))
-            // Zotero 内部协议在 WPS 不可点，降级为纯文本
-            out += a.text || "";
-          else out += link(a.href, a.text || a.href);
+          out += renderLink(a.href, a.text);
         }
       } else if (aStack.length === 0) {
         if (tag === "strong" || tag === "b") out += "</strong>";
@@ -123,10 +154,7 @@ function convertInline(html: string): string {
 
   while (aStack.length > 0) {
     const a = aStack.pop()!;
-    const resolved = resolveZoteroNoteLink(a.href);
-    if (resolved) out += link(resolved.href, a.text || resolved.text);
-    else if (a.href.startsWith("zotero://")) out += a.text || "";
-    else out += link(a.href, a.text || a.href);
+    out += renderLink(a.href, a.text);
   }
   return out;
 }

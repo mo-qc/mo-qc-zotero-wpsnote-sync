@@ -1,3 +1,4 @@
+import { readAttachmentFingerprint } from "./evidenceFingerprint";
 /**
  * 单篇论文分析执行。
  *
@@ -7,7 +8,12 @@
  * 不负责写笔记：写笔记是 notes.ts 的事，这样分析结果可以先预览再落盘。
  */
 
-import { readPaperBody, type PaperBody } from "./paperBody";
+import {
+  findPdfAttachment,
+  mineruMarkdownPath,
+  readPaperBody,
+  type PaperBody,
+} from "./paperBody";
 import { fillAnalysisPrompt, type AnalysisPrompt } from "./prompts";
 import { getLlmfzModelConfig, type ModelConfig } from "./modelConfig";
 import { callChatModel, providerErrorMessage } from "./provider";
@@ -17,10 +23,30 @@ const SINGLE_MAX_TOKENS = 8000;
 const SINGLE_TIMEOUT_MS = 300_000;
 /** Agent 模式上限：让 Agent 有读图、跑脚本的时间，但不让一次点击变成无限期授权 */
 const AGENT_TIMEOUT_MS = 15 * 60 * 1000;
+class EmptyAgentResult extends Error {}
+const nextConversationKeys = new Map<string, number>();
+const CLOSED_CONVERSATION =
+  "Agent transcript checkpoint was skipped because the conversation is no longer writable.";
 
 export interface AnalysisRunOptions {
   signal?: AbortSignal;
+  skillId?: string;
   onProgress?: (message: string) => void;
+}
+
+export interface AnalysisUsage {
+  inputTokens?: number;
+  outputTokens?: number;
+  contextTokens?: number;
+  contextWindow?: number;
+  percentage?: number;
+  contextWindowIsAuthoritative?: boolean;
+}
+
+export interface AnalysisSources {
+  webPages?: number;
+  figures?: number;
+  artifacts?: number;
 }
 
 export interface AnalysisOutcome {
@@ -31,16 +57,16 @@ export interface AnalysisOutcome {
   error?: string;
   /** 模型回退到非 lastUsed 条目时的模型名 */
   modelFallback?: string;
-}
-
-export function analysisModelConfig(): ModelConfig | null {
-  return getLlmfzModelConfig();
+  quotes?: unknown[];
+  usage?: AnalysisUsage;
+  sources?: AnalysisSources;
 }
 
 function buildUserText(
   prompt: AnalysisPrompt,
   body: PaperBody,
   item: Zotero.Item,
+  includeBody = true,
 ): string {
   const authors = (item.getCreators?.() || [])
     .map((creator: any) => creator.lastName || creator.name || "")
@@ -56,6 +82,7 @@ function buildUserText(
         "",
     ),
   });
+  if (!includeBody) return filled.replace(/\{\{\s*body\s*\}\}/g, "");
   return filled.includes("{{body}}")
     ? filled.replace(/\{\{\s*body\s*\}\}/g, body.text)
     : `${filled}\n\n论文正文：\n${body.text}`;
@@ -91,49 +118,109 @@ async function runSingle(
 }
 
 /** Agent：走 llm-for-zotero 的 runTurn，让它按指令逐步处理。 */
+async function compatibleAgentOverride(
+  api: any,
+): Promise<Record<string, string>> {
+  if (typeof api.getCapabilities !== "function") return {};
+  const config = getLlmfzModelConfig();
+  if (!config || config.usedFallback || !config.model || !config.apiBase)
+    return {};
+  const probe = {
+    conversationKey: 2166136261,
+    mode: "agent",
+    userText: "",
+  };
+  try {
+    const inherited = await api.getCapabilities(probe);
+    if (inherited?.toolCalls !== false) return {};
+    const configured = await api.getCapabilities({
+      ...probe,
+      model: config.model,
+      apiBase: config.apiBase,
+    });
+    if (configured?.toolCalls !== true) return {};
+    return {
+      model: config.model,
+      apiBase: config.apiBase,
+      apiKey: config.apiKey,
+      authMode: config.authMode,
+      providerProtocol: config.providerProtocol,
+    };
+  } catch {
+    return {};
+  }
+}
+
 async function runAgent(
-  config: ModelConfig,
   userText: string,
   item: Zotero.Item,
   options: AnalysisRunOptions,
-): Promise<string> {
+): Promise<{
+  markdown: string;
+  quotes: unknown[];
+  usage?: AnalysisUsage;
+  sources: AnalysisSources;
+}> {
   const api = (Zotero as any).LLMForZotero?.api?.agent;
   if (!api || typeof api.runTurn !== "function") {
     throw new Error(
       "未检测到 llm-for-zotero 的 Agent 接口，无法执行 skill 类指令",
     );
   }
+  const pdf = findPdfAttachment(item);
+  const attachmentFingerprint = pdf && (await readAttachmentFingerprint(pdf));
+  const session = `zws-analysis:${item.libraryID}:${item.id}`;
+  let key = 2166136261;
+  for (const char of session) {
+    key = Math.imul(key ^ char.charCodeAt(0), 16777619);
+  }
+  const compatibilityOverride = await compatibleAgentOverride(api);
   const request = {
-    conversationKey: `wps-analysis-${item.id}`,
+    conversationKey: nextConversationKeys.get(session) ?? key >>> 0,
     mode: "agent",
-    conversationKind: "paper",
-    userText,
-    activeItemId: item.id,
-    item,
-    libraryID: item.libraryID,
-    history: [] as unknown[],
-    model: config.model,
-    apiBase: config.apiBase,
-    apiKey: config.apiKey,
-    authMode: config.authMode,
-    providerProtocol: config.providerProtocol,
-    metadata: { sourceMessageTimestamp: Date.now() },
+    userText: pdf
+      ? `${userText}\n\n请先调用 paper_read，使用 mode: targeted，query 用本次分析指令中需要核实的具体论断，检索当前论文。仅在对应论断后逐字保留工具实际返回的引文标记。工具未返回引文时，省略引文标记并说明证据缺口。只返回 Markdown 草稿，不加外层代码围栏，不调用写入工具。`
+      : userText,
+    ...compatibilityOverride,
+    ...(options.skillId ? { forcedSkillIds: [options.skillId] } : {}),
+    ...(pdf
+      ? {
+          activePaperContext: {
+            libraryID: item.libraryID,
+            itemId: item.id,
+            contextItemId: pdf.id,
+            title: String(item.getField("title") || ""),
+            mineruCacheDir: PathUtils.parent(mineruMarkdownPath(pdf.id)),
+          },
+        }
+      : {}),
   };
 
   const Ctor =
     (Zotero.getMainWindow() as any)?.AbortController ||
     (globalThis as any).AbortController;
   const controller = Ctor ? new Ctor() : null;
+  let timedOut = false;
   const timer = controller
-    ? setTimeout(() => controller.abort(), AGENT_TIMEOUT_MS)
+    ? setTimeout(() => {
+        timedOut = true;
+        controller.abort();
+      }, AGENT_TIMEOUT_MS)
     : null;
-  if (controller && options.signal) {
-    options.signal.addEventListener("abort", () => controller.abort(), {
+  const abort = () => controller?.abort();
+  if (options.signal?.aborted) abort();
+  if (controller && typeof options.signal?.addEventListener === "function") {
+    options.signal.addEventListener("abort", abort, {
       once: true,
     });
   }
 
-  const collected: string[] = [];
+  let collected = "";
+  let finalized = false;
+  let quotes: unknown[] = [];
+  let usage: AnalysisUsage | undefined;
+  const sources: AnalysisSources = {};
+  const artifacts = new Map<string, boolean>();
   let toolCalls = 0;
   try {
     const outcome = await api.runTurn(
@@ -141,9 +228,7 @@ async function runAgent(
       (event: any) => {
         try {
           if (event?.type === "confirmation_required") {
-            // 用户选了 Agent 模式 = 授权它在本篇论文范围内调用工具；
-            // 这里一律放行，否则每一步都要弹确认卡。
-            api.resolveConfirmation?.(event.requestId, true);
+            api.resolveConfirmation?.(event.requestId, false);
             return;
           }
           if (event?.type === "tool_call") {
@@ -151,9 +236,71 @@ async function runAgent(
             options.onProgress?.(`工具调用 ${toolCalls} 次…`);
             return;
           }
-          if (event?.type === "thinking" || event?.type === "text") {
-            const text = String(event?.text || "").trim();
-            if (text) collected.push(text);
+          if (event?.type === "message_delta" && !finalized)
+            collected += String(event.text ?? "");
+          if (event?.type === "message_rollback" && !finalized) {
+            const length = Math.max(0, Math.trunc(Number(event.length) || 0));
+            collected =
+              collected.slice(0, Math.max(0, collected.length - length)) +
+              String(event.text ?? "");
+          }
+          if (event?.type === "usage") {
+            usage ??= {};
+            if (
+              Number.isFinite(event.percentage) &&
+              event.percentage >= 0 &&
+              event.percentage <= 100
+            )
+              usage.percentage = event.percentage;
+            for (const field of [
+              "inputTokens",
+              "outputTokens",
+              "contextTokens",
+              "contextWindow",
+            ] as const) {
+              const value = event[field];
+              if (Number.isSafeInteger(value) && value >= 0)
+                usage[field] = value;
+            }
+            if (typeof event.contextWindowIsAuthoritative === "boolean") {
+              usage.contextWindowIsAuthoritative =
+                event.contextWindowIsAuthoritative;
+            }
+          }
+          if (event?.type === "tool_result" && Array.isArray(event.artifacts)) {
+            for (const artifact of event.artifacts) {
+              const key = artifact?.contentHash || artifact?.storedPath;
+              if (typeof key !== "string" || !key) continue;
+              artifacts.set(
+                key,
+                (artifact.kind === "image" && !!artifact.figureId) ||
+                  artifacts.get(key) === true,
+              );
+            }
+            sources.figures = [...artifacts.values()].filter(Boolean).length;
+            sources.artifacts = artifacts.size;
+          }
+          if (event?.type === "final") {
+            if (Array.isArray(event.webSourceAnchors)) {
+              const urls = new Set<string>();
+              for (const anchor of event.webSourceAnchors) {
+                if (!Array.isArray(anchor?.sources)) continue;
+                for (const source of anchor.sources) {
+                  if (
+                    typeof source?.url === "string" &&
+                    /^https?:\/\//i.test(source.url)
+                  )
+                    urls.add(source.url);
+                }
+              }
+              sources.webPages = urls.size;
+            }
+            if (typeof event.text === "string" && event.text.trim())
+              collected = event.text;
+            quotes = Array.isArray(event.quoteCitations)
+              ? event.quoteCitations
+              : [];
+            finalized = true;
           }
         } catch (error) {
           ztoolkit.log("analysis agent: event handler failed", error);
@@ -161,14 +308,58 @@ async function runAgent(
       },
       controller ? { signal: controller.signal } : {},
     );
-    if (outcome?.text) collected.push(String(outcome.text));
+    if (options.signal?.aborted) throw new Error("Analysis cancelled");
+    if (!collected.trim() && typeof outcome?.text === "string") {
+      collected = outcome.text;
+    }
+    if (
+      !finalized &&
+      typeof outcome?.text === "string" &&
+      collected.trim() === outcome.text.trim() &&
+      Array.isArray(outcome.quoteCitations)
+    ) {
+      quotes = outcome.quoteCitations;
+    }
+  } catch (error) {
+    if (options.signal?.aborted) throw new Error("Analysis cancelled");
+    if (!timedOut) {
+      if ((error as Error)?.message === CLOSED_CONVERSATION) {
+        if (
+          (nextConversationKeys.get(session) ?? key >>> 0) ===
+          request.conversationKey
+        ) {
+          nextConversationKeys.set(
+            session,
+            (request.conversationKey + 1) >>> 0,
+          );
+        }
+        throw new Error("宿主研读会话已关闭，请重试以开启新会话。");
+      }
+      throw error;
+    }
   } finally {
     if (timer) clearTimeout(timer);
+    options.signal?.removeEventListener?.("abort", abort);
+  }
+  if (timedOut) {
+    throw new Error(`Agent 研读超时（${AGENT_TIMEOUT_MS / 60_000} 分钟）`);
   }
 
-  const text = collected.join("\n\n").trim();
-  if (!text) throw new Error("Agent 没有产出可用文本");
-  return text;
+  const text = collected.trim();
+  if (!text) throw new EmptyAgentResult("Agent 没有产出可用文本");
+  if (pdf && attachmentFingerprint) {
+    quotes = quotes.map((entry) => {
+      if (!entry || typeof entry !== "object") return entry;
+      const quote = entry as Record<string, unknown>;
+      if (
+        quote.contextItemId !== pdf.id ||
+        (quote.itemId != null && quote.itemId !== item.id)
+      )
+        return entry;
+      return { ...quote, attachmentFingerprint };
+    });
+  }
+  return { markdown: text, quotes, sources, ...(usage ? { usage } : {}) };
 }
 
 /**
@@ -180,6 +371,51 @@ export async function runAnalysis(
   options: AnalysisRunOptions = {},
 ): Promise<AnalysisOutcome> {
   const startedAt = Date.now();
+  if (options.signal?.aborted) {
+    return {
+      ok: false,
+      markdown: "",
+      body: {
+        kind: "abstract",
+        text: "",
+        pages: 0,
+        attachmentId: null,
+        attachmentName: "",
+      },
+      elapsedMs: 0,
+      error: "Analysis cancelled",
+    };
+  }
+  if (
+    prompt.mode === "agent" &&
+    typeof (Zotero as any).LLMForZotero?.api?.agent?.runTurn === "function"
+  ) {
+    const body: PaperBody = {
+      kind: "agent-context",
+      text: "",
+      pages: 0,
+      attachmentId: null,
+      attachmentName: "",
+    };
+    try {
+      const instruction = buildUserText(prompt, body, item, false);
+      const result = await runAgent(instruction, item, options);
+      return { ok: true, ...result, body, elapsedMs: Date.now() - startedAt };
+    } catch (error: any) {
+      if (!(error instanceof EmptyAgentResult) || options.signal?.aborted) {
+        return {
+          ok: false,
+          markdown: "",
+          body,
+          elapsedMs: Date.now() - startedAt,
+          error: String(error?.message || error),
+        };
+      }
+      options.onProgress?.("Agent 未返回正文，改用单轮分析。");
+    }
+  } else if (prompt.mode === "agent") {
+    options.onProgress?.("Agent 不可用，改用单轮分析。");
+  }
   const config = getLlmfzModelConfig();
   if (!config) {
     return {
@@ -219,13 +455,9 @@ export async function runAnalysis(
 
   const userText = buildUserText(prompt, body, item);
   try {
-    options.onProgress?.(
-      prompt.mode === "agent" ? "交给 Agent 处理…" : "模型分析中…",
-    );
-    const markdown =
-      prompt.mode === "agent"
-        ? await runAgent(config, userText, item, options)
-        : await runSingle(config, userText, options);
+    if (options.signal?.aborted) throw new Error("Analysis cancelled");
+    options.onProgress?.("模型分析中…");
+    const markdown = await runSingle(config, userText, options);
     return {
       ok: true,
       markdown,

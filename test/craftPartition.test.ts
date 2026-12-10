@@ -8,6 +8,7 @@ import { expect } from "chai";
 
 import {
   computeContentHash,
+  partitionFingerprint,
   replaceDocumentContent,
 } from "../src/modules/craftSync";
 
@@ -92,6 +93,13 @@ describe("craft partition (P0)", function () {
         "doc-1",
         "新正文",
         MARKER_ID,
+        false,
+        partitionFingerprint(
+          blocks.slice(
+            0,
+            blocks.findIndex((b) => b.id === MARKER_ID),
+          ),
+        ),
       );
 
       // 只删了 marker 之前的块，用户笔记区与 marker 保留
@@ -106,90 +114,65 @@ describe("craft partition (P0)", function () {
       expect(res.markerBlockId).to.equal(MARKER_ID);
     });
 
-    it("marker id missing → falls back to phrase match", async function () {
-      const blocks: MockBlock[] = [
-        { id: "old-a", markdown: "旧正文" },
-        { id: "marker-2", markdown: "---\n\n**✍️ 以下为我的笔记**（...）" },
-        { id: "user-note", markdown: "手写内容" },
-      ];
-      const client = makeClient(blocks);
-
-      const res = await replaceDocumentContent(
-        client as any,
-        "doc-1",
-        "新正文",
-        "stale-id-not-found",
-      );
-
-      expect(client.calls.deletes).to.deep.equal([["old-a"]]);
-      expect(client.calls.inserts[0].position).to.deep.equal({
-        position: "before",
-        siblingId: "marker-2",
-      });
-      expect(res.markerBlockId).to.equal("marker-2");
-      expect(blocks.map((b) => b.id)).to.deep.equal(["marker-2", "user-note"]);
+    it("rejects stale marker IDs and ambiguous markers without writing", async function () {
+      for (const [ids, expected] of [
+        [[MARKER_ID], "stale-id"],
+        [[MARKER_ID, "impostor"], MARKER_ID],
+      ] as const) {
+        const client = makeClient(
+          ids.map((id) => ({ id, markdown: MARKER_MD })),
+        );
+        const error = await replaceDocumentContent(
+          client as any,
+          "doc-1",
+          "正文",
+          expected,
+        ).catch((e) => e);
+        expect(error.code).to.equal("CRAFT_ANCHOR_REQUIRED");
+        expect(client.calls.inserts).to.be.empty;
+        expect(client.calls.deletes).to.be.empty;
+      }
     });
 
-    it("marker id points to divider (Craft split `---`) → falls back to phrase", async function () {
-      // Craft 把 marker markdown 的 `---` 拆成「分隔线 + 文本」两块，
-      // 历史版本误记分隔线 id；id 命中分隔线时必须落短语兜底
-      const blocks: MockBlock[] = [
-        { id: "old-a", markdown: "旧正文" },
-        { id: "div-1", markdown: "***" },
-        {
-          id: "marker-txt",
-          markdown: "**✍️ 以下为我的笔记**（Zotero 同步不会覆盖此区域）",
-        },
-        { id: "user-note", markdown: "手写内容" },
-      ];
+    it("preserves existing content when no anchor can be verified", async function () {
+      const blocks = [{ id: "old-a", markdown: "老内容" }];
       const client = makeClient(blocks);
+      for (const initialize of [false, true]) {
+        const error = await replaceDocumentContent(
+          client as any,
+          "doc-1",
+          "新正文",
+          undefined,
+          initialize,
+        ).catch((e) => e);
+        expect(error.code).to.equal("CRAFT_ANCHOR_REQUIRED");
+      }
+      expect(client.calls.inserts).to.be.empty;
+      expect(client.calls.deletes).to.be.empty;
+      expect(blocks).to.deep.equal([{ id: "old-a", markdown: "老内容" }]);
+    });
 
-      const res = await replaceDocumentContent(
-        client as any,
-        "doc-1",
-        "新正文",
-        "div-1",
-      );
-
-      // 分隔线与旧正文都在 marker 文本前 → 一并删除
-      expect(client.calls.deletes).to.deep.equal([["old-a", "div-1"]]);
-      expect(client.calls.inserts[0].position).to.deep.equal({
-        position: "before",
-        siblingId: "marker-txt",
-      });
-      expect(res.markerBlockId).to.equal("marker-txt");
-      expect(blocks.map((b) => b.id)).to.deep.equal([
-        "marker-txt",
-        "user-note",
+    it("does not write when ownership is absent or the synchronized region was edited", async function () {
+      const client = makeClient([
+        { id: "old-a", markdown: "用户修改" },
+        { id: MARKER_ID, markdown: MARKER_MD },
       ]);
-    });
-
-    it("no marker (legacy doc): full replace + creates marker at end", async function () {
-      const blocks: MockBlock[] = [
-        { id: "old-a", markdown: "老内容" },
-        { id: "old-b", markdown: "老内容2" },
-      ];
-      const client = makeClient(blocks);
-
-      const res = await replaceDocumentContent(
-        client as any,
-        "doc-1",
-        "新正文",
+      for (const ownership of [
         undefined,
-      );
-
-      // 先插正文（end），再插 marker（end），最后删旧块
-      expect(client.calls.inserts).to.have.length(2);
-      expect(client.calls.inserts[0].markdown).to.equal("新正文");
-      expect(client.calls.inserts[0].position).to.deep.equal({
-        position: "end",
-        pageId: "doc-1",
-      });
-      expect(client.calls.inserts[1].markdown).to.include("以下为我的笔记");
-      expect(client.calls.deletes).to.deep.equal([["old-a", "old-b"]]);
-      expect(res.markerBlockId).to.equal("new-2");
-      // 旧块已删，新块（mock 不自动追加）——断言旧块不在
-      expect(blocks).to.have.length(0);
+        partitionFingerprint([{ id: "old-a", markdown: "原始正文" }]),
+      ]) {
+        const error = await replaceDocumentContent(
+          client as any,
+          "doc-1",
+          "正文",
+          MARKER_ID,
+          false,
+          ownership,
+        ).catch((e) => e);
+        expect(error.code).to.equal("CRAFT_OWNERSHIP_CONFLICT");
+      }
+      expect(client.calls.inserts).to.be.empty;
+      expect(client.calls.deletes).to.be.empty;
     });
 
     it("empty markdown with marker: clears Zotero region only, keeps marker", async function () {
@@ -205,6 +188,13 @@ describe("craft partition (P0)", function () {
         "doc-1",
         "   \n  ",
         MARKER_ID,
+        false,
+        partitionFingerprint(
+          blocks.slice(
+            0,
+            blocks.findIndex((b) => b.id === MARKER_ID),
+          ),
+        ),
       );
 
       expect(client.calls.inserts).to.have.length(0);
@@ -225,6 +215,13 @@ describe("craft partition (P0)", function () {
         "doc-1",
         "新正文",
         MARKER_ID,
+        false,
+        partitionFingerprint(
+          blocks.slice(
+            0,
+            blocks.findIndex((b) => b.id === MARKER_ID),
+          ),
+        ),
       );
 
       expect(client.calls.deletes).to.have.length(0);

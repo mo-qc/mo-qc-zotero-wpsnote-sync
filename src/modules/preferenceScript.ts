@@ -1,7 +1,9 @@
+import { testExportDirectory } from "./exportDirectory";
 import { config } from "../../package.json";
 import { buildNoteTitle, buildNoteXml } from "../utils/xmlBuilder";
 import type { ZoteroItemData } from "../utils/xmlBuilder";
 import {
+  getPref,
   getMcpConfig,
   parseMcpConfigJson,
   getApiKey,
@@ -17,6 +19,7 @@ import {
 import { WpsMcpClient } from "./wpsMcpClient";
 import { CraftClient } from "./craftClient";
 import { restartChangePoller } from "./changePoller";
+import { renderCraftBody } from "../utils/craftLayout";
 import { renderSemanticXml } from "../utils/semanticRender";
 import { extractItemData } from "./zoteroItem";
 import { TEMPLATE_PRESETS } from "../utils/template";
@@ -470,6 +473,37 @@ function bindPrefEvents() {
   const doc = addon.data.prefs?.window.document;
   if (!doc) return;
 
+  const exportTest = doc.getElementById(
+    "zws-markdown-test",
+  ) as XUL.Button | null;
+  const exportStatus = doc.getElementById("zws-markdown-test-result");
+  const exportRoot = doc.getElementById(
+    `zotero-prefpane-${config.addonRef}-markdownDirectory`,
+  ) as HTMLInputElement | null;
+  const exportSubdir = doc.getElementById(
+    "zws-markdown-subdirectory",
+  ) as HTMLInputElement | null;
+  const exportImages = doc.getElementById(
+    "zws-markdown-images",
+  ) as HTMLInputElement | null;
+  exportTest?.addEventListener("command", async () => {
+    if (!exportStatus || !exportRoot || !exportSubdir || !exportImages) return;
+    exportTest.disabled = true;
+    exportStatus.textContent = "";
+    try {
+      await testExportDirectory(
+        exportRoot.value,
+        exportSubdir.value,
+        exportImages.value,
+      );
+      exportStatus.textContent = getString("pref-markdown-test-ok");
+    } catch (error) {
+      exportStatus.textContent = String(error);
+    } finally {
+      exportTest.disabled = false;
+    }
+  });
+
   // 横版 tab 切换：按 data-tab / data-panel 显隐面板
   doc.querySelector(".zws-tab-bar")?.addEventListener("click", (ev: Event) => {
     const btn = (ev.target as Element).closest?.(
@@ -902,6 +936,23 @@ function refreshTemplatePreview() {
     titlePreview.value = getString("pref-preview-title-error", {
       args: { error: e?.message || String(e) },
     });
+  }
+
+  const craftPreview = doc.getElementById(
+    `zotero-prefpane-${config.addonRef}-craftMarkdownPreview`,
+  ) as HTMLTextAreaElement | null;
+  if (craftPreview) {
+    try {
+      craftPreview.value = renderCraftBody(
+        example,
+        bodyInput?.value || "",
+        String(getPref("readingPreset") || "full"),
+      ).markdown;
+    } catch (e: any) {
+      craftPreview.value = getString("pref-preview-body-error", {
+        args: { error: e?.message || String(e) },
+      });
+    }
   }
 
   let xml = "";

@@ -3,7 +3,6 @@ target-craft = Craft 文档
 target-both = WPS 笔记 + Craft 文档
 sync-begin = 正在同步到 { $target }…
 prefs-title = Zotero → WPS/Craft 笔记同步
-prefs-source = 项目源码
 menu-submenu-title = 文献笔记
 menu-sync-to = 生成 / 更新笔记（{ $target }）
 menu-force-sync-to-wpsnote = 强制重建笔记（{ $target }）
@@ -95,7 +94,6 @@ history-th-error = 错误信息
 history-th-actions = 操作
 
 # —— 取回修改（拉取）——
-pull-wps-title = Zotero → WPS 笔记同步
 pull-craft-title = Zotero → Craft 文档同步
 dialog-generic-title = Zotero → WPS/Craft 笔记同步
 pull-wps-begin = 正在从 WPS 拉取 { $n } 篇笔记…
@@ -159,6 +157,8 @@ err-craft-unconfigured = Craft 未配置：请在设置中填写 API Link 与 To
 err-craft-no-doc-id = Craft 创建文档未返回 id
 err-craft-body-pending = 文档已创建，正文写入失败待重试
 err-craft-restored-pending = 回收站文档已重建，正文写入失败待重试
+err-craft-partition-edited = Craft 同步区在上次同步后被修改，已保留原内容。请先核对两端差异。
+err-craft-partition-unverified = 此 Craft 文档没有已验证的同步区记录，已停止写入。请勿通过强制同步覆盖旧文档。
 
 history-btn-retry = 重试
 history-btn-clear-mapping = 清除映射
@@ -167,6 +167,9 @@ menu-analysis-item = AI 分析此论文
 menu-analysis-workbench = AI 分析工作台…
 menu-analysis-group = AI 分析
 analysis-workbench-title = AI 论文分析
+analysis-local-note = 创建本地研读笔记
+analysis-local-note-select-one = 请选择一篇论文创建本地研读笔记。
+analysis-local-note-created = 已创建 Zotero 研读笔记。
 analysis-workbench-help = 勾选要分析的论文，挑一条分析指令，点「开始分析」。正文优先取 llm-for-zotero 的 MinerU Markdown，取不到再退回 PDF 文本；结果写成子笔记并推送 WPS / Craft。
 analysis-workbench-empty = 主窗口里没有选中的论文。先在条目列表里选中若干条，再点「刷新选择」。
 analysis-refresh-selection = 刷新选择
@@ -193,3 +196,20 @@ analysis-body-unknown = 未知来源
 analysis-done = 《{ $title }》分析完成，已写入子笔记
 analysis-failed = 分析失败：{ $error }
 analysis-no-selection = 请先选中要分析的文献条目
+
+error-label-craft-protection = [Craft 写入保护]
+advice-craft-protection = 建议：先在 Craft 中核对原文档。检查网络或强制同步不会解除写入保护。
+
+analysis-preview-title = 预览 Zotero 分析子笔记
+analysis-preview-save = 保存到本地
+analysis-preview-sync = 保存并同步
+analysis-preview-cancel = 取消
+
+menu-export-copy = 导出副本
+menu-export-markdown = 导出 Markdown 副本
+
+analysis-evidence-expired = 证据过期：{ $count } 个来源附件已变更，请重新研读以核对引文。
+analysis-file-option = 同时写入 Markdown 文件笔记（{ $directory }）
+analysis-file-unavailable = 在 Archive 设置有效的 Markdown 目录后可同时写入文件笔记。
+analysis-file-saved = 已写入 Markdown 文件 { $name }
+analysis-file-failed = 子笔记已保存，Markdown 文件写入失败：{ $error }

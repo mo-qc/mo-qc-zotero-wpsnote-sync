@@ -8,7 +8,15 @@ import type {
   ConflictResolution,
 } from "../syncTypes";
 import { escapeHtml } from "./shared";
+function isCraftProtectionError(code?: number | string): boolean {
+  return (
+    code === "CRAFT_ANCHOR_REQUIRED" || code === "CRAFT_OWNERSHIP_CONFLICT"
+  );
+}
+
 export function errorTypeLabel(type?: string, code?: number | string): string {
+  if (isCraftProtectionError(code))
+    return getString("error-label-craft-protection") + " ";
   const prefix =
     {
       network: getString("error-label-network"),
@@ -23,6 +31,7 @@ export function errorActionAdvice(
   type?: string,
   code?: number | string,
 ): string {
+  if (isCraftProtectionError(code)) return getString("advice-craft-protection");
   if (type === "network") {
     return getString("advice-network");
   }

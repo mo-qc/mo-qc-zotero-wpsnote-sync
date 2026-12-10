@@ -17,6 +17,24 @@ import { pollOnce } from "./changePoller";
 import { pullFromWps } from "./ui";
 import { getPref } from "../utils/prefs";
 import { missingToolNames } from "../utils/toolRegistry";
+import { runAnalysis } from "./analysis/runner";
+import { requireHostSkill, skillVersionBinding } from "./analysis/hostSkills";
+import {
+  approveAnalysisWrite,
+  bodyKindLabel,
+  renderCitations,
+  snapshotAnalysisTarget,
+  writeAnalysisNote,
+} from "./analysis/notes";
+import {
+  assertCommit,
+  consumePreview,
+  PREVIEW_TTL_MS,
+  releasePreview,
+  savePreview,
+} from "./analysis/previewStore";
+import { loadAnalysisPrompts } from "./analysis/prompts";
+import { syncItemWithLock } from "./syncEngine";
 
 export interface ToolDef {
   spec: {
@@ -37,6 +55,17 @@ export interface ToolDef {
   ) => { ok: true; value: unknown } | { ok: false; error: string };
   execute: (input: any) => Promise<unknown>;
   needsConfirmation?: boolean;
+  createResultReviewAction?: (
+    input: unknown,
+    result: unknown,
+    context?: unknown,
+  ) => unknown;
+  resolveResultReview?: (
+    input: unknown,
+    result: unknown,
+    resolution: any,
+    context?: unknown,
+  ) => unknown;
 }
 
 function ok<T>(value: T) {
@@ -212,7 +241,284 @@ const pullTool: ToolDef = {
   },
 };
 
-export const TOOL_DEFS: ToolDef[] = [statusTool, pollTool, syncTool, pullTool];
+const analyzeTool: ToolDef = {
+  spec: {
+    name: "wps_analyze_item",
+    description:
+      "Generate an analysis preview for one Zotero item without writing. A separate user review is required before commit.",
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      required: ["libraryID", "itemIds"],
+      properties: {
+        libraryID: { type: "number" },
+        itemIds: {
+          type: "array",
+          items: { type: "number" },
+          minItems: 1,
+          maxItems: 1,
+        },
+        promptId: { type: "string" },
+        skillId: { type: "string" },
+        previewOnly: { type: "boolean" },
+      },
+    },
+    executionClass: "read",
+    workCategory: "generation",
+  },
+  validate: (args) => {
+    const input = (args || {}) as Record<string, unknown>;
+    const ids = input.itemIds;
+    if (
+      !Number.isSafeInteger(input.libraryID) ||
+      !Array.isArray(ids) ||
+      ids.length !== 1 ||
+      !Number.isSafeInteger(ids[0]) ||
+      (input.promptId != null && typeof input.promptId !== "string") ||
+      (input.skillId != null && typeof input.skillId !== "string")
+    ) {
+      return fail("libraryID and one valid itemId are required");
+    }
+    return ok({
+      libraryID: input.libraryID,
+      itemIds: ids,
+      promptId: String(input.promptId || ""),
+      ...(typeof input.skillId === "string" && input.skillId.trim()
+        ? { skillId: input.skillId.trim() }
+        : {}),
+    });
+  },
+  execute: async (input: {
+    libraryID: number;
+    itemIds: number[];
+    promptId: string;
+    skillId?: string;
+  }) => {
+    const item = Zotero.Items.get(input.itemIds[0]);
+    if (
+      !item ||
+      item.deleted ||
+      item.libraryID !== input.libraryID ||
+      !item.isRegularItem()
+    )
+      throw new Error("E010 Zotero item not found or library mismatch");
+    const prompts = loadAnalysisPrompts();
+    const prompt = input.promptId
+      ? prompts.find((entry) => entry.id === input.promptId)
+      : input.skillId
+        ? prompts.find((entry) => entry.mode === "agent" && entry.isDefault) ||
+          prompts.find((entry) => entry.mode === "agent")
+        : prompts.find((entry) => entry.isDefault) || prompts[0];
+    if (!prompt) throw new Error("E011 No analysis prompt is configured");
+    if (input.skillId && prompt.mode !== "agent")
+      throw new Error("E013 技能需要 Agent 分析指令");
+    const skill = input.skillId
+      ? await requireHostSkill(input.skillId)
+      : undefined;
+    const binding = skill ? skillVersionBinding(skill) : undefined;
+    const outcome = await runAnalysis(
+      item,
+      prompt,
+      skill ? { skillId: skill.id } : {},
+    );
+    if (skill) await requireHostSkill(skill.id, binding);
+    if (!outcome.ok) throw new Error(outcome.error || "E012 Analysis failed");
+    const preview = await savePreview({
+      libraryID: item.libraryID,
+      itemIds: [item.id],
+      markdown: outcome.markdown,
+      quotes: outcome.quotes || [],
+      usage: outcome.usage,
+      sources: outcome.sources,
+      ...(skill ? { skillId: skill.id, skillVersion: binding } : {}),
+    });
+    return {
+      previewId: preview.id,
+      itemId: item.id,
+      title: String(item.getField("title") || ""),
+      promptName: prompt.name,
+      evidenceCount: outcome.quotes?.length || 0,
+      characterCount: outcome.markdown.length,
+      bodyKind: bodyKindLabel(outcome.body.kind),
+      elapsedMs: outcome.elapsedMs,
+    };
+  },
+  createResultReviewAction: (_input, result: any) =>
+    result?.previewId
+      ? {
+          toolName: "wps_analyze_item",
+          title: "分析笔记预览",
+          mode: "review",
+          confirmLabel: "批准预览",
+          cancelLabel: "取消",
+          description: `目标 ${String(result.title || "未命名文献")} · 证据 ${Number(result.evidenceCount) || 0} 条 · 预览 ${result.previewId}`,
+          fields: [],
+        }
+      : null,
+  resolveResultReview: (_input, result: any, resolution: any) => {
+    if (resolution?.approved) {
+      return {
+        kind: "deliver",
+        toolMessageContent: {
+          previewId: result.previewId,
+          approvedByUser: true,
+        },
+      };
+    }
+    consumePreview(String(result?.previewId || ""));
+    return { kind: "stop", finalText: "用户取消了本次分析预览。" };
+  },
+};
+
+async function confirmAnalysisCommit(
+  item: Zotero.Item,
+  rendered: string,
+): Promise<"save" | "sync" | null> {
+  const data = {};
+  const dialog = new (ztoolkit as any).Dialog(1, 1)
+    .addCell(0, 0, {
+      tag: "div",
+      namespace: "html",
+      children: [
+        {
+          tag: "p",
+          namespace: "html",
+          properties: { textContent: String(item.getField("title") || "") },
+        },
+        {
+          tag: "pre",
+          namespace: "html",
+          styles: {
+            whiteSpace: "pre-wrap",
+            overflowWrap: "anywhere",
+            overflow: "auto",
+            maxHeight: "min(380px, 65vh)",
+            backgroundColor: "Canvas",
+            color: "CanvasText",
+            border: "1px solid GrayText",
+            padding: "0.75em",
+          },
+          properties: { textContent: rendered, tabIndex: 0 },
+        },
+      ],
+    })
+    .addButton("仅保存子笔记", "save")
+    .addButton("保存并同步", "sync")
+    .addButton("取消", "cancel")
+    .setDialogData(data);
+  dialog.open("确认保存分析笔记", {
+    width: 690,
+    height: 530,
+    centerscreen: true,
+    resizable: true,
+  });
+  await dialog.dialogData.unloadLock.promise;
+  const action = dialog.dialogData._lastButtonId;
+  return action === "save" || action === "sync" ? action : null;
+}
+
+const commitAnalysisTool: ToolDef = {
+  spec: {
+    name: "wps_commit_analysis",
+    description:
+      "Commit a previously reviewed analysis preview. Requires the preview token and explicit local confirmation; tokens are one-use and expire.",
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      required: ["previewId", "approvedByUser"],
+      properties: {
+        previewId: { type: "string" },
+        approvedByUser: { type: "boolean" },
+      },
+    },
+    executionClass: "read",
+    workCategory: "zotero_action",
+  },
+  validate: (args) => {
+    const input = (args || {}) as Record<string, unknown>;
+    if (typeof input.previewId !== "string" || input.approvedByUser !== true)
+      return fail("E020 A reviewed preview and explicit approval are required");
+    return ok({ previewId: input.previewId, approvedByUser: true });
+  },
+  execute: async (input: { previewId: string }) => {
+    const preview = await assertCommit(input.previewId);
+    try {
+      if (preview.itemIds.length !== 1)
+        throw new Error("E021 Only a single-item preview can be committed");
+      const item = Zotero.Items.get(preview.itemIds[0]);
+      if (!item || item.deleted || item.libraryID !== preview.libraryID)
+        throw new Error("E022 Preview target no longer exists");
+      if (preview.skillId)
+        await requireHostSkill(preview.skillId, preview.skillVersion);
+      const snapshot = await snapshotAnalysisTarget(item);
+      const rendered = await renderCitations(
+        item,
+        preview.markdown,
+        preview.quotes,
+        true,
+        preview.usage,
+        preview.sources,
+      );
+      const action = await confirmAnalysisCommit(item, rendered);
+      if (!action) {
+        consumePreview(input.previewId);
+        return { committed: false, cancelled: true };
+      }
+      const approval = approveAnalysisWrite(
+        item,
+        preview.markdown,
+        snapshot,
+        rendered,
+        true,
+      );
+      const written = await writeAnalysisNote(item, preview.markdown, {
+        approval,
+        validateBeforeWrite: async () => {
+          if (preview.skillId)
+            await requireHostSkill(preview.skillId, preview.skillVersion);
+          if (Date.now() - preview.createdAt >= PREVIEW_TTL_MS)
+            throw new Error("E001 预览凭证无效或已过期");
+        },
+        quotes: preview.quotes,
+        usage: preview.usage,
+        sources: preview.sources,
+        promptName: preview.skillId || "Agent 预览",
+        bodyKind: "Agent 生成",
+      });
+      consumePreview(input.previewId);
+      if (action === "save")
+        return { committed: true, noteKey: written.noteKey, synced: false };
+      try {
+        const sync = await syncItemWithLock(item);
+        return {
+          committed: true,
+          noteKey: written.noteKey,
+          synced: Boolean(sync.success),
+          syncError: sync.success ? undefined : sync.error || "Sync failed",
+        };
+      } catch {
+        return {
+          committed: true,
+          noteKey: written.noteKey,
+          synced: false,
+          syncError: "子笔记已保存，同步失败",
+        };
+      }
+    } catch (error) {
+      releasePreview(input.previewId);
+      throw error;
+    }
+  },
+};
+
+export const TOOL_DEFS: ToolDef[] = [
+  statusTool,
+  pollTool,
+  syncTool,
+  pullTool,
+  analyzeTool,
+  commitAnalysisTool,
+];
 
 /** 统一执行入口：MCP tools/call 与 agent 工具共用。 */
 export async function executeTool(
@@ -305,7 +611,17 @@ function registerDefs(api: any, names: readonly string[]): number {
         shouldRequireConfirmation: def.needsConfirmation
           ? () => true
           : undefined,
-        execute: async (input: any) => def.execute(input),
+        ...(def.createResultReviewAction && def.resolveResultReview
+          ? {
+              createResultReviewAction: def.createResultReviewAction,
+              resolveResultReview: def.resolveResultReview,
+            }
+          : {}),
+        execute: async (input: any) => {
+          if (def.needsConfirmation)
+            return fail("Use the plugin UI to approve and perform this write.");
+          return def.execute(input);
+        },
       });
       REGISTERED_NAMES.add(name);
       REGISTER_FAILURES.delete(name);

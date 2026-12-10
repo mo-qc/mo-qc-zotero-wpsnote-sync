@@ -186,6 +186,22 @@ describe("craftClient rate-limit pacing", function () {
       expect(state.calls).to.equal(1);
     });
 
+    it("tolerates duck-typed signals without addEventListener", async function () {
+      // 回归：UI 旧回退信号只有 aborted 字段，曾让 Craft 同步整条链抛
+      // externalSignal.addEventListener is not a function
+      g.fetch = async () =>
+        new Response(JSON.stringify({ items: [] }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      const client = makeCancelClient({
+        timeoutMs: 5000,
+        signal: { aborted: false } as AbortSignal,
+      });
+      const data = await (client as any).request("GET", "/documents");
+      expect(data).to.deep.equal({ items: [] });
+    });
+
     it("makes rate-limit backoff cancellable", async function () {
       g.fetch = async () =>
         new Response("slow down", {

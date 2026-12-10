@@ -1,9 +1,13 @@
 import { getString, initLocale } from "./utils/locale";
 import { createZToolkit } from "./utils/ztoolkit";
+import { preparePaperKnowledge } from "./modules/pko";
+import { createPaperKnowledgeNote } from "./modules/pko/zoteroNote";
+import { pkoStore } from "./modules/pko/store";
 import {
   analyzeItemsQuick,
   openAnalysisWorkbench,
 } from "./modules/analysis/workbench";
+import { exportMarkdown } from "./modules/exportSuite";
 import { loadAnalysisPrompts } from "./modules/analysis/prompts";
 import {
   registerMenus,
@@ -33,6 +37,7 @@ import {
   pollOnce,
 } from "./modules/changePoller";
 import { registerAgentTools, unregisterAgentTools } from "./modules/agentTools";
+import { registerBnEntry, unregisterBnEntry } from "./modules/betterNotesEntry";
 import { registerMcpServer, unregisterMcpServer } from "./modules/mcpServer";
 import { registerPrefsScripts } from "./modules/preferenceScript";
 import { htmlToWpsXml } from "./utils/htmlToWps";
@@ -110,6 +115,9 @@ async function onStartup() {
   (addon.api as any).analyzeItems = (items?: Zotero.Item[]) =>
     analyzeItemsQuick(items || []);
   (addon.api as any).openAnalysisWorkbench = openAnalysisWorkbench;
+  (addon.api as any).preparePaperKnowledge = preparePaperKnowledge;
+  (addon.api as any).createPaperKnowledgeNote = createPaperKnowledgeNote;
+  (addon.api as any).exportMarkdown = exportMarkdown;
   (addon.api as any).searchNotes = (query: string, limit?: number) =>
     getClient().searchNotes(query, limit);
   (addon.api as any).pollOnce = pollOnce;
@@ -135,6 +143,7 @@ async function onStartup() {
 
   // llm-for-zotero Agent 工具注册（对话式同步）+ 本插件 MCP Server（/wpsnote/mcp）
   registerAgentTools();
+  registerBnEntry();
   registerMcpServer();
 
   // 预置分析指令：首次启动落库，之后完全以用户保存的为准
@@ -155,6 +164,7 @@ async function onMainWindowLoad(win: _ZoteroTypes.MainWindow): Promise<void> {
 
   registerStyleSheet(win);
   registerMenus(win);
+  registerBnEntry();
 
   // 启动 WPS 改动轮询提醒（内部防多窗口重复启动）
   startChangePoller();
@@ -178,7 +188,7 @@ async function onShutdown(): Promise<void> {
   // 加超时兜底：文件系统异常时也不能卡住 Zotero 的关闭流程。
   try {
     await Promise.race([
-      flushMappingMirror(),
+      Promise.all([flushMappingMirror(), pkoStore.flush()]),
       new Promise<void>((resolve) => setTimeout(resolve, 3000)),
     ]);
   } catch (e) {
@@ -212,6 +222,7 @@ async function onShutdown(): Promise<void> {
   stopChangePoller();
 
   // 注销 llm-for-zotero 工具与本插件 MCP Server
+  unregisterBnEntry();
   unregisterAgentTools();
   unregisterMcpServer();
 

@@ -1,5 +1,7 @@
 /** 右键 / 工具菜单注册（文献笔记 ▸ 生命周期分组） */
 import { getString } from "../../utils/locale";
+import { hostExportFormats, supportsHostExport } from "../exportSuite";
+import { exportItems, exportMarkdownSelection } from "./markdownExport";
 import { getSyncTargetsLabel } from "../../utils/prefs";
 import { getSelectedItems } from "../zoteroItem";
 import {
@@ -116,9 +118,14 @@ export function analyzeSelection() {
             : getString("analysis-failed", {
                 args: { error: result.errors[0] || "unknown" },
               }),
-          type: result.failed ? "warning" : "success",
+          type: result.errors.length ? "warning" : "success",
         })
         .show();
+      if (result.ok) {
+        for (const error of result.errors) {
+          popup.createLine({ text: error, type: "warning" }).show();
+        }
+      }
     })
     .catch((error) => {
       popup
@@ -239,6 +246,47 @@ export function registerMenus(win: Window) {
       openSyncHistory();
     },
   );
+
+  const exportPopup =
+    appendMenuSubmenu(
+      win,
+      itemPopup,
+      "zws-export-copy",
+      "zws-export-copy-popup",
+      getString("menu-export-copy"),
+      "",
+    ) ?? itemPopup;
+  appendMenuItem(
+    win,
+    exportPopup,
+    "zotero-wpsnote-sync-export-markdown-menuitem",
+    getString("menu-export-markdown"),
+    "",
+    () => void exportMarkdownSelection(),
+  );
+
+  const labels = {
+    docx: "DOCX",
+    mm: "FreeMind (.mm)",
+    tex: "LaTeX (.tex + .bib)",
+  };
+  for (const format of hostExportFormats) {
+    const id = `zws-export-${format}`;
+    appendMenuItem(
+      win,
+      exportPopup,
+      id,
+      labels[format],
+      "",
+      () => void exportItems(getSelectedItems(), format),
+    );
+    win.document
+      .getElementById(exportPopup)
+      ?.addEventListener("popupshowing", () => {
+        const node = win.document.getElementById(id);
+        node?.toggleAttribute("hidden", !supportsHostExport(format));
+      });
+  }
 
   // 文件夹右键：2 项收进同名子菜单
   const collectionPopup =

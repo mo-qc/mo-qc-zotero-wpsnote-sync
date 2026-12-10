@@ -884,3 +884,17 @@ export const TEMPLATE_PRESETS: TemplatePreset[] = [
 <h3>💭 Thought Inspiration</h3>`,
   },
 ];
+
+/** Only exact built-in bodies opt into Craft layouts; keep edited XML custom. */
+export function identifyBuiltInBody(body: string): string | undefined {
+  const normalized = body.replace(/\r\n/g, "\n").trim();
+  if (
+    [DEFAULT_BODY_TEMPLATE_EN, DEFAULT_BODY_TEMPLATE_ZH].some(
+      (template) => template.trim() === normalized,
+    )
+  )
+    return "full";
+  return TEMPLATE_PRESETS.find(
+    (preset) => preset.bodyTemplate.trim() === normalized,
+  )?.id;
+}

@@ -1,7 +1,7 @@
 {
   "name": "zotero-wpsnote-sync",
   "type": "module",
-  "version": "0.2.2",
+  "version": "0.2.31",
   "description": "Sync Zotero items, notes, PDF links and annotations to WPS Notes and Craft via MCP",
   "config": {
     "addonName": "Zotero → WPS/Craft 笔记同步",
@@ -9,7 +9,7 @@
     "addonRef": "zoterowpsnotesync",
     "addonInstance": "ZoteroWPSNoteSync",
     "prefsPrefix": "extensions.zotero.zoterowpsnotesync",
-    "version": "0.2.2"
+    "version": "0.2.31"
   },
   "repository": {
     "type": "git",
@@ -28,7 +28,7 @@
     "lint:fix": "prettier --write . && eslint . --fix",
     "release": "node scripts/bump-version.mjs && zotero-plugin release",
     "test": "zotero-plugin test",
-    "test:unit": "tsx node_modules/mocha/bin/mocha.js test/*.test.ts",
+    "test:unit": "tsx node_modules/mocha/bin/mocha.js \"test/**/*.test.ts\"",
     "test:contract": "node scripts/check-skill-contract.mjs",
     "update-deps": "npm update --save",
     "bump": "node scripts/bump-version.mjs"

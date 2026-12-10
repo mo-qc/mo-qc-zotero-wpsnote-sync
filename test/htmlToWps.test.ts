@@ -1,5 +1,7 @@
 import { htmlToWpsXml } from "../src/utils/htmlToWps";
 import { expect } from "chai";
+import { recordSyncResult, removeMappedNote } from "../src/modules/syncMapping";
+import { installTestGlobals } from "./testGlobals";
 
 describe("htmlToWpsXml", function () {
   it("converts tables with colspan", function () {
@@ -83,5 +85,56 @@ describe("htmlToWpsXml", function () {
     expect(htmlToWpsXml("<pre>plain code</pre>")).to.equal(
       "<codeblock>plain code</codeblock>",
     );
+  });
+
+  it("resolves group note links against the parent library mapping", function () {
+    const parent = { key: "PARENT01", libraryID: 42, getField: () => "Paper" };
+    const globals = installTestGlobals({
+      zotero: {
+        BetterNotes: {
+          api: {
+            convert: {
+              link2params: (href: string) =>
+                href.includes("INVALID0")
+                  ? { libraryID: -1 }
+                  : { libraryID: 42, noteKey: "TESTNOTE" },
+            },
+          },
+        },
+        Items: {
+          getByLibraryAndKey: (libraryID: number, key: string) =>
+            libraryID === 42 && key === "TESTNOTE"
+              ? { parentItem: parent }
+              : null,
+        },
+      },
+    });
+    try {
+      recordSyncResult("42:PARENT01", {
+        success: true,
+        noteId: "group-note",
+        noteUrl: "https://www.kdocs.cn/l/test",
+      });
+      recordSyncResult("1:PARENT01", {
+        success: true,
+        noteId: "personal-note",
+        noteUrl: "https://www.kdocs.cn/l/personal",
+      });
+      const href =
+        "zotero://note/777/TESTNOTE/?line=0&amp;section=Results#A%20%26%20B";
+      const output = htmlToWpsXml(`<p><a href="${href}">Group note</a></p>`);
+      expect(output).to.equal(
+        '<p><a href="https://www.kdocs.cn/l/test">Group note（行 0 · 章节 Results · 选区 A &amp; B）</a></p>',
+      );
+      expect(
+        htmlToWpsXml(
+          '<p><a href="zotero://note/777/INVALID0/">Unavailable</a></p>',
+        ),
+      ).to.equal("<p>Unavailable（未映射）</p>");
+    } finally {
+      removeMappedNote("42:PARENT01");
+      removeMappedNote("1:PARENT01");
+      globals.restore();
+    }
   });
 });

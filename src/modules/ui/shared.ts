@@ -1,17 +1,93 @@
 /** ui 共享小工具：与具体界面无关 */
+import { parseMappingKey } from "../syncMapping";
 import { getPref } from "../../utils/prefs";
 
-export const AbortControllerImpl =
-  (globalThis as any).AbortController ||
-  class {
-    signal: { aborted: boolean };
-    constructor() {
-      this.signal = { aborted: false };
+/**
+ * 最小可用 AbortSignal 回退实现。
+ *
+ * 插件沙箱可能没有全局 AbortController；旧回退只造了 `{aborted}` 假信号，
+ * 下游（CraftClient.request/sleep、分析 provider）会调用
+ * `addEventListener("abort", ...)` → TypeError「externalSignal.addEventListener
+ * is not a function」，Craft 同步整条链被吞掉。这里补齐 EventTarget 语义，
+ * 兼容 `{once:true}` 与已 abort 后注册立即触发。
+ */
+export class FallbackAbortSignal {
+  aborted = false;
+  private listeners = new Map<
+    (this: unknown, ev: unknown) => unknown,
+    { once: boolean }
+  >();
+
+  addEventListener(
+    type: string,
+    listener: ((this: unknown, ev: unknown) => unknown) | null,
+    options?: boolean | { once?: boolean },
+  ): void {
+    if (type !== "abort" || typeof listener !== "function") return;
+    if (this.aborted) {
+      // 与原生一致：已 abort 时新注册的监听器立即收到一次
+      if ((typeof options === "object" && options?.once) !== true) {
+        this.listeners.set(listener, { once: false });
+      }
+      try {
+        listener.call(undefined, { type: "abort", target: this });
+      } catch (e) {
+        if (typeof ztoolkit !== "undefined") {
+          ztoolkit.log("FallbackAbortSignal listener error", e);
+        }
+      }
+      return;
     }
-    abort() {
-      this.signal.aborted = true;
+    this.listeners.set(listener, {
+      once: typeof options === "object" ? Boolean(options?.once) : false,
+    });
+  }
+
+  removeEventListener(
+    type: string,
+    listener: ((this: unknown, ev: unknown) => unknown) | null,
+  ): void {
+    if (type === "abort" && typeof listener === "function") {
+      this.listeners.delete(listener);
     }
-  };
+  }
+
+  /** 由 FallbackAbortController.abort() 调用 */
+  _fire(): void {
+    if (this.aborted) return;
+    this.aborted = true;
+    for (const [listener, opts] of Array.from(this.listeners.entries())) {
+      if (opts.once) this.listeners.delete(listener);
+      try {
+        listener.call(undefined, { type: "abort", target: this });
+      } catch (e) {
+        if (typeof ztoolkit !== "undefined") {
+          ztoolkit.log("FallbackAbortSignal listener error", e);
+        }
+      }
+    }
+  }
+}
+
+export class FallbackAbortController {
+  readonly signal = new FallbackAbortSignal();
+  abort(): void {
+    this.signal._fire();
+  }
+}
+
+/**
+ * 优先使用真实 AbortController：沙箱全局缺失时从 Zotero 主窗口取构造器
+ * （CraftClient 也用同一策略），都没有才用上面的完整回退。
+ */
+export function createAbortController(): AbortController {
+  const g = globalThis as any;
+  const Ctor =
+    (typeof g.AbortController === "function" && g.AbortController) ||
+    g.Zotero?.getMainWindow?.()?.AbortController;
+  if (typeof Ctor === "function") return new Ctor() as AbortController;
+  return new FallbackAbortController() as unknown as AbortController;
+}
 
 export function parseDefaultTags(): string[] {
   const raw = String(getPref("defaultTags") || "");
@@ -78,10 +154,8 @@ export function openUrlSafely(url: string): void {
 
 export function findItemByKey(key: string): Zotero.Item | undefined {
   try {
-    for (const lib of Zotero.Libraries.getAll()) {
-      const item = (Zotero.Items as any).getByLibraryAndKey(lib.libraryID, key);
-      if (item) return item;
-    }
+    const { libraryID, itemKey } = parseMappingKey(key);
+    return Zotero.Items.getByLibraryAndKey(libraryID, itemKey) || undefined;
   } catch (e) {
     ztoolkit.log("findItemByKey failed", key, e);
   }
