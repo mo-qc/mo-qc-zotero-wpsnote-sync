@@ -265,22 +265,45 @@ const controller = createReadingPreviewController({
             getPref("craftPaletteJson"),
           );
           if (!refresh) return;
-          const figureCards = window.document.createElementNS("http://www.w3.org/1999/xhtml", "section");
-          figureCards.setAttribute("aria-label", getString("reading-figure-cards"));
-          const figureHeading = window.document.createElementNS("http://www.w3.org/1999/xhtml", "h3");
+          const figureCards = window.document.createElementNS(
+            "http://www.w3.org/1999/xhtml",
+            "section",
+          );
+          figureCards.setAttribute(
+            "aria-label",
+            getString("reading-figure-cards"),
+          );
+          const figureHeading = window.document.createElementNS(
+            "http://www.w3.org/1999/xhtml",
+            "h3",
+          );
           figureHeading.textContent = getString("reading-figure-cards");
           figureCards.append(figureHeading);
-          const figureBlocks = layout.surfaces.zotero.blocks.filter(({ role }) => role === "figure_caption");
+          const figureBlocks = layout.surfaces.zotero.blocks.filter(
+            ({ role }) => role === "figure_caption",
+          );
           if (!figureBlocks.length) {
-            const empty = window.document.createElementNS("http://www.w3.org/1999/xhtml", "p");
+            const empty = window.document.createElementNS(
+              "http://www.w3.org/1999/xhtml",
+              "p",
+            );
             empty.textContent = getString("reading-figure-cards-empty");
             figureCards.append(empty);
           }
           for (const block of figureBlocks) {
-            const card = window.document.createElementNS("http://www.w3.org/1999/xhtml", "article");
-            const caption = window.document.createElementNS("http://www.w3.org/1999/xhtml", "p");
+            const card = window.document.createElementNS(
+              "http://www.w3.org/1999/xhtml",
+              "article",
+            );
+            const caption = window.document.createElementNS(
+              "http://www.w3.org/1999/xhtml",
+              "p",
+            );
             caption.textContent = block.markdown;
-            const source = window.document.createElementNS("http://www.w3.org/1999/xhtml", "small");
+            const source = window.document.createElementNS(
+              "http://www.w3.org/1999/xhtml",
+              "small",
+            );
             source.textContent = `${block.idempotencyKey} · ${getString("reading-figure-cards-not-uploaded")}`;
             card.append(caption, source);
             figureCards.append(card);

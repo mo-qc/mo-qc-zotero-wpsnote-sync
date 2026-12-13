@@ -21,19 +21,28 @@
           class="zws-tab active"
           data-tab="draft"
           data-l10n-id="pref-tab-draft"
-        ></html:button><html:span data-zws-dirty="draft" hidden="hidden" aria-hidden="true">•</html:span>
+        ></html:button
+        ><html:span data-zws-dirty="draft" hidden="hidden" aria-hidden="true"
+          >•</html:span
+        >
         <html:button
           type="button"
           class="zws-tab"
           data-tab="process"
           data-l10n-id="pref-tab-process"
-        ></html:button><html:span data-zws-dirty="process" hidden="hidden" aria-hidden="true">•</html:span>
+        ></html:button
+        ><html:span data-zws-dirty="process" hidden="hidden" aria-hidden="true"
+          >•</html:span
+        >
         <html:button
           type="button"
           class="zws-tab"
           data-tab="align"
           data-l10n-id="pref-tab-align"
-        ></html:button><html:span data-zws-dirty="align" hidden="hidden" aria-hidden="true">•</html:span>
+        ></html:button
+        ><html:span data-zws-dirty="align" hidden="hidden" aria-hidden="true"
+          >•</html:span
+        >
         <html:button
           type="button"
           class="zws-tab"
@@ -43,8 +52,16 @@
       </html:div>
 
       <html:div class="zws-field">
-        <html:button type="button" id="zws-pref-apply" data-l10n-id="pref-ui-apply" />
-        <html:button type="button" id="zws-pref-discard" data-l10n-id="pref-ui-discard" />
+        <html:button
+          type="button"
+          id="zws-pref-apply"
+          data-l10n-id="pref-ui-apply"
+        />
+        <html:button
+          type="button"
+          id="zws-pref-discard"
+          data-l10n-id="pref-ui-discard"
+        />
         <html:p id="zws-pref-draft-preview" role="status" />
         <html:details>
           <html:summary data-l10n-id="pref-ui-sample-title" />
@@ -52,7 +69,11 @@
         </html:details>
       </html:div>
       <html:div class="zws-tab-panel active" data-panel="draft">
-        <html:button type="button" id="zws-reset-draft-group" data-l10n-id="pref-ui-reset-pko-group" />
+        <html:button
+          type="button"
+          id="zws-reset-draft-group"
+          data-l10n-id="pref-ui-reset-pko-group"
+        />
         <html:details class="zws-card" data-zws-disclosure="draft-capabilities">
           <html:summary data-l10n-id="pref-cap-host-heading" />
           <html:p data-l10n-id="pref-cap-zotero-note" />
@@ -61,18 +82,52 @@
           <html:p id="zws-bn-capability" />
           <html:p id="zws-mineru-capability" role="status" />
           <html:p data-l10n-id="pref-cap-runtime" />
-          <html:p><html:span data-l10n-id="pref-cap-directory-label" /><html:span id="zws-directory-capability" role="status" /></html:p>
-          <html:p><html:span data-l10n-id="pref-cap-wps-label" /><html:span id="zws-wps-capability" role="status" /></html:p>
-          <html:p><html:span data-l10n-id="pref-cap-craft-label" /><html:span id="zws-craft-capability" role="status" /></html:p>
+          <html:p
+            ><html:span data-l10n-id="pref-cap-directory-label" /><html:span
+              id="zws-directory-capability"
+              role="status"
+          /></html:p>
+          <html:p
+            ><html:span data-l10n-id="pref-cap-wps-label" /><html:span
+              id="zws-wps-capability"
+              role="status"
+          /></html:p>
+          <html:p
+            ><html:span data-l10n-id="pref-cap-craft-label" /><html:span
+              id="zws-craft-capability"
+              role="status"
+          /></html:p>
         </html:details>
         <html:div class="zws-field">
-          <html:label for="zws-pkoDraftMode" data-l10n-id="pref-pko-draft-mode" />
-          <html:select id="zws-pkoDraftMode" data-zws-pref="pkoDraftMode" aria-describedby="zws-help-mode" data-l10n-id="pref-setting-help-mode" data-l10n-attrs="title" >
-            <html:option value="enhanced" data-l10n-id="pref-pko-draft-mode-enhanced" />
-            <html:option value="skeleton" data-l10n-id="pref-pko-draft-mode-skeleton" />
-            <html:option value="direct" data-l10n-id="pref-pko-draft-mode-direct" />
+          <html:label
+            for="zws-pkoDraftMode"
+            data-l10n-id="pref-pko-draft-mode"
+          />
+          <html:select
+            id="zws-pkoDraftMode"
+            data-zws-pref="pkoDraftMode"
+            aria-describedby="zws-help-mode"
+            data-l10n-id="pref-setting-help-mode"
+            data-l10n-attrs="title"
+          >
+            <html:option
+              value="enhanced"
+              data-l10n-id="pref-pko-draft-mode-enhanced"
+            />
+            <html:option
+              value="skeleton"
+              data-l10n-id="pref-pko-draft-mode-skeleton"
+            />
+            <html:option
+              value="direct"
+              data-l10n-id="pref-pko-draft-mode-direct"
+            />
           </html:select>
-          <html:small id="zws-help-mode" class="zws-help-text" data-l10n-id="pref-setting-help-mode-text" />
+          <html:small
+            id="zws-help-mode"
+            class="zws-help-text"
+            data-l10n-id="pref-setting-help-mode-text"
+          />
         </html:div>
         <button
           native="true"
@@ -82,16 +137,45 @@
         <html:details class="zws-card" data-zws-disclosure="draft-settings">
           <html:summary data-l10n-id="pref-ui-advanced-controls" />
           <html:div class="zws-field">
-            <html:label for="zws-pkoSectionDefault" data-l10n-id="pref-pko-section-default" />
-            <html:select id="zws-pkoSectionDefault" data-zws-pref="pkoSectionDefault" aria-describedby="zws-help-section" data-l10n-id="pref-setting-help-section" data-l10n-attrs="title" >
-              <html:option value="all" data-l10n-id="pref-pko-section-default-all" />
-              <html:option value="evidence-only" data-l10n-id="pref-pko-section-default-evidence-only" />
+            <html:label
+              for="zws-pkoSectionDefault"
+              data-l10n-id="pref-pko-section-default"
+            />
+            <html:select
+              id="zws-pkoSectionDefault"
+              data-zws-pref="pkoSectionDefault"
+              aria-describedby="zws-help-section"
+              data-l10n-id="pref-setting-help-section"
+              data-l10n-attrs="title"
+            >
+              <html:option
+                value="all"
+                data-l10n-id="pref-pko-section-default-all"
+              />
+              <html:option
+                value="evidence-only"
+                data-l10n-id="pref-pko-section-default-evidence-only"
+              />
             </html:select>
-            <html:small id="zws-help-section" class="zws-help-text" data-l10n-id="pref-setting-help-section-text" />
+            <html:small
+              id="zws-help-section"
+              class="zws-help-text"
+              data-l10n-id="pref-setting-help-section-text"
+            />
           </html:div>
           <html:div class="zws-field">
-            <checkbox native="true" data-zws-pref="showChangeSummary" aria-describedby="zws-help-summary" data-l10n-id="pref-ui-change-summary"  data-l10n-attrs="tooltiptext" />
-            <html:small id="zws-help-summary" class="zws-help-text" data-l10n-id="pref-setting-help-summary-text" />
+            <checkbox
+              native="true"
+              data-zws-pref="showChangeSummary"
+              aria-describedby="zws-help-summary"
+              data-l10n-id="pref-ui-change-summary"
+              data-l10n-attrs="tooltiptext"
+            />
+            <html:small
+              id="zws-help-summary"
+              class="zws-help-text"
+              data-l10n-id="pref-setting-help-summary-text"
+            />
           </html:div>
           <html:div class="zws-card">
             <html:h3
@@ -149,13 +233,19 @@
               <html:button type="button" class="zws-chip" data-preset="full"
                 >富文本全量</html:button
               >
-              <html:button type="button" class="zws-chip" data-preset="annotation"
+              <html:button
+                type="button"
+                class="zws-chip"
+                data-preset="annotation"
                 >批注研读版</html:button
               >
               <html:button type="button" class="zws-chip" data-preset="notes"
                 >读书笔记版</html:button
               >
-              <html:button type="button" class="zws-chip" data-preset="papernote"
+              <html:button
+                type="button"
+                class="zws-chip"
+                data-preset="papernote"
                 >PaperNote 风格</html:button
               >
             </html:div>
@@ -328,7 +418,10 @@
                 native="true"
               >
                 <menupopup>
-                  <menuitem data-l10n-id="pref-readingPreset-full" value="full" />
+                  <menuitem
+                    data-l10n-id="pref-readingPreset-full"
+                    value="full"
+                  />
                   <menuitem
                     data-l10n-id="pref-readingPreset-quick"
                     value="quick"
@@ -393,7 +486,11 @@
       </html:div>
 
       <html:div class="zws-tab-panel" data-panel="process">
-        <html:button type="button" id="zws-reset-process-group" data-l10n-id="pref-ui-reset-pko-group" />
+        <html:button
+          type="button"
+          id="zws-reset-process-group"
+          data-l10n-id="pref-ui-reset-pko-group"
+        />
 
         <html:div class="zws-card">
           <html:h3
@@ -504,7 +601,11 @@
           <html:summary data-l10n-id="pref-ui-advanced-controls" />
           <html:label>
             <html:span data-l10n-id="pref-craft-probe-document"></html:span>
-            <html:input id="zws-craft-probe-document" type="text" autocomplete="off" />
+            <html:input
+              id="zws-craft-probe-document"
+              type="text"
+              autocomplete="off"
+            />
           </html:label>
           <html:div class="zws-card">
             <html:h3
@@ -587,22 +688,71 @@
             </html:div>
           </html:div>
           <html:div class="zws-field">
-            <checkbox native="true" id="zws-wpsLayoutEnabled" data-zws-pref="wpsLayoutEnabled" aria-describedby="zws-help-wps-layout" data-l10n-id="pref-pko-wps-layout-enabled"  data-l10n-attrs="tooltiptext" />
-            <html:small id="zws-help-wps-layout" class="zws-help-text" data-l10n-id="pref-setting-help-wps-layout-text" />
+            <checkbox
+              native="true"
+              id="zws-wpsLayoutEnabled"
+              data-zws-pref="wpsLayoutEnabled"
+              aria-describedby="zws-help-wps-layout"
+              data-l10n-id="pref-pko-wps-layout-enabled"
+              data-l10n-attrs="tooltiptext"
+            />
+            <html:small
+              id="zws-help-wps-layout"
+              class="zws-help-text"
+              data-l10n-id="pref-setting-help-wps-layout-text"
+            />
           </html:div>
           <html:div class="zws-field">
-            <html:label for="zws-craftSubpageThreshold" data-l10n-id="pref-pko-craft-subpage-threshold" />
-            <html:input class="zws-input" type="number" id="zws-craftSubpageThreshold" data-zws-pref="craftSubpageThreshold" aria-describedby="zws-help-subpage" min="50" max="1000"  data-l10n-id="pref-setting-help-subpage" data-l10n-attrs="title" />
-            <html:small id="zws-help-subpage" class="zws-help-text" data-l10n-id="pref-setting-help-subpage-text" />
+            <html:label
+              for="zws-craftSubpageThreshold"
+              data-l10n-id="pref-pko-craft-subpage-threshold"
+            />
+            <html:input
+              class="zws-input"
+              type="number"
+              id="zws-craftSubpageThreshold"
+              data-zws-pref="craftSubpageThreshold"
+              aria-describedby="zws-help-subpage"
+              min="50"
+              max="1000"
+              data-l10n-id="pref-setting-help-subpage"
+              data-l10n-attrs="title"
+            />
+            <html:small
+              id="zws-help-subpage"
+              class="zws-help-text"
+              data-l10n-id="pref-setting-help-subpage-text"
+            />
           </html:div>
           <html:div class="zws-field">
-            <checkbox native="true" id="zws-craftLayoutEnabled" data-zws-pref="craftLayoutEnabled" aria-describedby="zws-help-craft-layout" data-l10n-id="pref-pko-craft-layout-enabled"  data-l10n-attrs="tooltiptext" />
-            <html:small id="zws-help-craft-layout" class="zws-help-text" data-l10n-id="pref-setting-help-craft-layout-text" />
+            <checkbox
+              native="true"
+              id="zws-craftLayoutEnabled"
+              data-zws-pref="craftLayoutEnabled"
+              aria-describedby="zws-help-craft-layout"
+              data-l10n-id="pref-pko-craft-layout-enabled"
+              data-l10n-attrs="tooltiptext"
+            />
+            <html:small
+              id="zws-help-craft-layout"
+              class="zws-help-text"
+              data-l10n-id="pref-setting-help-craft-layout-text"
+            />
           </html:div>
           <html:div class="zws-field">
-            <html:label for="zws-craft-palette" data-l10n-id="pref-craft-palette" />
-            <html:textarea id="zws-craft-palette" rows="3" aria-describedby="zws-craft-palette-help" />
-            <html:small id="zws-craft-palette-help" data-l10n-id="pref-craft-palette-help" />
+            <html:label
+              for="zws-craft-palette"
+              data-l10n-id="pref-craft-palette"
+            />
+            <html:textarea
+              id="zws-craft-palette"
+              rows="3"
+              aria-describedby="zws-craft-palette-help"
+            />
+            <html:small
+              id="zws-craft-palette-help"
+              data-l10n-id="pref-craft-palette-help"
+            />
           </html:div>
           <html:div class="zws-card">
             <html:div class="zws-form-row">
@@ -667,32 +817,108 @@
       </html:div>
 
       <html:div class="zws-tab-panel" data-panel="align">
-        <html:button type="button" id="zws-reset-align-group" data-l10n-id="pref-ui-reset-pko-group" />
+        <html:button
+          type="button"
+          id="zws-reset-align-group"
+          data-l10n-id="pref-ui-reset-pko-group"
+        />
         <html:div class="zws-field">
-          <html:label for="zws-reauthorPollSeconds" data-l10n-id="pref-pko-reauthor-poll-seconds" />
-          <html:input class="zws-input" type="number" id="zws-reauthorPollSeconds" data-zws-pref="reauthorPollSeconds" aria-describedby="zws-help-poll" min="0" max="3600"  data-l10n-id="pref-setting-help-poll" data-l10n-attrs="title" />
-          <html:small id="zws-help-poll" class="zws-help-text" data-l10n-id="pref-setting-help-poll-text" />
+          <html:label
+            for="zws-reauthorPollSeconds"
+            data-l10n-id="pref-pko-reauthor-poll-seconds"
+          />
+          <html:input
+            class="zws-input"
+            type="number"
+            id="zws-reauthorPollSeconds"
+            data-zws-pref="reauthorPollSeconds"
+            aria-describedby="zws-help-poll"
+            min="0"
+            max="3600"
+            data-l10n-id="pref-setting-help-poll"
+            data-l10n-attrs="title"
+          />
+          <html:small
+            id="zws-help-poll"
+            class="zws-help-text"
+            data-l10n-id="pref-setting-help-poll-text"
+          />
         </html:div>
         <html:details class="zws-card" data-zws-disclosure="align-settings">
           <html:summary data-l10n-id="pref-ui-advanced-controls" />
-          <html:details class="zws-card" data-zws-disclosure="align-notifications">
+          <html:details
+            class="zws-card"
+            data-zws-disclosure="align-notifications"
+          >
             <html:summary data-l10n-id="pref-ui-notifications" />
-            <html:button type="button" id="zws-reset-notifications" data-l10n-id="pref-ui-reset-notifications" />
-            <checkbox native="true" data-zws-pref="quietMode" aria-describedby="zws-help-quiet" data-l10n-id="pref-ui-quiet-mode"  data-l10n-attrs="tooltiptext" />
-            <html:small id="zws-help-quiet" class="zws-help-text" data-l10n-id="pref-setting-help-quiet-text" />
+            <html:button
+              type="button"
+              id="zws-reset-notifications"
+              data-l10n-id="pref-ui-reset-notifications"
+            />
+            <checkbox
+              native="true"
+              data-zws-pref="quietMode"
+              aria-describedby="zws-help-quiet"
+              data-l10n-id="pref-ui-quiet-mode"
+              data-l10n-attrs="tooltiptext"
+            />
+            <html:small
+              id="zws-help-quiet"
+              class="zws-help-text"
+              data-l10n-id="pref-setting-help-quiet-text"
+            />
           </html:details>
           <html:div class="zws-field">
-            <html:label for="zws-candidateRetentionDays" data-l10n-id="pref-pko-candidate-retention-days" />
-            <html:input class="zws-input" type="number" id="zws-candidateRetentionDays" data-zws-pref="candidateRetentionDays" aria-describedby="zws-help-retention" min="0"  data-l10n-id="pref-setting-help-retention" data-l10n-attrs="title" />
-            <html:small id="zws-help-retention" class="zws-help-text" data-l10n-id="pref-setting-help-retention-text" />
+            <html:label
+              for="zws-candidateRetentionDays"
+              data-l10n-id="pref-pko-candidate-retention-days"
+            />
+            <html:input
+              class="zws-input"
+              type="number"
+              id="zws-candidateRetentionDays"
+              data-zws-pref="candidateRetentionDays"
+              aria-describedby="zws-help-retention"
+              min="0"
+              data-l10n-id="pref-setting-help-retention"
+              data-l10n-attrs="title"
+            />
+            <html:small
+              id="zws-help-retention"
+              class="zws-help-text"
+              data-l10n-id="pref-setting-help-retention-text"
+            />
           </html:div>
           <html:div class="zws-field">
-            <checkbox native="true" id="zws-finalizeRequiresConfirm" data-zws-pref="finalizeRequiresConfirm" aria-describedby="zws-help-finalize" data-l10n-id="pref-pko-finalize-requires-confirm"  data-l10n-attrs="tooltiptext" />
-            <html:small id="zws-help-finalize" class="zws-help-text" data-l10n-id="pref-setting-help-finalize-text" />
+            <checkbox
+              native="true"
+              id="zws-finalizeRequiresConfirm"
+              data-zws-pref="finalizeRequiresConfirm"
+              aria-describedby="zws-help-finalize"
+              data-l10n-id="pref-pko-finalize-requires-confirm"
+              data-l10n-attrs="tooltiptext"
+            />
+            <html:small
+              id="zws-help-finalize"
+              class="zws-help-text"
+              data-l10n-id="pref-setting-help-finalize-text"
+            />
           </html:div>
           <html:div class="zws-field">
-            <checkbox native="true" id="zws-reauthorAutoAdopt" aria-describedby="zws-help-adopt" disabled="true" data-l10n-id="pref-pko-reauthor-auto-adopt"  data-l10n-attrs="tooltiptext" />
-            <html:small id="zws-help-adopt" class="zws-help-text" data-l10n-id="pref-setting-help-adopt-text" />
+            <checkbox
+              native="true"
+              id="zws-reauthorAutoAdopt"
+              aria-describedby="zws-help-adopt"
+              disabled="true"
+              data-l10n-id="pref-pko-reauthor-auto-adopt"
+              data-l10n-attrs="tooltiptext"
+            />
+            <html:small
+              id="zws-help-adopt"
+              class="zws-help-text"
+              data-l10n-id="pref-setting-help-adopt-text"
+            />
           </html:div>
           <html:div class="zws-card">
             <html:h3
@@ -830,16 +1056,52 @@
         <html:details class="zws-card" data-zws-disclosure="export-settings">
           <html:summary data-l10n-id="pref-ui-advanced-controls" />
           <html:div class="zws-card">
-            <html:label for="zotero-prefpane-__addonRef__-markdownDirectory" data-l10n-id="pref-markdown-directory"></html:label>
-            <html:input class="zws-input" type="text" id="zotero-prefpane-__addonRef__-markdownDirectory" preference="markdownDirectory"></html:input>
-            <html:label for="zws-markdown-nickname" data-l10n-id="pref-markdown-nickname"></html:label>
-            <html:input class="zws-input" type="text" id="zws-markdown-nickname" preference="markdownNickname"></html:input>
-            <html:label for="zws-markdown-subdirectory" data-l10n-id="pref-markdown-subdirectory"></html:label>
-            <html:input class="zws-input" type="text" id="zws-markdown-subdirectory" preference="markdownSubdirectory"></html:input>
-            <html:label for="zws-markdown-images" data-l10n-id="pref-markdown-images"></html:label>
-            <html:input class="zws-input" type="text" id="zws-markdown-images" preference="markdownImagesDirectory"></html:input>
+            <html:label
+              for="zotero-prefpane-__addonRef__-markdownDirectory"
+              data-l10n-id="pref-markdown-directory"
+            ></html:label>
+            <html:input
+              class="zws-input"
+              type="text"
+              id="zotero-prefpane-__addonRef__-markdownDirectory"
+              preference="markdownDirectory"
+            ></html:input>
+            <html:label
+              for="zws-markdown-nickname"
+              data-l10n-id="pref-markdown-nickname"
+            ></html:label>
+            <html:input
+              class="zws-input"
+              type="text"
+              id="zws-markdown-nickname"
+              preference="markdownNickname"
+            ></html:input>
+            <html:label
+              for="zws-markdown-subdirectory"
+              data-l10n-id="pref-markdown-subdirectory"
+            ></html:label>
+            <html:input
+              class="zws-input"
+              type="text"
+              id="zws-markdown-subdirectory"
+              preference="markdownSubdirectory"
+            ></html:input>
+            <html:label
+              for="zws-markdown-images"
+              data-l10n-id="pref-markdown-images"
+            ></html:label>
+            <html:input
+              class="zws-input"
+              type="text"
+              id="zws-markdown-images"
+              preference="markdownImagesDirectory"
+            ></html:input>
             <button id="zws-markdown-test" data-l10n-id="pref-markdown-test" />
-            <html:p id="zws-markdown-test-result" role="status" aria-live="polite"></html:p>
+            <html:p
+              id="zws-markdown-test-result"
+              role="status"
+              aria-live="polite"
+            ></html:p>
           </html:div>
           <html:div class="zws-form-row">
             <html:label

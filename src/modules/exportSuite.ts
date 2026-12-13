@@ -1,4 +1,8 @@
-import { callBetterNotes, getBetterNotesMethod, supportsSafeLatexExport } from "./bnBridge";
+import {
+  callBetterNotes,
+  getBetterNotesMethod,
+  supportsSafeLatexExport,
+} from "./bnBridge";
 import { wpsXmlToCraftMarkdown } from "../utils/craftMarkdown";
 import { resolveExportImagesFolder } from "./exportDirectory";
 import { extractCiteKey, getAttachmentDataUrlAsync } from "./zoteroItem";
@@ -113,15 +117,14 @@ export async function exportMarkdown(
   let keepAssets = false;
   try {
     // The host's YAML option runs its header template, even with skipTemplate.
-    let markdown =
-      note2md
-        ? await note2md(note, stage, {
-            keepNoteLink: true,
-            withYAMLHeader: false,
-            skipTemplate: true,
-            noteContent: html,
-          })
-        : await exportFallbackMarkdown(note, html, stage);
+    let markdown = note2md
+      ? await note2md(note, stage, {
+          keepNoteLink: true,
+          withYAMLHeader: false,
+          skipTemplate: true,
+          noteContent: html,
+        })
+      : await exportFallbackMarkdown(note, html, stage);
     const assets = (await IOUtils.getChildren(stage)).length > 0;
     if (assets) {
       const name = [folder, PathUtils.filename(stage)]
@@ -347,7 +350,12 @@ export async function exportHostCopy(
       for (const note of notes) {
         if (!supportsHostExport("tex"))
           throw new Error("The Better Notes LaTeX export template changed");
-        const [content] = await callBetterNotes("convert.note2latex", note, stage, {});
+        const [content] = await callBetterNotes(
+          "convert.note2latex",
+          note,
+          stage,
+          {},
+        );
         tex.push(content);
       }
       const { content, references } = await exportLatexReferences(
@@ -363,7 +371,8 @@ export async function exportHostCopy(
       publishedDirectory = true;
       return PathUtils.join(destination, name);
     }
-    if (format === "docx") await callBetterNotes("$export.saveDocx", draft, notes[0].id);
+    if (format === "docx")
+      await callBetterNotes("$export.saveDocx", draft, notes[0].id);
     else await callBetterNotes("$export.saveFreeMind", draft, notes[0].id);
     await IOUtils.move(draft, destination, { noOverwrite: true });
     return destination;

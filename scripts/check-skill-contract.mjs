@@ -92,11 +92,17 @@ for (const m of prompts.matchAll(/\{\{\s*([a-zA-Z_]+)\s*\}\}/g)) {
 
 // 7) UI 与偏好注册契约
 if (process.argv.includes("--ui")) {
-  const density = spawnSync("python3", [join(root, "scripts/check-preference-density.py")], {
-    encoding: "utf8",
-  });
+  const density = spawnSync(
+    "python3",
+    [join(root, "scripts/check-preference-density.py")],
+    {
+      encoding: "utf8",
+    },
+  );
   if (density.status !== 0) {
-    errors.push(`settings density: ${density.error?.message || density.stderr || "check failed"}`);
+    errors.push(
+      `settings density: ${density.error?.message || density.stderr || "check failed"}`,
+    );
   }
 
   const prefs = new Set(
@@ -137,11 +143,17 @@ if (process.argv.includes("--ui")) {
     }
   }
   const preferences = read("addon/content/preferences.xhtml");
-  for (const [tag] of preferences.matchAll(/<[^<>]+\bdata-zws-pref="[^"]+"[^<>]*>/g)) {
+  for (const [tag] of preferences.matchAll(
+    /<[^<>]+\bdata-zws-pref="[^"]+"[^<>]*>/g,
+  )) {
     const key = tag.match(/data-zws-pref="([^"]+)"/)[1];
     const helpId = tag.match(/aria-describedby="([a-z0-9-]+)"/)?.[1];
     const tooltip = tag.startsWith("<checkbox") ? "tooltiptext" : "title";
-    if (!helpId || !preferences.includes(`id="${helpId}"`) || !tag.includes(`data-l10n-attrs="${tooltip}"`)) {
+    if (
+      !helpId ||
+      !preferences.includes(`id="${helpId}"`) ||
+      !tag.includes(`data-l10n-attrs="${tooltip}"`)
+    ) {
       errors.push(`missing accessible settings help: ${key}`);
     }
   }
@@ -194,13 +206,19 @@ if (process.argv.includes("--ui")) {
       "first-run onboarding must support skip and a read-only example",
     );
   }
-  const onboardingWrites = [...onboarding.matchAll(/\bsetPref\s*\(\s*(["'][^"']+["'])/g)].map((match) => match[1]);
+  const onboardingWrites = [
+    ...onboarding.matchAll(/\bsetPref\s*\(\s*(["'][^"']+["'])/g),
+  ].map((match) => match[1]);
   if (
     onboardingWrites.length !== 1 ||
     onboardingWrites[0] !== '"onboardingDone"' ||
-    /\b(?:Zotero\.Prefs\.set|writeAnalysisNote|syncItemCraft)\s*\(/.test(onboarding)
+    /\b(?:Zotero\.Prefs\.set|writeAnalysisNote|syncItemCraft)\s*\(/.test(
+      onboarding,
+    )
   ) {
-    errors.push("onboarding must not write notes or preferences other than onboardingDone");
+    errors.push(
+      "onboarding must not write notes or preferences other than onboardingDone",
+    );
   }
   if (
     !prefs.has("quietMode") ||
@@ -374,14 +392,28 @@ checkPkoBoundary("src/modules/pko");
 
 // 14) The boundary has no write transport and the real sync entry uses its result.
 {
-  const probe = read("src/modules/pko/craftProbe.ts") + read("src/modules/pko/craftProbeHelpers.ts");
+  const probe =
+    read("src/modules/pko/craftProbe.ts") +
+    read("src/modules/pko/craftProbeHelpers.ts");
   const client = read("src/modules/craftClient.ts");
-  const transport = client.slice(client.indexOf("async probeGet("), client.indexOf("async connection("));
-  const methods = [...transport.matchAll(/\(\s*"(GET|POST|PUT|PATCH|DELETE)"/g)].map((m) => m[1]);
-  if (methods.join() !== "GET" || /\b(?:POST|PUT|DELETE|PATCH|fetch)\b/.test(probe) ||
+  const transport = client.slice(
+    client.indexOf("async probeGet("),
+    client.indexOf("async connection("),
+  );
+  const methods = [
+    ...transport.matchAll(/\(\s*"(GET|POST|PUT|PATCH|DELETE)"/g),
+  ].map((m) => m[1]);
+  if (
+    methods.join() !== "GET" ||
+    /\b(?:POST|PUT|DELETE|PATCH|fetch)\b/.test(probe) ||
     !read("src/modules/craftSync.ts").includes("!canWriteCraft(capability)") ||
-    !read("src/modules/preferenceScript.ts").includes("await probeCraftBoundary(client, documentId || undefined)")) {
-    errors.push("Craft boundary must be GET-only and connected to settings and sync");
+    !/await probeCraftBoundary\(\s*(?:probeClient|client),\s*documentId \|\| undefined,?\s*\)/.test(
+      read("src/modules/preferenceScript.ts"),
+    )
+  ) {
+    errors.push(
+      "Craft boundary must be GET-only and connected to settings and sync",
+    );
   }
 }
 

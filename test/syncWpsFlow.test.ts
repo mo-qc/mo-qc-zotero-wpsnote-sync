@@ -7,7 +7,10 @@ import {
   remoteSurfaceValidator,
   savePreview,
 } from "../src/modules/analysis/previewStore";
-import { bindRemoteTarget, prepareRemoteLayoutPayload } from "../src/modules/pko/layout/payload";
+import {
+  bindRemoteTarget,
+  prepareRemoteLayoutPayload,
+} from "../src/modules/pko/layout/payload";
 import {
   getAllMappings,
   getMappedEntry,
@@ -253,7 +256,8 @@ describe("syncItem WPS state safety", function () {
           payloadDigest: "tree",
           slots: [],
           remoteLayoutDigests: { wps: body.digest },
-          remoteTargetIds: targetId === undefined ? undefined : { wps: targetId },
+          remoteTargetIds:
+            targetId === undefined ? undefined : { wps: targetId },
         },
       });
       const approved = await assertCommit(preview.id, preview);
@@ -270,7 +274,10 @@ describe("syncItem WPS state safety", function () {
       seedMappedEntry();
       const item = makeItem("ITEMKEY1");
       const grant = await prepareGrant(item, undefined, "OTHER-NOTE");
-      const result = await syncItem(item, { include: NO_CONTENT, remoteReview: grant });
+      const result = await syncItem(item, {
+        include: NO_CONTENT,
+        remoteReview: grant,
+      });
       expect(result.success).to.equal(false);
       expect(String(result.error)).to.include("WPS destination changed");
       expect(calls.createNote).to.equal(undefined);

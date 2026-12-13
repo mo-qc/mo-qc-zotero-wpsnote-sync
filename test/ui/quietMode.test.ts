@@ -48,7 +48,6 @@ describe("Background notification quiet mode", function () {
     ["BetterNotes-workspaceWindow", "bn-workspace"],
     ["zotero:note", "#zotero-note-editor"],
   ]) {
-
     it(`detects a live ${windowType} editor without a main-window selection`, function () {
       const globals = installTestGlobals({
         prefs: { quietMode: true },

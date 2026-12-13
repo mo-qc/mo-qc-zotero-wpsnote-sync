@@ -11,7 +11,9 @@ export async function inspectLiveHostCapabilities(host: HostSurface) {
     const { AddonManager } = ChromeUtils.importESModule(
       "resource://gre/modules/AddonManager.sys.mjs",
     );
-    const llm = await AddonManager.getAddonByID("zotero-llm@github.com.yilewang");
+    const llm = await AddonManager.getAddonByID(
+      "zotero-llm@github.com.yilewang",
+    );
     return inspectHostCapabilities(host, llm?.isActive === true);
   } catch {
     return inspectHostCapabilities(host, false);

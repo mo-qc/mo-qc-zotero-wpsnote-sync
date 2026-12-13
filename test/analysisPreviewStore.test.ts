@@ -259,8 +259,9 @@ describe("analysis/previewStore", function () {
   });
 
   it("does not certify copied or fabricated bodies when binding a target", function () {
-    expect(() => bindRemoteTarget({ surface: "wps", body: "unreviewed" }, "N1"))
-      .to.throw("Remote layout body was not prepared");
+    expect(() =>
+      bindRemoteTarget({ surface: "wps", body: "unreviewed" }, "N1"),
+    ).to.throw("Remote layout body was not prepared");
   });
 
   it("remoteSurfaceValidator re-checks approval and target after consumption", async function () {

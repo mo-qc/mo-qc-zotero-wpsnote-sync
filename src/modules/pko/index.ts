@@ -76,32 +76,39 @@ const persistentPreparation = {
   load: (id: string) => pkoStore.load(id),
   save: async (pko: PaperKnowledgeObject, previous?: PaperKnowledgeObject) => {
     if (!previous) return pkoStore.save(pko);
-    return pkoStore.update(
-      pko.pkoId,
-      (draft) => {
-        if (
-          draft.sourceFingerprint !== previous.sourceFingerprint ||
-          draft.itemId !== previous.itemId ||
-          draft.final?.locked
-        )
-          throw new Error("PKO changed during source refresh; reload before saving");
-        const revision = draft.revision;
-        const durableState = {
-          views: draft.views, candidates: draft.candidates, versions: draft.versions,
-          reauthoringOverrides: draft.reauthoringOverrides, final: draft.final,
-          userZoneBlockIds: draft.userZoneBlockIds,
-        };
-        Object.assign(draft, pko);
-        draft.views = durableState.views;
-        draft.candidates = durableState.candidates;
-        draft.versions = durableState.versions;
-        draft.reauthoringOverrides = durableState.reauthoringOverrides;
-        draft.final = durableState.final;
-        draft.userZoneBlockIds = durableState.userZoneBlockIds;
-        draft.revision = revision;
-      },
-      previous.revision,
-    ).then(() => undefined);
+    return pkoStore
+      .update(
+        pko.pkoId,
+        (draft) => {
+          if (
+            draft.sourceFingerprint !== previous.sourceFingerprint ||
+            draft.itemId !== previous.itemId ||
+            draft.final?.locked
+          )
+            throw new Error(
+              "PKO changed during source refresh; reload before saving",
+            );
+          const revision = draft.revision;
+          const durableState = {
+            views: draft.views,
+            candidates: draft.candidates,
+            versions: draft.versions,
+            reauthoringOverrides: draft.reauthoringOverrides,
+            final: draft.final,
+            userZoneBlockIds: draft.userZoneBlockIds,
+          };
+          Object.assign(draft, pko);
+          draft.views = durableState.views;
+          draft.candidates = durableState.candidates;
+          draft.versions = durableState.versions;
+          draft.reauthoringOverrides = durableState.reauthoringOverrides;
+          draft.final = durableState.final;
+          draft.userZoneBlockIds = durableState.userZoneBlockIds;
+          draft.revision = revision;
+        },
+        previous.revision,
+      )
+      .then(() => undefined);
   },
   fingerprint: fingerprintPaperCache,
   sourceFingerprint: fingerprintAbstractSource,
@@ -224,17 +231,33 @@ export const prepareReadOnlyPaperKnowledge = createPaperKnowledgePreparer({
 });
 
 /** Persist the exact tree released by the approved analysis preview, with current revision checks. */
-export async function initializePersistentPaperKnowledge(pko: PaperKnowledgeObject) {
+export async function initializePersistentPaperKnowledge(
+  pko: PaperKnowledgeObject,
+) {
   return pkoStore.initialize(pko);
 }
 
-export async function persistApprovedComposeTree(id: string, tree: ComposeTree) {
+export async function persistApprovedComposeTree(
+  id: string,
+  tree: ComposeTree,
+) {
   const current = await pkoStore.readOnly(id);
-  if (!current || tree.pkoId !== id) throw new Error("Approved PKO is unavailable");
-  return pkoStore.update(id, (draft) => {
-    if (draft.pkoId !== tree.pkoId || draft.sourceFingerprint !== current.sourceFingerprint)
-      throw new Error("PKO source changed before approved ComposeTree persistence");
-    if (draft.final?.locked) throw new Error("Finalized PKO must be reopened as a new version");
-    draft.composeTree = JSON.parse(JSON.stringify(tree));
-  }, current.revision);
+  if (!current || tree.pkoId !== id)
+    throw new Error("Approved PKO is unavailable");
+  return pkoStore.update(
+    id,
+    (draft) => {
+      if (
+        draft.pkoId !== tree.pkoId ||
+        draft.sourceFingerprint !== current.sourceFingerprint
+      )
+        throw new Error(
+          "PKO source changed before approved ComposeTree persistence",
+        );
+      if (draft.final?.locked)
+        throw new Error("Finalized PKO must be reopened as a new version");
+      draft.composeTree = JSON.parse(JSON.stringify(tree));
+    },
+    current.revision,
+  );
 }

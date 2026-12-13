@@ -225,7 +225,7 @@ export async function syncItemWithLock(
 export function resolveAnalysisCraftTarget(
   item: Zotero.Item,
 ): string | undefined {
-  if (!Boolean(getPref("updateExisting"))) return undefined;
+  if (!getPref("updateExisting")) return undefined;
   const mapped = getCraftMappedEntry(mappingKeyFor(item));
   return (
     mapped?.craftDocId ??
@@ -233,9 +233,13 @@ export function resolveAnalysisCraftTarget(
   );
 }
 
-export function resolveAnalysisWpsTarget(item: Zotero.Item): string | undefined {
-  if (!Boolean(getPref("updateExisting"))) return undefined;
-  return getMappedEntry(mappingKeyFor(item))?.noteId ?? readNoteIdFromExtra(item);
+export function resolveAnalysisWpsTarget(
+  item: Zotero.Item,
+): string | undefined {
+  if (!getPref("updateExisting")) return undefined;
+  return (
+    getMappedEntry(mappingKeyFor(item))?.noteId ?? readNoteIdFromExtra(item)
+  );
 }
 
 export async function captureAnalysisSyncTarget(
@@ -514,14 +518,20 @@ export function mergeSyncResults(
 
 /** Observation only: reachability does not establish whether a write committed. */
 async function observeUnknownTarget(
-  target: "craft" | "wps", id: string | undefined, options?: SyncOptions,
+  target: "craft" | "wps",
+  id: string | undefined,
+  options?: SyncOptions,
 ): Promise<SyncResult["readback"]> {
   if (!id) return "no-target";
   if (options?.signal?.aborted) return "unavailable";
   try {
     if (target === "craft") {
       const cfg = getCraftConfig();
-      const root = await getCraftClient(cfg.link, cfg.token, options?.signal).fetchBlocks(id);
+      const root = await getCraftClient(
+        cfg.link,
+        cfg.token,
+        options?.signal,
+      ).fetchBlocks(id);
       if (root?.id !== id) return "unavailable";
     } else if (!(await getClient(options).readNoteFull(id)).trim()) {
       return "unavailable";
@@ -558,45 +568,64 @@ async function syncItemUnlocked(
         const tree = body.approvedComposeTree as ComposeTree;
         const existing = await pkoStore.readOnly(tree.pkoId);
         if (!existing)
-          throw new Error("Approved PKO has no durable source snapshot; initialize it from the approved preparation before synchronization");
+          throw new Error(
+            "Approved PKO has no durable source snapshot; initialize it from the approved preparation before synchronization",
+          );
         await persistApprovedComposeTree(tree.pkoId, tree);
         const current = await pkoStore.readOnly(tree.pkoId);
-        if (!current || current.itemId !== item.id || current.final?.locked ||
-            current.composeTree?.payloadDigest && current.composeTree.payloadDigest !== tree.payloadDigest)
-          throw new Error("Approved ComposeTree no longer matches the current PKO");
-
+        if (
+          !current ||
+          current.itemId !== item.id ||
+          current.final?.locked ||
+          (current.composeTree?.payloadDigest &&
+            current.composeTree.payloadDigest !== tree.payloadDigest)
+        )
+          throw new Error(
+            "Approved ComposeTree no longer matches the current PKO",
+          );
       }
       // 在消费正文之前取「首写前复核」闭包：writer 紧贴第一个写请求前
       // 再验一次目标与审批，填平许可消费到首写之间的异步变更窗口。
       const validateAtWrite = body
         ? remoteSurfaceValidator(body, target)
         : undefined;
-      const wpsBody = target === "wps" && body ? await readReleasedBody(body, "wps") : undefined;
+      const wpsBody =
+        target === "wps" && body
+          ? await readReleasedBody(body, "wps")
+          : undefined;
       checkCancelled(options?.signal);
       enteredWriter = true;
       const result = await (target === "craft"
         ? syncItemCraft(item, options, body, validateAtWrite)
-        : syncItemWps(
-            item,
-            options,
-            wpsBody,
-            validateAtWrite,
-            body?.targetId,
-          ));
+        : syncItemWps(item, options, wpsBody, validateAtWrite, body?.targetId));
       notify(
         !result.success ? "failed" : result.partialWarning ? "partial" : "done",
       );
       return bodies && !result.success && result.errorType === "network"
-        ? { ...result, outcome: "unknown" as const, readback: await observeUnknownTarget(target, result.noteId ?? body?.targetId, options) }
+        ? {
+            ...result,
+            outcome: "unknown" as const,
+            readback: await observeUnknownTarget(
+              target,
+              result.noteId ?? body?.targetId,
+              options,
+            ),
+          }
         : result;
     } catch (error) {
       notify("failed");
       if (!bodies) throw error;
       return {
-        success: false, itemKey: item.key, title: item.getField("title") as string,
+        success: false,
+        itemKey: item.key,
+        title: item.getField("title") as string,
         error: getString("err-unknown"),
         ...(enteredWriter ? { readback: "unavailable" as const } : {}),
-        outcome: enteredWriter ? "unknown" as const : options?.signal?.aborted ? "not-attempted" as const : "failed" as const,
+        outcome: enteredWriter
+          ? ("unknown" as const)
+          : options?.signal?.aborted
+            ? ("not-attempted" as const)
+            : ("failed" as const),
       };
     }
   };
@@ -606,7 +635,12 @@ async function syncItemUnlocked(
       const results: SyncResult[] = [];
       for (const t of targets) {
         if (bodies && results.some((result) => result.outcome === "unknown")) {
-          results.push({ success: false, itemKey: item.key, title: item.getField("title") as string, outcome: "not-attempted" });
+          results.push({
+            success: false,
+            itemKey: item.key,
+            title: item.getField("title") as string,
+            outcome: "not-attempted",
+          });
         } else {
           results.push(await runTarget(t));
         }
@@ -698,7 +732,10 @@ async function syncItemWps(
       }
     }
 
-    if (approvedTargetId !== undefined && (mapped?.noteId ?? "") !== approvedTargetId)
+    if (
+      approvedTargetId !== undefined &&
+      (mapped?.noteId ?? "") !== approvedTargetId
+    )
       throw new Error("WPS destination changed; review again");
 
     // 校验映射笔记在 WPS 端仍可见（排除回收站）：笔记被删除后

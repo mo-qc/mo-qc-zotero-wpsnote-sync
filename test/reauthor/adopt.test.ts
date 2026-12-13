@@ -86,7 +86,7 @@ async function seedWithCandidate() {
 }
 
 describe("reauthor/adopt · 采纳与新版本语义隔离", function () {
-  it("leaves disk unchanged when candidate review is cancelled", async () => {
+  it("leaves disk unchanged when candidate review is cancelled", async function () {
     const { store, disk } = memoryStore();
     const { pko } = await seedWithCandidate();
     await store.save(pko);
@@ -312,76 +312,76 @@ describe("reauthor/adopt · 采纳与新版本语义隔离", function () {
       /already has an adopted override|invalid|match/i,
     );
   });
-});
 
-describe("restore an approved version as a local draft", () => {
-  it("archives the outgoing tree and preserves live decisions and targets without restoring approval", async () => {
-    const { store } = memoryStore();
-    const { pko } = await seedWithCandidate();
-    pko.composeTree!.slots[0].rendered = "Approved historical text";
-    pko.composeTree!.commitDigest = "old-approval";
-    pko.composeTree!.approvedAt = 123;
-    const version = archiveVersion(pko, "finalized");
-    pko.composeTree!.slots[0].rendered = "Current text";
-    pko.candidates[0].decision = "keep";
-    pko.views.craft = { surface: "craft", target: "current-target" };
-    await store.save(pko);
-    const current = (await store.readOnly(pko.pkoId))!;
-    const restored = await restoreDraftVersion(
-      pko.pkoId,
-      current.revision!,
-      version,
-      store,
-    );
-    expect(restored.composeTree!.slots[0].rendered).to.equal(
-      "Approved historical text",
-    );
-    expect(restored.composeTree!.approvedAt).to.equal(undefined);
-    expect(restored.composeTree!.commitDigest).to.equal(undefined);
-    expect(
-      restored.versions.at(-1)?.snapshot?.composeTree?.slots[0].rendered,
-    ).to.equal("Current text");
-    expect(restored.candidates).to.deep.equal(current.candidates);
-    expect(restored.views).to.deep.equal(current.views);
-  });
-
-  for (const invalid of [
-    "legacy",
-    "wrong source",
-    "protected",
-    "stale revision",
-    "branch",
-  ] as const) {
-    it(`refuses ${invalid} without writing`, async () => {
-      const { store, disk } = memoryStore();
+  describe("restore an approved version as a local draft", function () {
+    it("archives the outgoing tree and preserves live decisions and targets without restoring approval", async function () {
+      const { store } = memoryStore();
       const { pko } = await seedWithCandidate();
-      const version = archiveVersion(
-        pko,
-        invalid === "branch" ? "new-version" : "finalized",
-      );
-      if (invalid === "legacy")
-        delete pko.versions[0].snapshot!.sourceFingerprint;
-      if (invalid === "wrong source") pko.sourceFingerprint = "changed";
-      if (invalid === "protected") {
-        pko.userZoneBlockIds.push(pko.blockOrder[0]);
-        pko.composeTree!.slots[0].rendered = "Handwritten change";
-      }
+      pko.composeTree!.slots[0].rendered = "Approved historical text";
+      pko.composeTree!.commitDigest = "old-approval";
+      pko.composeTree!.approvedAt = 123;
+      const version = archiveVersion(pko, "finalized");
+      pko.composeTree!.slots[0].rendered = "Current text";
+      pko.candidates[0].decision = "keep";
+      pko.views.craft = { surface: "craft", target: "current-target" };
       await store.save(pko);
-      const before = [...disk];
       const current = (await store.readOnly(pko.pkoId))!;
-      let rejected = false;
-      try {
-        await restoreDraftVersion(
-          pko.pkoId,
-          invalid === "stale revision" ? 0 : current.revision!,
-          version,
-          store,
-        );
-      } catch {
-        rejected = true;
-      }
-      expect(rejected).to.equal(true);
-      expect([...disk]).to.deep.equal(before);
+      const restored = await restoreDraftVersion(
+        pko.pkoId,
+        current.revision!,
+        version,
+        store,
+      );
+      expect(restored.composeTree!.slots[0].rendered).to.equal(
+        "Approved historical text",
+      );
+      expect(restored.composeTree!.approvedAt).to.equal(undefined);
+      expect(restored.composeTree!.commitDigest).to.equal(undefined);
+      expect(
+        restored.versions.at(-1)?.snapshot?.composeTree?.slots[0].rendered,
+      ).to.equal("Current text");
+      expect(restored.candidates).to.deep.equal(current.candidates);
+      expect(restored.views).to.deep.equal(current.views);
     });
-  }
+
+    for (const invalid of [
+      "legacy",
+      "wrong source",
+      "protected",
+      "stale revision",
+      "branch",
+    ] as const) {
+      it(`refuses ${invalid} without writing`, async function () {
+        const { store, disk } = memoryStore();
+        const { pko } = await seedWithCandidate();
+        const version = archiveVersion(
+          pko,
+          invalid === "branch" ? "new-version" : "finalized",
+        );
+        if (invalid === "legacy")
+          delete pko.versions[0].snapshot!.sourceFingerprint;
+        if (invalid === "wrong source") pko.sourceFingerprint = "changed";
+        if (invalid === "protected") {
+          pko.userZoneBlockIds.push(pko.blockOrder[0]);
+          pko.composeTree!.slots[0].rendered = "Handwritten change";
+        }
+        await store.save(pko);
+        const before = [...disk];
+        const current = (await store.readOnly(pko.pkoId))!;
+        let rejected = false;
+        try {
+          await restoreDraftVersion(
+            pko.pkoId,
+            invalid === "stale revision" ? 0 : current.revision!,
+            version,
+            store,
+          );
+        } catch {
+          rejected = true;
+        }
+        expect(rejected).to.equal(true);
+        expect([...disk]).to.deep.equal(before);
+      });
+    }
+  });
 });

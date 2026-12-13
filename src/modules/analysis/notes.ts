@@ -301,13 +301,20 @@ export async function renderCitations(
     const fingerprint = (await readAttachmentFingerprint(pdf)) || "";
     sources.set(id, { key: pdf.key, fingerprint });
   }
-  const ledger = new Map<string, { label: string; state: import("../../types/pko").CiteState; href?: string }>();
+  const ledger = new Map<
+    string,
+    { label: string; state: import("../../types/pko").CiteState; href?: string }
+  >();
   const rendered = markdown.replace(citationPattern, (_, ids: string) =>
     ids
       .split(",")
       .map((id) => {
         const safeId = /^Q_[\w-]+$/.test(id.trim()) ? id.trim() : "未知引用";
-        const record = (label: string, state: import("../../types/pko").CiteState, href?: string) => {
+        const record = (
+          label: string,
+          state: import("../../types/pko").CiteState,
+          href?: string,
+        ) => {
           ledger.set(safeId, { label, state, href });
           return label;
         };
@@ -351,7 +358,8 @@ export async function renderCitations(
           /^[A-Z0-9]{8}$/.test(pdf.key)
         ) {
           return record(
-            `[第 ${page} 页](zotero://open-pdf/library/items/${pdf.key}?page=${page})`, "verified",
+            `[第 ${page} 页](zotero://open-pdf/library/items/${pdf.key}?page=${page})`,
+            "verified",
             `zotero://open-pdf/library/items/${pdf.key}?page=${page}`,
           );
         }
@@ -361,8 +369,13 @@ export async function renderCitations(
             ? q.pageHintLabel.trim()
             : "";
         if (label || page)
-          return record(`第 ${label || page} 页 [页码定位不可用]`,
-            q.anchorMatch === "passage" || q.sourceMatchSource === "context-text" ? "passage" : "conservative");
+          return record(
+            `第 ${label || page} 页 [页码定位不可用]`,
+            q.anchorMatch === "passage" ||
+              q.sourceMatchSource === "context-text"
+              ? "passage"
+              : "conservative",
+          );
         if (
           q.anchorMatch === "passage" ||
           q.sourceMatchSource === "context-text"
@@ -374,8 +387,11 @@ export async function renderCitations(
   );
   if (!includeLedger) return rendered;
   const entries = [...ledger];
-  const expired = entries.filter(([, { label }]) => label === "[证据过期]").length;
-  const verified = entries.filter(([, { state }]) => state === "verified",
+  const expired = entries.filter(
+    ([, { label }]) => label === "[证据过期]",
+  ).length;
+  const verified = entries.filter(
+    ([, { state }]) => state === "verified",
   ).length;
   const input = usage?.inputTokens ?? "未报告";
   const output = usage?.outputTokens ?? "未报告";
@@ -384,8 +400,10 @@ export async function renderCitations(
     usage?.contextWindow && usage.percentage !== undefined
       ? `${usage.percentage}%（${usage.contextWindowIsAuthoritative === true ? "服务商报告" : "宿主报告"}）`
       : "未报告";
-  const bullets = entries.map(([id, { label, state, href }]) =>
-    `- ${href ? `[${id}](${href})` : id} · ${state} · ${label}`);
+  const bullets = entries.map(
+    ([id, { label, state, href }]) =>
+      `- ${href ? `[${id}](${href})` : id} · ${state} · ${label}`,
+  );
   return [
     rendered,
     "## 证据台账",

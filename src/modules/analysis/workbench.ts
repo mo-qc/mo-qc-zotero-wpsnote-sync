@@ -1095,9 +1095,10 @@ async function approveAnalysis(
   const assertReviewedTargets = (only?: "craft" | "wps") => {
     for (const { surface, targetId } of remote) {
       if (only && only !== surface) continue;
-      const current = surface === "craft"
-        ? resolveAnalysisCraftTarget(item)
-        : resolveAnalysisWpsTarget(item);
+      const current =
+        surface === "craft"
+          ? resolveAnalysisCraftTarget(item)
+          : resolveAnalysisWpsTarget(item);
       if ((current ?? "") !== (targetId ?? ""))
         throw new Error("Remote sync destination changed; review again");
     }
@@ -1322,9 +1323,10 @@ async function prepareDistributionReview(
   const remote = await Promise.all(
     getSyncTargets().map(async (target) => {
       const body = await prepareRemoteLayoutPayload(plan, target);
-      const id = target === "craft"
-        ? resolveAnalysisCraftTarget(args[0])
-        : resolveAnalysisWpsTarget(args[0]);
+      const id =
+        target === "craft"
+          ? resolveAnalysisCraftTarget(args[0])
+          : resolveAnalysisWpsTarget(args[0]);
       return bindRemoteTarget(body, id ?? "");
     }),
   );

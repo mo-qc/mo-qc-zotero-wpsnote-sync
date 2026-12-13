@@ -96,7 +96,9 @@ export async function collectLayoutAnnotations(
           const metadata = [
             block.pageLabel?.trim() ? `第 ${block.pageLabel.trim()} 页` : "",
             block.annotationType?.trim() ?? "",
-            ...(block.annotationTags ?? []).map((tag) => tag.trim()).filter(Boolean),
+            ...(block.annotationTags ?? [])
+              .map((tag) => tag.trim())
+              .filter(Boolean),
           ].filter(Boolean);
           if (metadata.length) parts.push(`📄 ${metadata.join(" · ")}`);
           return parts.filter(Boolean).join("\n");

@@ -23,7 +23,6 @@ const phases = Object.keys(expected) as UiState[];
 
 describe("§15.2 transition matrix", function () {
   for (const phase of phases) {
-
     it(`enforces all destinations from ${phase}, including after abort`, function () {
       for (const to of phases) {
         const operation = { phase, controller: new AbortController() };

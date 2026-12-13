@@ -80,8 +80,17 @@ export function authorizeRemoteReview(
   targetIds?: Partial<Record<RemoteReviewBody["surface"], string>>,
   composeTree?: ComposeTree,
 ): object {
-  if (approved.finalization) throw new Error("Finalization requires a dedicated approval");
-  return issueRemoteReview(approved, item, bodies, validateTarget, targetIds, composeTree, false);
+  if (approved.finalization)
+    throw new Error("Finalization requires a dedicated approval");
+  return issueRemoteReview(
+    approved,
+    item,
+    bodies,
+    validateTarget,
+    targetIds,
+    composeTree,
+    false,
+  );
 }
 
 export function authorizeFinalizedRemoteReview(
@@ -91,15 +100,24 @@ export function authorizeFinalizedRemoteReview(
   validateTarget: (surface?: RemoteReviewBody["surface"]) => Promise<void>,
   composeTree: ComposeTree,
 ): object {
-  return issueRemoteReview(approved, item, bodies, validateTarget,
-    approved.compose?.remoteTargetIds, composeTree, true);
+  return issueRemoteReview(
+    approved,
+    item,
+    bodies,
+    validateTarget,
+    approved.compose?.remoteTargetIds,
+    composeTree,
+    true,
+  );
 }
 
 function issueRemoteReview(
   approved: AnalysisPreview,
   item: Zotero.Item,
   bodies: readonly RemoteReviewBody[],
-  validateTarget: ((surface?: RemoteReviewBody["surface"]) => Promise<void>) | undefined,
+  validateTarget:
+    | ((surface?: RemoteReviewBody["surface"]) => Promise<void>)
+    | undefined,
   targetIds: ComposePreviewBinding["remoteTargetIds"],
   composeTree: ComposeTree | undefined,
   finalized: boolean,
@@ -125,7 +143,9 @@ function issueRemoteReview(
       );
   if (
     !stored ||
-    (finalized ? stored.finalization?.distribution !== "remote" : Boolean(stored.finalization)) ||
+    (finalized
+      ? stored.finalization?.distribution !== "remote"
+      : Boolean(stored.finalization)) ||
     committing.get(stored.id) !== approved ||
     Date.now() >= stored.createdAt + TTL_MS ||
     stored.libraryID !== item.libraryID ||
@@ -133,19 +153,24 @@ function issueRemoteReview(
     stored.itemIds[0] !== item.id ||
     !digests ||
     !treeMatchesApproval ||
-    (finalized && (!composeTree || !validateTarget ||
-      bodies.some((body) => body.surface === stored.finalization?.surface ||
-        body.targetId === undefined ||
-        body.binding?.pkoId !== composeTree.pkoId ||
-        body.binding.composeDigest !== composeTree.payloadDigest))) ||
+    (finalized &&
+      (!composeTree ||
+        !validateTarget ||
+        bodies.some(
+          (body) =>
+            body.surface === stored.finalization?.surface ||
+            body.targetId === undefined ||
+            body.binding?.pkoId !== composeTree.pkoId ||
+            body.binding.composeDigest !== composeTree.payloadDigest,
+        ))) ||
     !bodies.length ||
     bodies.length !== Object.keys(digests).length ||
     new Set(bodies.map((b) => b.surface)).size !== bodies.length ||
     bodies.some(
       (b) =>
-        ((stored.compose?.remoteTargetIds?.[b.surface] ?? "") !==
+        (stored.compose?.remoteTargetIds?.[b.surface] ?? "") !==
           (targetIds?.[b.surface] ?? "") ||
-          (b.targetId ?? "") !== (targetIds?.[b.surface] ?? "")) ||
+        (b.targetId ?? "") !== (targetIds?.[b.surface] ?? "") ||
         !isPreparedRemoteBody(b) ||
         !b.body.trim() ||
         !b.binding?.pkoId ||
@@ -242,7 +267,11 @@ export async function takeRemoteReview(
   grant: object,
   item: Zotero.Item,
   targets: readonly string[],
-): Promise<Array<RemoteReviewBody & { approvedComposeTree?: ComposeTree; finalized: boolean }>> {
+): Promise<
+  Array<
+    RemoteReviewBody & { approvedComposeTree?: ComposeTree; finalized: boolean }
+  >
+> {
   const review = remoteGrants.get(grant);
   remoteGrants.delete(grant);
   if (

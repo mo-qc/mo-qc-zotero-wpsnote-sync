@@ -4,8 +4,8 @@ import {
   parseBetterNotesLink,
 } from "../src/modules/bnBridge";
 
-describe("Better Notes method isolation", () => {
-  it("keeps independent methods when one namespace fails and rejects malformed link results", () => {
+describe("Better Notes method isolation", function () {
+  it("keeps independent methods when one namespace fails and rejects malformed link results", function () {
     const g = globalThis as any;
     const previous = g.Zotero;
     try {

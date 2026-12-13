@@ -20,8 +20,16 @@ import { finalizeApprovedDraft } from "./finalize";
 const active = new Map<string, { window?: Window }>();
 import { finalizePaper, finalPreviewText } from "../pko/final";
 import { layout } from "../pko/layout";
-import { bindRemoteTarget, prepareRemoteLayoutPayload } from "../pko/layout/payload";
-import { captureAnalysisSyncTarget, resolveAnalysisCraftTarget, resolveAnalysisWpsTarget, syncItemWithLock } from "../syncEngine";
+import {
+  bindRemoteTarget,
+  prepareRemoteLayoutPayload,
+} from "../pko/layout/payload";
+import {
+  captureAnalysisSyncTarget,
+  resolveAnalysisCraftTarget,
+  resolveAnalysisWpsTarget,
+  syncItemWithLock,
+} from "../syncEngine";
 import { getSyncTargets } from "../../utils/prefs";
 let registry = new UiOperationRegistry();
 type DialogData = {
@@ -209,102 +217,199 @@ export async function openCandidateWindow(item: Zotero.Item) {
       const distribute = window.document.createElement("button");
       distribute.textContent = getString("candidate-final-distribute");
       const confirmation = window.document.createElement("div");
-      distribute.addEventListener("click", bindUiAction("finalize", async () => {
-        if (applying || !previewId || !preview.open || operation.signal.aborted) return;
-        applying = true;
-        confirmation.replaceChildren();
-        const current = generation;
-        try {
-          const targets = getSyncTargets();
-          const resolve = (surface: "craft" | "wps") => (surface === "craft"
-            ? resolveAnalysisCraftTarget(item) : resolveAnalysisWpsTarget(item)) ?? "";
-          const ids = targets.map(resolve);
-          const validate = await captureAnalysisSyncTarget(item, operation.signal);
-          const assertTargets = (only?: "craft" | "wps") => {
-            if (JSON.stringify(getSyncTargets()) !== JSON.stringify(targets) ||
-                targets.some((surface, index) => (!only || only === surface) && resolve(surface) !== ids[index]))
-              throw new Error("Finalization destination changed");
-          };
-          const validateTarget = async (only?: "craft" | "wps") => {
-            assertTargets(only);
-            await validate(only);
-            assertTargets(only);
-          };
-          const plan = layout(tree, pko);
-          const bodies = await Promise.all(targets.map(async (surface, index) =>
-            bindRemoteTarget(await prepareRemoteLayoutPayload(plan, surface), ids[index])));
-          await validateTarget();
-          if (current !== generation || !preview.open || operation.signal.aborted) return;
-          const metadata = window.document.createElement("p");
-          metadata.textContent = `${getString("candidate-final-history-retained")} · Zotero / manual · ${tree.payloadDigest}`;
-          confirmation.append(metadata);
-          const renderedBodies: HTMLPreElement[] = [];
-          for (const payload of bodies) {
-            const label = window.document.createElement("p");
-            label.textContent = `${payload.surface} · ${payload.targetId || getString("candidate-final-new-target")}`;
-            const rendered = window.document.createElement("pre");
-            rendered.style.whiteSpace = "pre-wrap";
-            rendered.textContent = payload.body;
-            renderedBodies.push(rendered);
-            confirmation.append(label, rendered);
-          }
-          const confirm = window.document.createElement("button");
-          confirm.textContent = getString("candidate-final-confirm-distribute");
-          confirmation.append(confirm);
-          confirm.addEventListener("click", bindUiAction("finalize", async () => {
-            if (applying || current !== generation || !preview.open || operation.signal.aborted || !confirm.isConnected ||
-                !renderedBodies.every((node, index) => node.isConnected && node.textContent === bodies[index].body)) return;
-            applying = true;
-            confirm.disabled = true;
-            try {
-              const approval = await savePreview({
-                libraryID: item.libraryID, itemIds: [item.id], markdown,
-                quotes: tree.quoteCitations ?? [],
-                finalization: { surface: "zotero", origin: "manual", revision: reviewedRevision, distribution: "remote" },
-                compose: {
-                  pkoId: id, payloadDigest: tree.payloadDigest,
-                  slots: tree.slots.map(({ slotId, blockIds, digest }) => ({ slotId, blockIds, digest })),
-                  remoteLayoutDigests: Object.fromEntries(bodies.map(({ surface, digest }) => [surface, digest])),
-                  remoteTargetIds: Object.fromEntries(bodies.map(({ surface, targetId }) => [surface, targetId])),
-                },
-              });
-              try {
-                if (current !== generation || !preview.open || operation.signal.aborted) return;
-                let lines: string[] = [];
-                await finalizePaper(id, reviewedRevision, approval.id, "zotero", "manual", pkoStore, operation.signal, {
-                  item, bodies, tree, validateTarget,
-                  sync: async (grant) => {
-                    try {
-                      const result = await syncItemWithLock(item, { remoteReview: grant, signal: operation.signal });
-                      lines = (result.targetResults ?? []).map(({ target, outcome, partial, success }) =>
-                        `${target}: ${getString(partial ? "candidate-final-result-partial" : `candidate-final-result-${outcome ?? (success ? "success" : "failed")}`)}`);
-                    } catch {
-                      // Without a structured result we cannot prove what was written.
-                      lines = targets.map((target) =>
-                        `${target}: ${getString("candidate-final-result-unknown")}`);
-                    }
-                  },
-                });
-                finalized = true;
-                status.textContent = [getString("candidate-final-local-locked"), ...(lines.length ? lines : targets.map(
-                  (target) => `${target}: ${getString("candidate-final-result-not-attempted")}`))].join(" · ");
-                revoke();
-                distribute.disabled = true;
-              } finally {
-                consumePreview(approval.id);
-              }
-            } catch {
-              status.textContent = getString("candidate-final-failed");
-            } finally {
-              applying = false;
+      distribute.addEventListener(
+        "click",
+        bindUiAction("finalize", async () => {
+          if (
+            applying ||
+            !previewId ||
+            !preview.open ||
+            operation.signal.aborted
+          )
+            return;
+          applying = true;
+          confirmation.replaceChildren();
+          const current = generation;
+          try {
+            const targets = getSyncTargets();
+            const resolve = (surface: "craft" | "wps") =>
+              (surface === "craft"
+                ? resolveAnalysisCraftTarget(item)
+                : resolveAnalysisWpsTarget(item)) ?? "";
+            const ids = targets.map(resolve);
+            const validate = await captureAnalysisSyncTarget(
+              item,
+              operation.signal,
+            );
+            const assertTargets = (only?: "craft" | "wps") => {
+              if (
+                JSON.stringify(getSyncTargets()) !== JSON.stringify(targets) ||
+                targets.some(
+                  (surface, index) =>
+                    (!only || only === surface) &&
+                    resolve(surface) !== ids[index],
+                )
+              )
+                throw new Error("Finalization destination changed");
+            };
+            const validateTarget = async (only?: "craft" | "wps") => {
+              assertTargets(only);
+              await validate(only);
+              assertTargets(only);
+            };
+            const plan = layout(tree, pko);
+            const bodies = await Promise.all(
+              targets.map(async (surface, index) =>
+                bindRemoteTarget(
+                  await prepareRemoteLayoutPayload(plan, surface),
+                  ids[index],
+                ),
+              ),
+            );
+            await validateTarget();
+            if (
+              current !== generation ||
+              !preview.open ||
+              operation.signal.aborted
+            )
+              return;
+            const metadata = window.document.createElement("p");
+            metadata.textContent = `${getString("candidate-final-history-retained")} · Zotero / manual · ${tree.payloadDigest}`;
+            confirmation.append(metadata);
+            const renderedBodies: HTMLPreElement[] = [];
+            for (const payload of bodies) {
+              const label = window.document.createElement("p");
+              label.textContent = `${payload.surface} · ${payload.targetId || getString("candidate-final-new-target")}`;
+              const rendered = window.document.createElement("pre");
+              rendered.style.whiteSpace = "pre-wrap";
+              rendered.textContent = payload.body;
+              renderedBodies.push(rendered);
+              confirmation.append(label, rendered);
             }
-          }));
-        } catch {
-          status.textContent = getString("candidate-final-failed");
-        } finally {
-          applying = false;
-        }
-      }));
+            const confirm = window.document.createElement("button");
+            confirm.textContent = getString(
+              "candidate-final-confirm-distribute",
+            );
+            confirmation.append(confirm);
+            confirm.addEventListener(
+              "click",
+              bindUiAction("finalize", async () => {
+                if (
+                  applying ||
+                  current !== generation ||
+                  !preview.open ||
+                  operation.signal.aborted ||
+                  !confirm.isConnected ||
+                  !renderedBodies.every(
+                    (node, index) =>
+                      node.isConnected &&
+                      node.textContent === bodies[index].body,
+                  )
+                )
+                  return;
+                applying = true;
+                confirm.disabled = true;
+                try {
+                  const approval = await savePreview({
+                    libraryID: item.libraryID,
+                    itemIds: [item.id],
+                    markdown,
+                    quotes: tree.quoteCitations ?? [],
+                    finalization: {
+                      surface: "zotero",
+                      origin: "manual",
+                      revision: reviewedRevision,
+                      distribution: "remote",
+                    },
+                    compose: {
+                      pkoId: id,
+                      payloadDigest: tree.payloadDigest,
+                      slots: tree.slots.map(({ slotId, blockIds, digest }) => ({
+                        slotId,
+                        blockIds,
+                        digest,
+                      })),
+                      remoteLayoutDigests: Object.fromEntries(
+                        bodies.map(({ surface, digest }) => [surface, digest]),
+                      ),
+                      remoteTargetIds: Object.fromEntries(
+                        bodies.map(({ surface, targetId }) => [
+                          surface,
+                          targetId,
+                        ]),
+                      ),
+                    },
+                  });
+                  try {
+                    if (
+                      current !== generation ||
+                      !preview.open ||
+                      operation.signal.aborted
+                    )
+                      return;
+                    let lines: string[] = [];
+                    await finalizePaper(
+                      id,
+                      reviewedRevision,
+                      approval.id,
+                      "zotero",
+                      "manual",
+                      pkoStore,
+                      operation.signal,
+                      {
+                        item,
+                        bodies,
+                        tree,
+                        validateTarget,
+                        sync: async (grant) => {
+                          try {
+                            const result = await syncItemWithLock(item, {
+                              remoteReview: grant,
+                              signal: operation.signal,
+                            });
+                            lines = (result.targetResults ?? []).map(
+                              ({ target, outcome, partial, success }) =>
+                                `${target}: ${getString(partial ? "candidate-final-result-partial" : `candidate-final-result-${outcome ?? (success ? "success" : "failed")}`)}`,
+                            );
+                          } catch {
+                            // Without a structured result we cannot prove what was written.
+                            lines = targets.map(
+                              (target) =>
+                                `${target}: ${getString("candidate-final-result-unknown")}`,
+                            );
+                          }
+                        },
+                      },
+                    );
+                    finalized = true;
+                    status.textContent = [
+                      getString("candidate-final-local-locked"),
+                      ...(lines.length
+                        ? lines
+                        : targets.map(
+                            (target) =>
+                              `${target}: ${getString("candidate-final-result-not-attempted")}`,
+                          )),
+                    ].join(" · ");
+                    revoke();
+                    distribute.disabled = true;
+                  } finally {
+                    consumePreview(approval.id);
+                  }
+                } catch {
+                  status.textContent = getString("candidate-final-failed");
+                } finally {
+                  applying = false;
+                }
+              }),
+            );
+          } catch {
+            status.textContent = getString("candidate-final-failed");
+          } finally {
+            applying = false;
+          }
+        }),
+      );
       preview.append(heading, body, submit, distribute, confirmation);
       content.append(preview);
     }

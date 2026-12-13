@@ -326,8 +326,12 @@ export function registerMenus(win: Window) {
     void pkoStore
       .readOnly(`${item.libraryID}:${item.key}`)
       .then((pko) => {
-        const n = pko?.candidates.filter((entry) => entry.decision === "pending").length ?? 0;
-        const hasHistory = pko?.versions.some((entry) => entry.reason === "finalized");
+        const n =
+          pko?.candidates.filter((entry) => entry.decision === "pending")
+            .length ?? 0;
+        const hasHistory = pko?.versions.some(
+          (entry) => entry.reason === "finalized",
+        );
         if (
           request !== menuRequest ||
           !candidates.isConnected ||
@@ -341,7 +345,14 @@ export function registerMenus(win: Window) {
           );
           candidates.removeAttribute("hidden");
         } else if (hasHistory || pko?.composeTree) {
-          candidates.setAttribute("label", getString(hasHistory ? "candidate-history-title" : "candidate-final-preview"));
+          candidates.setAttribute(
+            "label",
+            getString(
+              hasHistory
+                ? "candidate-history-title"
+                : "candidate-final-preview",
+            ),
+          );
           candidates.removeAttribute("hidden");
         } else {
           candidates.setAttribute("hidden", "true");

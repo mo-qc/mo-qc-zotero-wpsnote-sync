@@ -270,7 +270,8 @@ async function onShutdown(): Promise<void> {
   closeReadingPreview();
   closeAnalysisWorkbench();
   closeSyncHistoryWindow();
-  const { closeCandidateWindows } = await import("./modules/ui/candidateWindow");
+  const { closeCandidateWindows } =
+    await import("./modules/ui/candidateWindow");
   closeCandidateWindows();
   unregisterMenus();
   ztoolkit.unregisterAll();

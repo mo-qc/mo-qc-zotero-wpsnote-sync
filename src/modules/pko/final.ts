@@ -40,23 +40,36 @@ export async function finalizePaper(
   let finalizedAt: number | undefined;
   const surfaceFromApproval = surface;
   try {
-    if (Boolean(distribution) !== (approved.finalization?.distribution === "remote"))
+    if (
+      Boolean(distribution) !==
+      (approved.finalization?.distribution === "remote")
+    )
       throw new Error("Finalization approval purpose mismatch");
-    const grant = distribution && authorizeFinalizedRemoteReview(
-      approved, distribution.item, distribution.bodies,
-      async (surface) => {
-        await distribution.validateTarget(surface);
-        const current = await store.readOnly(id);
-        if (signal?.aborted || finalizedVersion === undefined || !current?.final?.locked ||
+    const grant =
+      distribution &&
+      authorizeFinalizedRemoteReview(
+        approved,
+        distribution.item,
+        distribution.bodies,
+        async (surface) => {
+          await distribution.validateTarget(surface);
+          const current = await store.readOnly(id);
+          if (
+            signal?.aborted ||
+            finalizedVersion === undefined ||
+            !current?.final?.locked ||
             current.final.version !== finalizedVersion ||
             current.final.finalizedAt !== finalizedAt ||
             current.final.composeDigest !== approved.compose?.payloadDigest ||
             current.final.finalizedFrom !== surfaceFromApproval ||
             current.final.originSurface !== origin ||
-            !current.composeTree || finalPreviewText(current.composeTree) !== approved.markdown)
-          throw new Error("Finalized draft changed; review again");
-      }, distribution.tree,
-    );
+            !current.composeTree ||
+            finalPreviewText(current.composeTree) !== approved.markdown
+          )
+            throw new Error("Finalized draft changed; review again");
+        },
+        distribution.tree,
+      );
     if (distribution) await distribution.validateTarget();
     const result = await store.update(
       id,

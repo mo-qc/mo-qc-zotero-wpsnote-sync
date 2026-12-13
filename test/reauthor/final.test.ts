@@ -3,8 +3,14 @@ import {
   savePreview,
   clearPreviews,
 } from "../../src/modules/analysis/previewStore";
-import { takeRemoteReview, remoteSurfaceValidator } from "../../src/modules/analysis/previewStore";
-import { bindRemoteTarget, prepareRemoteLayoutPayload } from "../../src/modules/pko/layout/payload";
+import {
+  takeRemoteReview,
+  remoteSurfaceValidator,
+} from "../../src/modules/analysis/previewStore";
+import {
+  bindRemoteTarget,
+  prepareRemoteLayoutPayload,
+} from "../../src/modules/pko/layout/payload";
 import { finalizePaper, finalPreviewText } from "../../src/modules/pko/final";
 import { PkoStore } from "../../src/modules/pko/store";
 import { assemblePaper } from "../../src/modules/pko/ingest";
@@ -134,7 +140,12 @@ describe("reauthor/final · 定稿与版本锁定", function () {
     const local = await seedPreview(pko.pkoId);
     const remote = await savePreview({
       ...local,
-      finalization: { surface: "craft", origin: "manual", revision: 1, distribution: "remote" },
+      finalization: {
+        surface: "craft",
+        origin: "manual",
+        revision: 1,
+        distribution: "remote",
+      },
     });
     let error: unknown;
     try {
@@ -151,40 +162,84 @@ describe("reauthor/final · 定稿与版本锁定", function () {
     const pko = await seedPko();
     await store.save(pko);
     const tree = composeTree();
-    const body = bindRemoteTarget(await prepareRemoteLayoutPayload({
-      pkoId: pko.pkoId,
-      composeDigest: tree.payloadDigest,
-      profileId: "native-v1",
-      surfaces: {
-        wps: { surface: "wps", diagnostics: [], blocks: [{
-          role: "title", layer: "L2", markdown: "# Reviewed", idempotencyKey: "title",
-        }] },
-        craft: { surface: "craft", diagnostics: [], blocks: [] },
-        zotero: { surface: "zotero", diagnostics: [], blocks: [] },
-      },
-    }, "wps"), "N1");
+    const body = bindRemoteTarget(
+      await prepareRemoteLayoutPayload(
+        {
+          pkoId: pko.pkoId,
+          composeDigest: tree.payloadDigest,
+          profileId: "native-v1",
+          surfaces: {
+            wps: {
+              surface: "wps",
+              diagnostics: [],
+              blocks: [
+                {
+                  role: "title",
+                  layer: "L2",
+                  markdown: "# Reviewed",
+                  idempotencyKey: "title",
+                },
+              ],
+            },
+            craft: { surface: "craft", diagnostics: [], blocks: [] },
+            zotero: { surface: "zotero", diagnostics: [], blocks: [] },
+          },
+        },
+        "wps",
+      ),
+      "N1",
+    );
     const local = await seedPreview(pko.pkoId);
     const preview = await savePreview({
       ...local,
-      compose: { ...local.compose!, remoteLayoutDigests: { wps: body.digest }, remoteTargetIds: { wps: "N1" } },
-      finalization: { surface: "craft", origin: "manual", revision: 1, distribution: "remote" },
-    });
-    let checked = false;
-    await finalizePaper(pko.pkoId, 1, preview.id, "craft", "manual", store, undefined, {
-      item, bodies: [body], tree, validateTarget: async () => {},
-      sync: async (grant) => {
-        expect((await store.readOnly(pko.pkoId))?.final?.locked).to.equal(true);
-        const [released] = await takeRemoteReview(grant, item, ["wps"]);
-        expect(released.finalized).to.equal(true);
-        const validate = remoteSurfaceValidator(released, "wps");
-        await validate();
-        await store.update(pko.pkoId, (draft) => { delete draft.final; });
-        let error: unknown;
-        try { await validate(); } catch (caught) { error = caught; }
-        expect(String(error)).to.include("Finalized draft changed");
-        checked = true;
+      compose: {
+        ...local.compose!,
+        remoteLayoutDigests: { wps: body.digest },
+        remoteTargetIds: { wps: "N1" },
+      },
+      finalization: {
+        surface: "craft",
+        origin: "manual",
+        revision: 1,
+        distribution: "remote",
       },
     });
+    let checked = false;
+    await finalizePaper(
+      pko.pkoId,
+      1,
+      preview.id,
+      "craft",
+      "manual",
+      store,
+      undefined,
+      {
+        item,
+        bodies: [body],
+        tree,
+        validateTarget: async () => {},
+        sync: async (grant) => {
+          expect((await store.readOnly(pko.pkoId))?.final?.locked).to.equal(
+            true,
+          );
+          const [released] = await takeRemoteReview(grant, item, ["wps"]);
+          expect(released.finalized).to.equal(true);
+          const validate = remoteSurfaceValidator(released, "wps");
+          await validate();
+          await store.update(pko.pkoId, (draft) => {
+            delete draft.final;
+          });
+          let error: unknown;
+          try {
+            await validate();
+          } catch (caught) {
+            error = caught;
+          }
+          expect(String(error)).to.include("Finalized draft changed");
+          checked = true;
+        },
+      },
+    );
     expect(checked).to.equal(true);
   });
 
@@ -301,7 +356,7 @@ describe("reauthor/final · 定稿与版本锁定", function () {
     expect([...disk]).to.deep.equal(before);
   });
 
-  it("rejects changed rendered text even if all stored digests match", async () => {
+  it("rejects changed rendered text even if all stored digests match", async function () {
     const { store, disk } = memoryStore();
     const pko = await seedPko();
     pko.composeTree!.slots[0].rendered = "Different body";
@@ -348,7 +403,7 @@ describe("reauthor/final · 定稿与版本锁定", function () {
     expect([...disk]).to.deep.equal(before);
   });
 
-  it("cannot replay a Craft finalization approval as Zotero approval", async () => {
+  it("cannot replay a Craft finalization approval as Zotero approval", async function () {
     const { store, disk } = memoryStore();
     const pko = await seedPko();
     await store.save(pko);

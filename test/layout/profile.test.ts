@@ -4,9 +4,15 @@ import * as profiles from "../../src/modules/pko/layout/profile";
 describe("presentation profile", function () {
   it("uses the native palette for an empty preference and rejects malformed overrides", function () {
     const parse = Reflect.get(profiles, "parsePresentationProfile");
-    assert.deepEqual(parse("").palette, profiles.defaultPresentationProfile.palette);
+    assert.deepEqual(
+      parse("").palette,
+      profiles.defaultPresentationProfile.palette,
+    );
     assert.equal(parse("{"), null);
-    assert.equal(parse('{"unknown":{"color":"#123456","colorDark":"#abcdef"}}'), null);
+    assert.equal(
+      parse('{"unknown":{"color":"#123456","colorDark":"#abcdef"}}'),
+      null,
+    );
   });
 
   it("accepts paired overrides and rejects partial or unsafe palettes", function () {

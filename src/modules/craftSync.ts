@@ -487,7 +487,10 @@ export async function syncItemCraft(
     const approvedBody = review && (await readReleasedBody(review, "craft"));
     const capability = await probeCraftBoundary(client);
     if (!options?.signal?.aborted) recordCraftCapability(capability);
-    if (options?.signal?.aborted || !canWriteCraft(capability)) {
+    if (options?.signal?.aborted) {
+      throw new CraftError("E011: Craft (aborted)", 0, "ABORTED");
+    }
+    if (!canWriteCraft(capability)) {
       throw new CraftError(
         `E011: Craft (${capability.state})`,
         0,
@@ -762,7 +765,12 @@ export async function syncItemCraft(
         await validateAtWrite?.();
         checkCancelled(options?.signal);
       };
-      const targetFolder = await resolveArchiveFolderId(client, item, cfg, recheck);
+      const targetFolder = await resolveArchiveFolderId(
+        client,
+        item,
+        cfg,
+        recheck,
+      );
       await recheck();
       const created = await client.createDocuments([title], targetFolder);
       const doc = (created.items || [])[0];

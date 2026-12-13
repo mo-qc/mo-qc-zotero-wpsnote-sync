@@ -498,8 +498,17 @@ const craftCapabilityLabels = {
   unreachable: "pref-craft-probe-unreachable",
 } as const satisfies Record<CraftCapabilityState, string>;
 
-function showCraftCapability(doc: Document, state: CraftCapabilityState, policyDenied: boolean) {
-  const level = state === "connected" ? "ready" : state === "partial" ? "partial" : "failed";
+function showCraftCapability(
+  doc: Document,
+  state: CraftCapabilityState,
+  policyDenied: boolean,
+) {
+  const level =
+    state === "connected"
+      ? "ready"
+      : state === "partial"
+        ? "partial"
+        : "failed";
   const message = `${getString(craftCapabilityLabels[state])}${policyDenied ? " · policy_default_denied" : ""}`;
   const row = doc.getElementById("zws-craft-capability");
   row?.setAttribute("data-probe-state", level);
@@ -535,7 +544,12 @@ function bindPrefEvents() {
   try {
     const saved = JSON.parse(getPref("craftCapability"));
     if (Object.hasOwn(craftCapabilityLabels, saved?.state)) {
-      showCraftCapability(doc, saved.state, Array.isArray(saved.diagnostics) && saved.diagnostics.includes("policy_default_denied"));
+      showCraftCapability(
+        doc,
+        saved.state,
+        Array.isArray(saved.diagnostics) &&
+          saved.diagnostics.includes("policy_default_denied"),
+      );
     }
   } catch {
     // Keep the untested state for a missing or unreadable snapshot.
@@ -601,7 +615,10 @@ function bindPrefEvents() {
         .readOnly(`${selected.libraryID}:${selected.key}`)
         .then((pko) => {
           if (!pko || !mineruRow.isConnected) return;
-          mineruRow.setAttribute("data-probe-state", pko.sourceMode === "mineru" ? "ready" : "partial");
+          mineruRow.setAttribute(
+            "data-probe-state",
+            pko.sourceMode === "mineru" ? "ready" : "partial",
+          );
           mineruRow.textContent =
             pko.sourceMode === "mineru"
               ? getString("pref-cap-mineru-cached", {
@@ -624,13 +641,19 @@ function bindPrefEvents() {
     Zotero as Parameters<typeof inspectLiveHostCapabilities>[0],
   ).then((host) => {
     if (agentStatus?.isConnected) {
-      agentStatus.setAttribute("data-probe-state", host.agent ? "ready" : "partial");
+      agentStatus.setAttribute(
+        "data-probe-state",
+        host.agent ? "ready" : "partial",
+      );
       agentStatus.textContent = host.agent
         ? getString("pref-cap-agent-ready")
         : getString("pref-cap-agent-degraded");
     }
     if (bnStatus?.isConnected) {
-      bnStatus.setAttribute("data-probe-state", host.betterNotes ? "ready" : "partial");
+      bnStatus.setAttribute(
+        "data-probe-state",
+        host.betterNotes ? "ready" : "partial",
+      );
       bnStatus.textContent = host.betterNotes
         ? getString("pref-cap-bn-ready")
         : getString("pref-cap-bn-degraded");
@@ -899,7 +922,9 @@ function bindPrefEvents() {
       field?.addEventListener(event, invalidateWps);
   }
 
-  const paletteInput = doc.getElementById("zws-craft-palette") as HTMLTextAreaElement | null;
+  const paletteInput = doc.getElementById(
+    "zws-craft-palette",
+  ) as HTMLTextAreaElement | null;
   if (paletteInput) {
     paletteInput.value = getPref("craftPaletteJson");
     const updatePalette = () => {
@@ -929,7 +954,9 @@ function bindPrefEvents() {
     `zotero-prefpane-${config.addonRef}-craftApiLink`,
   );
   let craftValidation: AbortController | undefined;
-  doc.defaultView?.addEventListener("unload", () => craftValidation?.abort(), { once: true });
+  doc.defaultView?.addEventListener("unload", () => craftValidation?.abort(), {
+    once: true,
+  });
   const invalidateCraft = () => {
     craftValidation?.abort();
     craftProbe.invalidate();
@@ -980,15 +1007,37 @@ function bindPrefEvents() {
           timeoutMs: 15000,
           signal: controller.signal,
         });
-        const documentId = (doc.getElementById("zws-craft-probe-document") as HTMLInputElement | null)?.value.trim();
-        const capability = await probeCraftBoundary(client, documentId || undefined);
+        const documentId = (
+          doc.getElementById(
+            "zws-craft-probe-document",
+          ) as HTMLInputElement | null
+        )?.value.trim();
+        const probeClient = client;
+        const capability = await probeCraftBoundary(
+          probeClient,
+          documentId || undefined,
+        );
         const allowed = canWriteCraft(capability);
-        if (controller.signal.aborted || !result(allowed ? "ready" : "failed")) return;
+        if (controller.signal.aborted || !result(allowed ? "ready" : "failed"))
+          return;
         recordCraftCapability(capability);
-        const message = showCraftCapability(doc, capability.state, capability.diagnostics.includes("policy_default_denied"));
-        const details = capability.diagnostics.filter((value) => value !== "policy_default_denied");
+        const message = showCraftCapability(
+          doc,
+          capability.state,
+          capability.diagnostics.includes("policy_default_denied"),
+        );
+        const details = capability.diagnostics.filter(
+          (value) => value !== "policy_default_denied",
+        );
         craftTestResult.className = "zws-mcp-test-result";
-        craftTestResult.setAttribute("data-probe-state", capability.state === "partial" ? "partial" : allowed ? "ready" : "failed");
+        craftTestResult.setAttribute(
+          "data-probe-state",
+          capability.state === "partial"
+            ? "partial"
+            : allowed
+              ? "ready"
+              : "failed",
+        );
         craftTestResult.textContent = [message, ...details].join(" · ");
       } catch {
         if (controller.signal.aborted || !result("failed")) return;

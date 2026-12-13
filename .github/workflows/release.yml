@@ -21,14 +21,14 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
         with:
           fetch-depth: 0
 
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v5
         with:
-          node-version: 20
+          node-version: 24
           cache: npm
 
       - name: Install dependencies
@@ -38,6 +38,9 @@ jobs:
       # 版本在本地开发/发版时 bump，CI 只按仓库里的版本构建。
       - name: Build plugin
         run: npx zotero-plugin build && npx tsc --noEmit
+
+      - name: Generate update manifest
+        run: node scripts/create-update-manifest.mjs --ui-contract-gate-isolated
 
       - name: Get version
         id: get_version
@@ -51,6 +54,7 @@ jobs:
           tag_name: ${{ github.event.inputs.tag || github.ref_name }}
           name: Zotero → WPS/Craft 笔记同步 ${{ steps.get_version.outputs.version }}
           generate_release_notes: true
+          prerelease: ${{ contains(steps.get_version.outputs.version, '-') }}
           files: |
             .scaffold/build/*.xpi
         env:
@@ -69,7 +73,9 @@ jobs:
 
       - name: Upload update manifests to release tag
         run: |
-          gh release create release --title "Latest update manifests" --notes "Auto-updated update.json for the latest release." || true
-          gh release upload release .scaffold/build/update.json .scaffold/build/update-beta.json --clobber
+          if ! gh release view release >/dev/null 2>&1; then
+            gh release create release --title "Latest update manifests" --notes "Auto-updated manifests." --latest=false
+          fi
+          gh release upload release .scaffold/build/update*.json --clobber
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

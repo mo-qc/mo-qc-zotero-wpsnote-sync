@@ -8,7 +8,12 @@ const link = "https://example.invalid/api/v1";
 const client = () => new CraftClient({ link, token: "fixture-token" });
 
 describe("Craft boundary", function () {
-  const originalFetch = globalThis.fetch;
+  let originalFetch: typeof globalThis.fetch;
+
+  beforeEach(function () {
+    originalFetch = globalThis.fetch;
+  });
+
   afterEach(function () {
     globalThis.fetch = originalFetch;
   });

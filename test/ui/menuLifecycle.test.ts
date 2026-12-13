@@ -238,7 +238,9 @@ describe("menu lifecycle", function () {
     popup.dispatch("popupshowing");
     await settle();
     expect(candidates.hasAttribute("hidden")).to.equal(false);
-    expect(candidates.getAttribute("label")).to.include("candidate-history-title");
+    expect(candidates.getAttribute("label")).to.include(
+      "candidate-history-title",
+    );
   });
 
   it("ignores a candidate result from an earlier menu opening", async function () {

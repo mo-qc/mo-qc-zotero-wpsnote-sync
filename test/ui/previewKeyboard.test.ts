@@ -13,14 +13,28 @@ describe("preview keyboard", function () {
         expect(type).to.equal("keydown");
         keydown = handler;
       },
-      close() { closed++; },
+      close() {
+        closed++;
+      },
     } as unknown as Window);
-    const send = (overrides: Partial<KeyboardEvent> = {}) => keydown({
-      key: "Escape",
-      preventDefault() { prevented++; },
-      ...overrides,
-    } as KeyboardEvent);
-    for (const ignored of [{ key: "/" }, { defaultPrevented: true }, { isComposing: true }, { metaKey: true }, { ctrlKey: true }, { altKey: true }, { shiftKey: true }]) send(ignored);
+    const send = (overrides: Partial<KeyboardEvent> = {}) =>
+      keydown({
+        key: "Escape",
+        preventDefault() {
+          prevented++;
+        },
+        ...overrides,
+      } as KeyboardEvent);
+    for (const ignored of [
+      { key: "/" },
+      { defaultPrevented: true },
+      { isComposing: true },
+      { metaKey: true },
+      { ctrlKey: true },
+      { altKey: true },
+      { shiftKey: true },
+    ])
+      send(ignored);
     expect([closed, prevented]).to.deep.equal([0, 0]);
     send();
     expect([closed, prevented]).to.deep.equal([1, 1]);

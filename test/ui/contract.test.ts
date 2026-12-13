@@ -52,7 +52,11 @@ describe("UI contract gate", function () {
     }
     const markup = read("addon/content/preferences.xhtml");
     for (const key of ["craftApiToken", "mcpAuth", "mcpServerToken"]) {
-      const input = markup.match(new RegExp(`<html:input\\b[^>]*id="zotero-prefpane-__addonRef__-${key}"[^>]*>`));
+      const input = markup.match(
+        new RegExp(
+          `<html:input\\b[^>]*id="zotero-prefpane-__addonRef__-${key}"[^>]*>`,
+        ),
+      );
       expect(input?.[0], key).to.include('type="password"');
     }
   });
@@ -137,16 +141,26 @@ describe("UI contract gate", function () {
     const fixture = mkdtempSync(join(tmpdir(), "density-contract-"));
     try {
       for (const directory of ["addon", "scripts", "src", "typings"]) {
-        cpSync(join(root, directory), join(fixture, directory), { recursive: true });
+        cpSync(join(root, directory), join(fixture, directory), {
+          recursive: true,
+        });
       }
       const settings = "addon/content/preferences.xhtml";
-      writeFileSync(join(fixture, settings), read(settings).replace(
-        'data-panel="process">',
-        'data-panel="process"><html:button type="button" />',
-      ));
-      const result = spawnSync(process.execPath, ["scripts/check-skill-contract.mjs", "--ui"], {
-        cwd: fixture, encoding: "utf8",
-      });
+      writeFileSync(
+        join(fixture, settings),
+        read(settings).replace(
+          'data-panel="process">',
+          'data-panel="process"><html:button type="button" />',
+        ),
+      );
+      const result = spawnSync(
+        process.execPath,
+        ["scripts/check-skill-contract.mjs", "--ui"],
+        {
+          cwd: fixture,
+          encoding: "utf8",
+        },
+      );
       expect(result.status, result.stderr).to.equal(1);
       expect(result.stderr).to.include("process: 8 visible controls");
     } finally {

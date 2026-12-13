@@ -133,14 +133,24 @@ describe("craft partition (P0)", function () {
       ];
       const client = makeClient(blocks);
       const rejected = await replaceDocumentContent(
-        client as any, "doc-1", "New content", MARKER_ID, false,
+        client as any,
+        "doc-1",
+        "New content",
+        MARKER_ID,
+        false,
         partitionFingerprint(blocks.slice(0, 1)),
-        async () => { throw new Error("Approval revoked"); },
+        async () => {
+          throw new Error("Approval revoked");
+        },
       ).catch(String);
       expect(rejected).to.equal("Error: Approval revoked");
       expect(client.calls.deletes).to.have.length(0);
       expect(client.calls.inserts).to.have.length(0);
-      expect(blocks.map((block) => block.markdown)).to.deep.equal(["Old content", MARKER_MD, "Handwritten"]);
+      expect(blocks.map((block) => block.markdown)).to.deep.equal([
+        "Old content",
+        MARKER_MD,
+        "Handwritten",
+      ]);
     });
 
     it("does not write when the managed content is unchanged", async function () {

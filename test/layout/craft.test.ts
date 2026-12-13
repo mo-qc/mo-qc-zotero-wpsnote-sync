@@ -345,12 +345,16 @@ describe("Craft layout plan", function () {
       rendered: "宿主未提供网页来源",
     });
     const result = buildCraftLayout(tree, pko, defaultPresentationProfile);
-    assert.ok(result.blocks.some((block) => block.markdown === "宿主未提供网页来源"));
+    assert.ok(
+      result.blocks.some((block) => block.markdown === "宿主未提供网页来源"),
+    );
     assert.ok(!result.blocks.some((block) => block.role === "web_source"));
     assert.ok(result.diagnostics.includes("web-sources-unavailable"));
-    assert.ok(result.blocks.some((block) =>
-      block.markdown.includes("宿主未提供网页来源；没有生成或验证网页补注"),
-    ));
+    assert.ok(
+      result.blocks.some((block) =>
+        block.markdown.includes("宿主未提供网页来源；没有生成或验证网页补注"),
+      ),
+    );
   });
 
   it("retains the unprocessed evidence state in native preview", function () {
