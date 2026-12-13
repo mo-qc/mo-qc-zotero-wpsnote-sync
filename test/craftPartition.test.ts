@@ -5,6 +5,17 @@ import { expect } from "chai";
   log: () => {},
 };
 (globalThis as any).ztoolkit = { log: () => {} };
+// getString 依赖 addon.data.locale：本套件不再依赖其他套件遗留的全局
+(globalThis as any).addon = {
+  data: {
+    locale: {
+      current: {
+        formatMessagesSync: (msgs: Array<{ id: string }>) =>
+          msgs.map(() => ({ value: null, attributes: null })),
+      },
+    },
+  },
+};
 
 import {
   computeContentHash,
@@ -112,6 +123,49 @@ describe("craft partition (P0)", function () {
         siblingId: MARKER_ID,
       });
       expect(res.markerBlockId).to.equal(MARKER_ID);
+    });
+
+    it("does not modify the partition when approval is revoked after readback", async function () {
+      const blocks = [
+        { id: "managed", markdown: "Old content" },
+        { id: MARKER_ID, markdown: MARKER_MD },
+        { id: "user", markdown: "Handwritten" },
+      ];
+      const client = makeClient(blocks);
+      const rejected = await replaceDocumentContent(
+        client as any, "doc-1", "New content", MARKER_ID, false,
+        partitionFingerprint(blocks.slice(0, 1)),
+        async () => { throw new Error("Approval revoked"); },
+      ).catch(String);
+      expect(rejected).to.equal("Error: Approval revoked");
+      expect(client.calls.deletes).to.have.length(0);
+      expect(client.calls.inserts).to.have.length(0);
+      expect(blocks.map((block) => block.markdown)).to.deep.equal(["Old content", MARKER_MD, "Handwritten"]);
+    });
+
+    it("does not write when the managed content is unchanged", async function () {
+      const blocks = [
+        { id: "managed", markdown: "# Same title" },
+        { id: MARKER_ID, markdown: MARKER_MD },
+        { id: "private", markdown: "Handwritten  \ntext" },
+      ];
+      const original = JSON.stringify(blocks);
+      const client = makeClient(blocks);
+      const result = await replaceDocumentContent(
+        client as any,
+        "doc-1",
+        "# Same title",
+        MARKER_ID,
+        false,
+        partitionFingerprint(blocks.slice(0, 1)),
+      );
+      expect(result.markerBlockId).to.equal(MARKER_ID);
+      expect(client.calls).to.deep.equal({
+        inserts: [],
+        deletes: [],
+        fetches: 1,
+      });
+      expect(JSON.stringify(blocks)).to.equal(original);
     });
 
     it("rejects stale marker IDs and ambiguous markers without writing", async function () {

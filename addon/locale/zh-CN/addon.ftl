@@ -167,9 +167,9 @@ menu-analysis-item = AI 分析此论文
 menu-analysis-workbench = AI 分析工作台…
 menu-analysis-group = AI 分析
 analysis-workbench-title = AI 论文分析
-analysis-local-note = 创建本地研读笔记
-analysis-local-note-select-one = 请选择一篇论文创建本地研读笔记。
-analysis-local-note-created = 已创建 Zotero 研读笔记。
+analysis-local-note = 预览本地研读笔记
+analysis-local-note-select-one = 请选择一篇论文预览本地研读笔记。
+analysis-local-note-created = 已保存 Zotero 研读笔记。
 analysis-workbench-help = 勾选要分析的论文，挑一条分析指令，点「开始分析」。正文优先取 llm-for-zotero 的 MinerU Markdown，取不到再退回 PDF 文本；结果写成子笔记并推送 WPS / Craft。
 analysis-workbench-empty = 主窗口里没有选中的论文。先在条目列表里选中若干条，再点「刷新选择」。
 analysis-refresh-selection = 刷新选择
@@ -201,6 +201,7 @@ error-label-craft-protection = [Craft 写入保护]
 advice-craft-protection = 建议：先在 Craft 中核对原文档。检查网络或强制同步不会解除写入保护。
 
 analysis-preview-title = 预览 Zotero 分析子笔记
+analysis-approval-binding = 本次批准绑定（仅作用于下列预览内容）
 analysis-preview-save = 保存到本地
 analysis-preview-sync = 保存并同步
 analysis-preview-cancel = 取消
@@ -213,3 +214,177 @@ analysis-file-option = 同时写入 Markdown 文件笔记（{ $directory }）
 analysis-file-unavailable = 在 Archive 设置有效的 Markdown 目录后可同时写入文件笔记。
 analysis-file-saved = 已写入 Markdown 文件 { $name }
 analysis-file-failed = 子笔记已保存，Markdown 文件写入失败：{ $error }
+
+menu-generate-note = 生成 / 更新笔记
+menu-preview-note = 写入前预览…
+menu-review-candidates = 审阅候选（{ $n }）
+menu-open-in = 打开于…
+menu-more = 更多
+menu-capability-pending = 候选审阅将在再加工阶段启用
+menu-link-unavailable = 当前条目没有可用链接
+
+menu-action-generate = 生成笔记
+menu-action-generate-disabled = 请选择一条文献
+menu-action-rebuild = 重建笔记
+menu-action-rebuild-disabled = 当前条件下不可用
+menu-action-preview = 预览笔记
+menu-action-preview-disabled = 请选择一条文献
+menu-action-workbench = 分析工作台
+menu-action-workbench-disabled = 当前条件下不可用
+menu-action-followup = 继续追问
+menu-action-followup-disabled = 当前条件下不可用
+menu-action-freshness = 检查更新
+menu-action-freshness-disabled = 当前条件下不可用
+menu-action-open-craft = 在 Craft 中打开
+menu-action-open-craft-disabled = 当前条目没有可用链接
+menu-action-open-wps = 在 WPS 中打开
+menu-action-open-wps-disabled = 当前条目没有可用链接
+menu-action-open-zotero = 在 Zotero 中打开
+menu-action-open-zotero-disabled = 当前条目没有可用链接
+menu-action-copy-links = 复制链接
+menu-action-copy-links-disabled = 当前条件下不可用
+menu-action-pull = 取回远端修改
+menu-action-pull-disabled = 当前条件下不可用
+menu-action-review-candidates = 审阅候选
+menu-action-review-candidates-disabled = 当前条件下不可用
+menu-action-four-way-diff = 四向对比
+menu-action-four-way-diff-disabled = 当前条件下不可用
+menu-action-new-version = 创建版本
+menu-action-new-version-disabled = 当前条件下不可用
+menu-action-finalize = 定稿
+menu-action-finalize-disabled = 当前条件下不可用
+menu-action-export = 导出副本
+menu-action-export-disabled = 当前条件下不可用
+menu-action-capability = 查看能力
+menu-action-capability-disabled = 当前条件下不可用
+
+onboarding-title = 欢迎使用文献笔记
+
+onboarding-steps = 1. Zotero 子笔记已就绪。
+    2. Craft / WPS 可稍后在插件设置中连接。
+    3. 打开只读示例。原文 AI 加工需要 llm-for-zotero。
+
+onboarding-example = 打开示例预览
+
+onboarding-skip = 跳过
+
+onboarding-sample = 未加工 · 这是只读示例，不会保存或同步。
+
+menu-action-sync = 同步笔记
+menu-action-sync-disabled = 当前条件下不可用
+
+menu-action-force-sync = 强制同步
+menu-action-force-sync-disabled = 当前条件下不可用
+
+menu-action-history = 同步档案
+menu-action-history-disabled = 当前条件下不可用
+
+onboarding-connect = 打开设置连接 Craft / WPS
+
+analysis-change-summary = 内容槽变更：+{ $added } 新增 · ~{ $modified } 修改 · −{ $removed } 删除 · 共 { $total } 槽
+analysis-change-summary-no-baseline = 共 { $total } 个内容槽 · 无可比较基线
+
+analysis-change-summary-evidence = 结论证据：已核实 { $verified } · 段落级 { $passage } · 保守 { $conservative } · 未核实 { $unverified }
+
+analysis-operation-error = 文献笔记操作未完整完成。请检查能力与连接状态后重试。
+analysis-operation-done = 文献笔记操作已完成。
+
+sync-status-target = { $target }：{ $ok } 成功，{ $fail } 失败，{ $partial } 部分完成
+
+analysis-phase-number = 当前阶段：{ $stage } / 8 · { $name }
+analysis-phase-failed = 阶段 { $stage } 未完成
+
+analysis-stage-read = 读取
+analysis-stage-structure = 结构化
+analysis-stage-evidence = 取证
+analysis-stage-compose = 成稿
+analysis-stage-preview = 预览与批准
+analysis-stage-distribute = 分发
+analysis-stage-readback = 回读
+analysis-stage-review = 审阅
+
+analysis-distribution-partial = 部分完成
+
+analysis-preview-unprocessed = 未加工 · 此预览为只读，不生成新结论，不保存或同步。
+
+analysis-artifact-mineru = 来源：MinerU 解析产物
+analysis-artifact-synthetic = 来源：合成论文结构
+
+sync-status-no-writes = 远端写请求 0
+
+menu-capability-report = 能力报告
+menu-action-craft-target = 设置此篇 Craft 目标…
+menu-action-craft-target-disabled = 选择一篇文献后设置其 Craft 目标
+menu-action-craft-target-verify = 验证并继续…
+menu-action-craft-target-confirm = 确认改绑此文献
+menu-action-craft-target-clear = 解除此篇关联
+menu-action-craft-target-cancel = 取消
+menu-action-craft-target-current = 当前目标：{ $target }
+menu-action-craft-target-input-help = 粘贴 Craft 文档分享链接或 API document ID；将先只读核验，再由你确认是否改绑。
+menu-action-craft-target-legacy = 无法唯一验证该文档；请使用 API document ID
+menu-action-craft-target-title = 设置单篇 Craft 目标
+menu-action-craft-target-none = 未指定
+menu-action-craft-target-invalid = 请输入 Craft API document ID 或有效的 Craft 分享链接
+menu-action-craft-target-unconfigured = 请先配置 Craft API
+menu-action-craft-target-no-title = 无标题
+menu-action-craft-target-confirm-title = 确认 Craft 目标
+menu-action-craft-target-confirm-body = 将仅把此条目改绑到：{ $title } · { $id }。旧文档保留；尚未同步。
+menu-action-craft-target-changed = 文档身份或状态已变化，请重新验证
+menu-action-craft-target-bound = 已绑定 { $target }；尚未同步，Craft 正文未修改。
+menu-action-craft-target-cleared = 已解除此篇 Craft 目标；远端文档未修改。
+
+
+candidate-review-title = 审阅同步变更
+candidate-review-prompt = 应用前，请为每条候选选择一个处理方式。
+candidate-review-incomplete = 请先为每条候选选择一个处理方式。
+candidate-review-empty = 没有待处理的回读候选。
+candidate-review-capabilities = 再加工能力
+candidate-review-unknown = 未知
+candidate-review-metadata = 来源：{ $origin } · 修改者：{ $author } · 时间：{ $time }
+candidate-review-source = 来源归属
+candidate-review-source-placeholder = 选择来源…
+candidate-review-origin-craft = Craft AI
+candidate-review-origin-wps = WPS AI
+candidate-review-origin-manual = 手动修改
+candidate-review-origin-zotero = Zotero
+candidate-review-origin-agent = Agent
+candidate-review-slot = 目标章节
+candidate-review-slot-placeholder = 选择目标章节…
+candidate-review-decision-adopt = 采纳
+candidate-review-decision-keep = 保留当前文本
+candidate-review-decision-new-version = 保存为新版本
+candidate-review-decision-skip = 跳过
+candidate-review-apply = 应用选择
+
+candidate-history-title = 已定稿的历史版本
+candidate-history-restore = 将版本 { $version } 恢复为本地草稿
+candidate-history-unavailable = 无法恢复：版本与当前草稿不兼容，或草稿已更新。请重新打开审阅窗口。
+candidate-history-restored = 已恢复为本地草稿，尚未批准或同步。
+
+candidate-final-preview = 预览当前草稿
+candidate-final-local = 仅在 Zotero 本地定稿（不分发）
+candidate-final-failed = 无法定稿，请重新打开审阅窗口。
+
+sync-status-unconfirmed = 结果未知：{ $unknown }；未尝试：{ $skipped }。请先只读核对目标，不要直接重试。
+
+sync-status-target-reachable = 只读核查发现 { $n } 个目标可访问，但无法确认写入是否完成。
+
+candidate-method-present = 检测到方法，调用未验证
+candidate-method-absent = 未检测到方法
+
+candidate-review-conflict = 未应用决策。请检查所选来源及目标槽位；如果草稿已变化，请重新打开审阅窗口。
+
+candidate-final-distribute = 预览定稿分发
+candidate-final-history-retained = 旧版本将保留；当前版本将在 Zotero 本地锁定
+candidate-final-new-target = 新建笔记
+candidate-final-confirm-distribute = 确认定稿并分发到所列目标
+candidate-final-local-locked = Zotero：已锁定定稿版本
+candidate-final-result-success = 写入成功
+candidate-final-result-failed = 失败
+candidate-final-result-unknown = 写入状态未知，请勿盲目重试
+candidate-final-result-not-attempted = 未尝试
+candidate-final-result-partial = 部分成功
+
+reading-figure-cards = 图表卡
+reading-figure-cards-empty = 当前没有图表素材
+reading-figure-cards-not-uploaded = 图像仍在本地，尚未上传到目标端

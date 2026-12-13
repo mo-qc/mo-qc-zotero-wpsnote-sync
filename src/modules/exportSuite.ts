@@ -1,3 +1,4 @@
+import { callBetterNotes, getBetterNotesMethod, supportsSafeLatexExport } from "./bnBridge";
 import { wpsXmlToCraftMarkdown } from "../utils/craftMarkdown";
 import { resolveExportImagesFolder } from "./exportDirectory";
 import { extractCiteKey, getAttachmentDataUrlAsync } from "./zoteroItem";
@@ -103,7 +104,7 @@ export async function exportMarkdown(
   const yaml = Object.entries(header)
     .map(([key, value]) => `${key}: ${JSON.stringify(value)}`)
     .join("\n");
-  const convert = (Zotero as any).BetterNotes?.api?.convert;
+  const note2md = getBetterNotesMethod("convert.note2md");
   const folder = resolveExportImagesFolder(imagesFolder);
   const assetsRoot = folder ? PathUtils.join(parentDir, folder) : parentDir;
   if (folder) await IOUtils.makeDirectory(assetsRoot, { ignoreExisting: true });
@@ -113,8 +114,8 @@ export async function exportMarkdown(
   try {
     // The host's YAML option runs its header template, even with skipTemplate.
     let markdown =
-      typeof convert?.note2md === "function"
-        ? await convert.note2md(note, stage, {
+      note2md
+        ? await note2md(note, stage, {
             keepNoteLink: true,
             withYAMLHeader: false,
             skipTemplate: true,
@@ -292,27 +293,9 @@ export const hostExportFormats = ["docx", "mm", "tex"] as const;
 export type HostExportFormat = (typeof hostExportFormats)[number];
 
 export function supportsHostExport(format: HostExportFormat): boolean {
-  const api = (Zotero as any).BetterNotes?.api;
-  if (format === "tex") {
-    if (typeof api?.convert?.note2latex !== "function") return false;
-    // This conversion calls the installed system template even without options.
-    const key = "[ExportLatexFileContent]";
-    const passthrough = "${{\n  return latexContent;\n}}$";
-    try {
-      if (typeof api.template?.getTemplateText !== "function") return false;
-      const configured = api.template.getTemplateText(key);
-      const effective =
-        configured ||
-        api.template.DEFAULT_TEMPLATES?.find(
-          (template: { name: string }) => template.name === key,
-        )?.text;
-      return effective === passthrough;
-    } catch {
-      return false;
-    }
-  }
+  if (format === "tex") return supportsSafeLatexExport();
   const method = format === "docx" ? "saveDocx" : "saveFreeMind";
-  return typeof api?.$export?.[method] === "function";
+  return Boolean(getBetterNotesMethod(`$export.${method}`));
 }
 
 /** Publish the output only after the host has finished writing it. */
@@ -330,7 +313,6 @@ export async function exportHostCopy(
     throw new Error("Select one note");
   if (!PathUtils.isAbsolute(directory))
     throw new Error("An absolute export directory is required");
-  const api = (Zotero as any).BetterNotes.api;
   const basename =
     notes.length === 1 ? notes[0].key : `notes-${notes[0].key}-${notes.length}`;
   const name = `${basename}.${format}`;
@@ -365,7 +347,7 @@ export async function exportHostCopy(
       for (const note of notes) {
         if (!supportsHostExport("tex"))
           throw new Error("The Better Notes LaTeX export template changed");
-        const [content] = await api.convert.note2latex(note, stage, {});
+        const [content] = await callBetterNotes("convert.note2latex", note, stage, {});
         tex.push(content);
       }
       const { content, references } = await exportLatexReferences(
@@ -381,8 +363,8 @@ export async function exportHostCopy(
       publishedDirectory = true;
       return PathUtils.join(destination, name);
     }
-    if (format === "docx") await api.$export.saveDocx(draft, notes[0].id);
-    else await api.$export.saveFreeMind(draft, notes[0].id);
+    if (format === "docx") await callBetterNotes("$export.saveDocx", draft, notes[0].id);
+    else await callBetterNotes("$export.saveFreeMind", draft, notes[0].id);
     await IOUtils.move(draft, destination, { noOverwrite: true });
     return destination;
   } finally {

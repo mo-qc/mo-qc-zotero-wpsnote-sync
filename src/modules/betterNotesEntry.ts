@@ -1,3 +1,4 @@
+import { bindUiAction, dispatchUiAction } from "./ui/dispatcher";
 import { config } from "../../package.json";
 import { getString } from "../utils/locale";
 import { openAnalysisWorkbench } from "./analysis/workbench";
@@ -21,7 +22,9 @@ function renderEntry({ body, item }: { body: Element; item?: Zotero.Item }) {
   const paper = paperFor(item);
   button.textContent = getString("analysis-workbench-title");
   button.disabled = !paper;
-  button.onclick = paper ? () => void openAnalysisWorkbench(paper) : null;
+  button.onclick = paper
+    ? bindUiAction("workbench", () => void openAnalysisWorkbench(paper))
+    : null;
 }
 
 export function registerBnEntry(attempt = 0): void {
@@ -68,7 +71,10 @@ export function registerBnEntry(attempt = 0): void {
         enabled: (context: EditorContext) => Boolean(paperFor(context._item)),
         handler: async (context: EditorContext) => {
           const paper = paperFor(context._item);
-          if (paper) await openAnalysisWorkbench(paper);
+          if (paper)
+            await dispatchUiAction("workbench", () =>
+              openAnalysisWorkbench(paper),
+            );
         },
       }) === commandID;
   }

@@ -79,8 +79,9 @@ describe("hooks autoSyncConflictPolicy / 自动同步冲突策略", function () 
   beforeEach(function () {
     notifyLog.length = 0;
     mockLocale();
-    // 防再次被并行加载的其他套件覆盖
-    if (typeof (globalThis as any).ztoolkit?.ProgressWindow !== "function") {
+    // 无条件重建：其他套件可能遗留带 ProgressWindow 的 ztoolkit，
+    // 但其内部 notifyLog 不是本套件的数组，会导致断言空转
+    {
       (globalThis as any).ztoolkit = {
         log: () => {},
         ProgressWindow: class {

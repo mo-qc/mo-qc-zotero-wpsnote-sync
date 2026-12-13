@@ -1,3 +1,15 @@
+import {
+  readReleasedBody,
+  type RemoteReviewBody,
+} from "./analysis/previewStore";
+import { recordVerifiedBaseline } from "./pko/readback";
+import { bindLayoutEnvelope } from "./pko/layout/envelope";
+import type { ReauthoringEnvelope } from "../types/layout";
+import {
+  canWriteCraft,
+  probeCraftBoundary,
+  recordCraftCapability,
+} from "./pko/craftProbe";
 /**
  * Zotero → Craft 文档同步（syncTarget=craft 时的执行路径）。
  *
@@ -86,6 +98,7 @@ async function resolveArchiveFolderId(
   client: CraftClient,
   item: Zotero.Item,
   cfg: { folderId: string },
+  beforeWrite?: () => Promise<void>,
 ): Promise<string | undefined> {
   const fallback = cfg.folderId || undefined;
   try {
@@ -112,6 +125,7 @@ async function resolveArchiveFolderId(
     const tree = await client.listFolders();
     const hit = findFolderByName(tree.items || [], name);
     if (hit) return hit.id;
+    await beforeWrite?.();
     const created = await client.createFolders([
       { name, parentFolderId: cfg.folderId || undefined },
     ]);
@@ -230,6 +244,7 @@ export async function replaceDocumentContent(
   markerBlockId?: string,
   initialize = false,
   ownership?: string,
+  beforeFirstWrite?: () => Promise<void>,
 ): Promise<{ markerBlockId?: string; ownership?: string }> {
   const root = await client.fetchBlocks(docId, { maxDepth: -1 });
   const blocks = (root.content || []).filter((b) => b.id && b.id !== docId);
@@ -273,6 +288,8 @@ export async function replaceDocumentContent(
     const plan = buildDiffPlan(remote, rendered);
 
     if (plan) {
+      if (plan.puts.length || plan.inserts.length || plan.deletes.length)
+        await beforeFirstWrite?.();
       if (plan.puts.length) {
         await client.updateBlocks(plan.puts);
       }
@@ -310,6 +327,7 @@ export async function replaceDocumentContent(
     // 先插后删（同无标记路径的保底顺序）：插入失败（400/断网）时旧内容仍在，
     // 不会留下只剩 marker 的空 Zotero 区；先删后插一旦插入失败正文即丢
     const oldIds = blocks.slice(0, markerIdx).map((b) => b.id);
+    if (markdown.trim() || oldIds.length) await beforeFirstWrite?.();
     if (markdown.trim()) {
       await client.insertBlocks(docId, markdown, {
         position: "before",
@@ -334,6 +352,7 @@ export async function replaceDocumentContent(
       "CRAFT_ANCHOR_REQUIRED",
     );
   }
+  await beforeFirstWrite?.();
   if (markdown.trim()) {
     await client.insertBlocks(docId, markdown, {
       position: "end",
@@ -445,6 +464,8 @@ function buildSyncFootNote(data: { zoteroLink?: string }, v3: boolean): string {
 export async function syncItemCraft(
   item: Zotero.Item,
   options?: SyncOptions,
+  review?: RemoteReviewBody,
+  validateAtWrite?: () => Promise<void>,
 ): Promise<SyncResult> {
   const result: SyncResult = {
     success: false,
@@ -463,6 +484,17 @@ export async function syncItemCraft(
   const itemModified = getItemModifiedTime(item);
 
   try {
+    const approvedBody = review && (await readReleasedBody(review, "craft"));
+    const capability = await probeCraftBoundary(client);
+    if (!options?.signal?.aborted) recordCraftCapability(capability);
+    if (options?.signal?.aborted || !canWriteCraft(capability)) {
+      throw new CraftError(
+        `E011: Craft (${capability.state})`,
+        0,
+        options?.signal?.aborted ? "ABORTED" : "E011",
+      );
+    }
+
     const titleTemplate =
       options?.titleTemplate || String(getPref("titleTemplate") || "");
     const bodyTemplate =
@@ -475,13 +507,16 @@ export async function syncItemCraft(
     const title = buildNoteTitle(data, titleTemplate);
     // 正文与脚注分离：脚注含同步时间（每次渲染必变），指纹只算正文，
     // 否则幂等跳过永远不命中
-    const { markdown: bodyMarkdown, native: v3Layout } = renderCraftBody(
-      data,
-      bodyTemplate,
-      String(getPref("readingPreset") || "full"),
-    );
+    const { markdown: bodyMarkdown, native: v3Layout } = approvedBody
+      ? { markdown: approvedBody, native: true }
+      : renderCraftBody(
+          data,
+          bodyTemplate,
+          String(getPref("readingPreset") || "full"),
+        );
     const contentHash = computeContentHash(bodyMarkdown);
-    const markdown = bodyMarkdown + buildSyncFootNote(data, v3Layout);
+    const markdown =
+      approvedBody ?? bodyMarkdown + buildSyncFootNote(data, v3Layout);
     result.title = data.title;
 
     checkCancelled(options?.signal);
@@ -494,7 +529,7 @@ export async function syncItemCraft(
     let docId = mappedEntry?.craftDocId;
 
     // extra 冗余恢复（映射丢失时）
-    if (!docId && updateExisting) {
+    if (!docId && updateExisting && !mappedEntry?.craftTargetExplicit) {
       const extraDocId = readCraftDocIdFromExtra(item);
       if (extraDocId) {
         ztoolkit.log("Restore craftDocId from extra", item.key, extraDocId);
@@ -507,6 +542,8 @@ export async function syncItemCraft(
     if (docId && updateExisting) {
       const trash = await client.listDocuments({ location: "trash" });
       if (trash.items.some((document) => document.id === docId)) {
+        if (approvedBody !== undefined)
+          throw new Error("Craft destination unavailable; review again");
         recreateDeleted = true;
         docId = undefined;
         mappedEntry = undefined;
@@ -543,6 +580,8 @@ export async function syncItemCraft(
             item.key,
             docId,
           );
+          if (approvedBody !== undefined)
+            throw new Error("Craft destination unavailable; review again");
           recreateDeleted = true;
           docId = undefined;
           mappedEntry = undefined;
@@ -564,6 +603,7 @@ export async function syncItemCraft(
     ) {
       ztoolkit.log("Content-hash craft sync: skip unchanged", item.key);
       result.success = true;
+      result.unchanged = true;
       result.noteId = docId;
       result.noteUrl = getCraftNoteUrl(mappedEntry);
       recordSyncResult(mappingKeyFor(item), {
@@ -663,6 +703,8 @@ export async function syncItemCraft(
         return result;
       }
       if (resolution === "create-copy") {
+        if (approvedBody !== undefined)
+          throw new Error("Craft destination changed; review again");
         docId = undefined;
         mappedEntry = undefined;
         forceNewDoc = true;
@@ -677,7 +719,13 @@ export async function syncItemCraft(
       // 搜索兜底：按标题召回已存在文档（映射丢失/extra 缺失场景）。
       // forceNewDoc（冲突选了"新建副本"）时跳过——否则会按同标题召回原文档，
       // 把"新建副本"退化成"覆盖原文档"
-      if (updateExisting && !forceNewDoc && !recreateDeleted) {
+      if (
+        approvedBody === undefined &&
+        updateExisting &&
+        !mappedEntry?.craftTargetExplicit &&
+        !forceNewDoc &&
+        !recreateDeleted
+      ) {
         try {
           const hits = await client.searchDocuments(data.title);
           const hit = (hits.items || []).find(
@@ -709,13 +757,20 @@ export async function syncItemCraft(
     }
 
     if (!docId) {
-      const targetFolder = await resolveArchiveFolderId(client, item, cfg);
+      // 首写前最后复核：目标快照或审批在此刻失效则零写退出
+      const recheck = async () => {
+        await validateAtWrite?.();
+        checkCancelled(options?.signal);
+      };
+      const targetFolder = await resolveArchiveFolderId(client, item, cfg, recheck);
+      await recheck();
       const created = await client.createDocuments([title], targetFolder);
       const doc = (created.items || [])[0];
       if (!doc?.id) {
         throw new CraftError(getString("err-craft-no-doc-id"), 0, "NO_DOC_ID");
       }
       docId = doc.id;
+      checkCancelled(options?.signal);
       if (recreateDeleted) clearTargetMapping(mappingKeyFor(item), "craft");
       wasCreated = true;
       ztoolkit.log("Created craft document", item.key, docId, title);
@@ -734,6 +789,10 @@ export async function syncItemCraft(
     // 写入。映射文档在回收站时可读不可写（存在性校验的 fetchBlocks 照常 200，
     // POST /blocks 才报 400 "Cannot modify document in trash"）：清映射并本次自动重建
     let newMarkerId = mappedEntry?.markerBlockId;
+    // 覆盖既有文档的首写前最后复核（新建路径已在 createDocuments 前复核）
+    // 创建空文档本身已是远端副作用；在正文首写前再次核验审批和目标。
+    await validateAtWrite?.();
+    checkCancelled(options?.signal);
     try {
       const replaced = await replaceDocumentContent(
         client,
@@ -742,6 +801,10 @@ export async function syncItemCraft(
         mappedEntry?.markerBlockId,
         wasCreated,
         mappedEntry?.craftOwnership,
+        async () => {
+          await validateAtWrite?.();
+          checkCancelled(options?.signal);
+        },
       );
       newMarkerId = replaced.markerBlockId || newMarkerId;
     } catch (e) {
@@ -749,6 +812,7 @@ export async function syncItemCraft(
         e instanceof CraftError &&
         e.status === 400 &&
         /trash/i.test(e.message) &&
+        approvedBody === undefined &&
         !wasCreated
       ) {
         ztoolkit.log("Craft document in trash, recreating", item.key, docId);
@@ -789,11 +853,13 @@ export async function syncItemCraft(
       }
     }
 
+    let craftEnvelope: ReauthoringEnvelope | undefined;
     const verified = await client.fetchBlocks(docId, {
       maxDepth: -1,
       fetchMetadata: true,
     });
     const verifiedBlocks = verified.content || [];
+    let synchronized: typeof verifiedBlocks = [];
     const anchorIndex = verifiedBlocks.findIndex(
       (block) =>
         block.id === newMarkerId &&
@@ -805,6 +871,81 @@ export async function syncItemCraft(
         0,
         "CRAFT_ANCHOR_REQUIRED",
       );
+    }
+    if (approvedBody !== undefined) {
+      // Writer inserts top-level markdown blocks. Keep the verified geometry at
+      // that same level; nested Craft content cannot be mapped to writer blocks.
+      synchronized = verifiedBlocks.slice(0, anchorIndex);
+      const expected = splitTopLevelBlocks(approvedBody);
+      const ids = new Set(verifiedBlocks.map((block) => block.id));
+      const anchors = verifiedBlocks.filter((block) =>
+        block.markdown?.includes(PARTITION_PHRASE),
+      );
+      if (
+        anchors.length !== 1 ||
+        ids.size !== verifiedBlocks.length ||
+        synchronized.length !== expected.length ||
+        (review?.blocks && review.blocks.length !== synchronized.length) ||
+        synchronized.some(
+          (block, index) => !block.id || block.markdown !== expected[index],
+        )
+      ) {
+        throw new CraftError(
+          "Craft 写后回读与获批正文不一致，未更新同步基准。",
+          0,
+          "CRAFT_READBACK_MISMATCH",
+        );
+      }
+      // 严格比较通过后，把真实有序块 ID 绑定为可再加工信封；
+      // 信封不写入文档，只进映射基准，供后续再加工定位受管块。
+      craftEnvelope =
+        review?.binding && review?.blocks
+          ? bindLayoutEnvelope({
+              pkoId: review.binding.pkoId,
+              composeDigest: review.binding.composeDigest,
+              surface: "craft",
+              profileId: review.binding.profileId,
+              envelopeId: `env:${review.binding.pkoId}:craft:${docId}`,
+              writerTag: "zws-craft-sync",
+              writtenAt: Date.now(),
+              blocks: [...review.blocks],
+              synchronizedIds: synchronized.map((block) => block.id!),
+              syncStart: 0,
+              // 当前文档无独立信封块：锚点紧随受管区，绑定真实验证下标
+              anchorIndex: anchorIndex,
+            })
+          : undefined;
+    }
+    if (craftEnvelope && review?.blocks && newMarkerId) {
+      try {
+        await recordVerifiedBaseline(craftEnvelope.pkoId, "craft", docId, {
+          envelope: craftEnvelope,
+          anchorId: newMarkerId,
+          blocks: Object.fromEntries(
+            synchronized.map((block, index) => {
+              const mapped = review.blocks!.find(
+                (layoutBlock) =>
+                  craftEnvelope!.blockMap[layoutBlock.idempotencyKey] ===
+                  block.id,
+              );
+              return [
+                block.id!,
+                {
+                  text: block.markdown!,
+                  pkoBlockId: mapped?.pkoBlockId,
+                  sectionId: mapped?.sectionId,
+                },
+              ];
+            }),
+          ),
+        });
+      } catch (error) {
+        // A remote success must not be replayed because local PKO persistence failed.
+        ztoolkit.log(
+          "Verified Craft baseline not persisted; candidate readback unavailable",
+          error,
+        );
+      }
     }
     const craftOwnership = partitionFingerprint(
       verifiedBlocks.slice(0, anchorIndex),
@@ -834,6 +975,7 @@ export async function syncItemCraft(
       ...(effectiveModified ? { craftNoteModified: effectiveModified } : {}),
       craftContentHash: contentHash,
       craftOwnership,
+      ...(craftEnvelope ? { craftEnvelope } : {}),
       ...(newMarkerId ? { markerBlockId: newMarkerId } : {}),
     });
     await writeCraftDocIdToExtra(item, docId);
@@ -842,6 +984,7 @@ export async function syncItemCraft(
     result.noteId = docId;
     result.noteUrl = noteUrl;
     result.noteModified = effectiveModified || undefined;
+    result.craftEnvelope = craftEnvelope;
     if (wasCreated) {
       ztoolkit.log("Craft sync created", item.key, title);
     }

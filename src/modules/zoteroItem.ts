@@ -247,7 +247,7 @@ function extractAnnotationImageKey(raw: any): string | undefined {
   return key || undefined;
 }
 
-function extractAnnotations(item: Zotero.Item): ZoteroAnnotation[] {
+export function extractAnnotations(item: Zotero.Item): ZoteroAnnotation[] {
   const annotations: ZoteroAnnotation[] = [];
   const attIds = item.getAttachments ? item.getAttachments() : [];
 
@@ -301,6 +301,30 @@ function extractAnnotations(item: Zotero.Item): ZoteroAnnotation[] {
         tags: extractAnnotationTags(raw),
         position,
         imageAttachmentKey,
+        pdfAnchor: (() => {
+          const pageIndex = position?.pageIndex;
+          if (
+            raw.parentID !== att.id ||
+            !/^[A-Z0-9]{8}$/i.test(att.key) ||
+            pageIndex == null ||
+            pageIndex < 0 ||
+            !Number.isSafeInteger(pageIndex + 1)
+          )
+            return undefined;
+          const attachmentKey = att.key;
+          if (att.libraryID === Zotero.Libraries.userLibraryID)
+            return { attachmentKey, pageIndex };
+          try {
+            const groupId = Zotero.Groups.getGroupIDFromLibraryID(
+              att.libraryID,
+            );
+            if (Number.isSafeInteger(groupId) && groupId > 0)
+              return { attachmentKey, pageIndex, groupId };
+          } catch {
+            // Unknown library: keep the annotation without an actionable link.
+          }
+          return undefined;
+        })(),
       });
     }
   }

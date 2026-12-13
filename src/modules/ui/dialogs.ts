@@ -1,7 +1,7 @@
 /** 结果提示与对话框：错误建议、冲突处理、删除映射确认 */
 import { getString } from "../../utils/locale";
 import { applyNativeDialogStyles } from "../../utils/nativeStyles";
-import { getSyncTargetsLabel } from "../../utils/prefs";
+import { showOperationStatus } from "./operationNotice";
 import type {
   SyncResult,
   ConflictKind,
@@ -163,63 +163,62 @@ export function resetConflictBatchChoice() {
   conflictBatchChoice = null;
 }
 
-export function showResults(results: SyncResult[]) {
-  const succeeded = results.filter((r) => r.success);
-  const failed = results.filter((r) => !r.success);
-
-  if (!failed.length) {
-    // 目标按实际同步的通道显示（双目标时为「WPS 笔记 + Craft 文档」）
-    const targetLabel = getSyncTargetsLabel();
-    new ztoolkit.ProgressWindow(addon.data.config.addonName, {
-      closeOnClick: true,
-      closeTime: 5000,
-    })
-      .createLine({
-        text: getString("sync-done-all", {
-          args: { n: succeeded.length, target: targetLabel },
-        }),
-        type: "success",
-      })
-      .show();
-    return;
-  }
-
-  const allFailed = failed.length === results.length;
-  const popup = new ztoolkit.ProgressWindow(addon.data.config.addonName, {
-    closeOnClick: true,
-    closeTime: 6000,
-  }).createLine({
-    text: getString("sync-done-partial", {
-      args: { ok: succeeded.length, fail: failed.length },
-    }),
-    type: allFailed ? "error" : "default",
-  });
-  for (const r of failed.slice(0, 2)) {
-    popup.createLine({
-      text:
-        errorTypeLabel(r.errorType, r.errorCode) +
-        getString("sync-failed-item", {
-          args: {
-            title: r.title.slice(0, 20),
-            error: r.error?.slice(0, 60) || "",
-          },
-        }),
-      type: "error",
-    });
-    popup.createLine({
-      text: errorActionAdvice(r.errorType, r.errorCode),
-      type: "default",
-    });
-  }
-  if (failed.length > 2) {
-    popup.createLine({
-      text: getString("sync-more-failures", {
-        args: { n: failed.length - 2 },
+export function showResults(
+  results: SyncResult[],
+  win: Window | undefined = Zotero.getMainWindow(),
+  otherFailure = false,
+) {
+  if (!win || !results.length) return;
+  const details: string[] = [];
+  for (const target of ["wps", "craft"] as const) {
+    const outcomes = results.flatMap(
+      (result) =>
+        result.targetResults?.filter((entry) => entry.target === target) ?? [],
+    );
+    if (!outcomes.length) continue;
+    details.push(
+      getString("sync-status-target", {
+        args: {
+          target: target === "wps" ? "WPS" : "Craft",
+          ok: outcomes.filter((entry) => entry.success && !entry.partial)
+            .length,
+          fail: outcomes.filter((entry) => !entry.success && entry.outcome !== "unknown" && entry.outcome !== "not-attempted").length,
+          partial: outcomes.filter((entry) => entry.success && entry.partial)
+            .length,
+        },
       }),
-      type: "default",
-    });
+    );
   }
-  popup.show();
+  const targetOutcomes = results.flatMap((result) => result.targetResults ?? []);
+  const unknown = targetOutcomes.filter((entry) => entry.outcome === "unknown").length;
+  const skipped = targetOutcomes.filter((entry) => entry.outcome === "not-attempted").length;
+  const reachable = targetOutcomes.filter((entry) => entry.outcome === "unknown" && entry.readback === "reachable").length;
+  if (reachable) details.push(getString("sync-status-target-reachable", { args: { n: reachable } }));
+  if (unknown || skipped) details.push(getString("sync-status-unconfirmed", { args: { unknown, skipped } }));
+  if (results.every((result) => result.success && result.targetResults?.length && result.targetResults.every((entry) => entry.unchanged))) {
+    details.push(getString("sync-status-no-writes"));
+  }
+  const incomplete = results.filter(
+    (r) =>
+      !r.success ||
+      r.partialWarning ||
+      r.targetResults?.some((entry) => !entry.success || entry.partial),
+  );
+  details.unshift(
+    getString("sync-done-partial", {
+      args: { ok: results.length - incomplete.length, fail: incomplete.length },
+    }),
+  );
+  const firstFailure = incomplete.find((r) => !r.success);
+  if (firstFailure && !unknown)
+    details.push(
+      errorActionAdvice(firstFailure.errorType, firstFailure.errorCode),
+    );
+  showOperationStatus(
+    win,
+    incomplete.length || otherFailure ? "failed" : "done",
+    details,
+  );
 }
 export async function confirmDelete(title: string): Promise<boolean> {
   const dialogData: {

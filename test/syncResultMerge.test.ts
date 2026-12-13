@@ -76,6 +76,18 @@ describe("dual-target result aggregation", function () {
     expect(merged.targetResults?.[1].success).to.equal(false);
   });
 
+  it("does not flatten an unknown outcome or a target that was not attempted", function () {
+    const merged = mergeSyncResults([
+      result({ success: false, outcome: "unknown", readback: "reachable" }),
+      result({ success: false, outcome: "not-attempted" }),
+    ], ["craft", "wps"]);
+    expect(merged.success).to.equal(false);
+    expect(merged.targetResults?.[0].readback).to.equal("reachable");
+    expect(merged.targetResults?.map(({ outcome }) => outcome)).to.deep.equal([
+      "unknown", "not-attempted",
+    ]);
+  });
+
   it("resolves Craft URL from the dedicated field", function () {
     expect(
       getCraftNoteUrl({

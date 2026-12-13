@@ -7,6 +7,7 @@
  * pref 仅保留降级快照，并在文件写失败时兜底写入。
  */
 
+import type { ReauthoringEnvelope } from "../types/layout";
 import { getPref, setPref } from "../utils/prefs";
 import {
   initMappingStore,
@@ -22,10 +23,14 @@ const PREF_KEY = "syncMapping";
 const META_PREF_KEY = "syncMappingMeta";
 
 export interface SyncMappingEntry {
+  /** Craft 获批同步写后绑定的再加工信封（严格回读通过后更新） */
+  craftEnvelope?: ReauthoringEnvelope;
   noteId?: string;
   noteUrl?: string;
   /** Craft 目标：documentId（与 WPS noteId 并存，双目标同时同步时互不覆盖） */
   craftDocId?: string;
+  /** 用户显式设置过单篇目标；true + 无 craftDocId 表示有意解绑，阻止 Extra 回退 */
+  craftTargetExplicit?: boolean;
   /** Craft 文档分享链接（与 WPS noteUrl 分离，双目标同时开时互不覆盖） */
   craftNoteUrl?: string;
   title?: string;
@@ -254,15 +259,36 @@ export function getMappedEntry(itemKey: string): SyncMappingEntry | undefined {
  * 不放宽 getMappedEntry 本体——WPS 主流程依赖 noteId 守卫，
  * craft-only 条目若被它放行会导致 WPS 可见性校验误判、误删映射。
  */
+/** 设置或解除单篇 Craft 目标；只改目标字段并保留 WPS 与历史同步状态。 */
+export function setCraftTarget(itemKey: string, craftDocId?: string): void {
+  itemKey = normalizeMappingKey(itemKey);
+  const mapping = loadMapping();
+  const entry: SyncMappingEntry = {
+    ...(mapping[itemKey] || { lastSync: 0 }),
+    craftTargetExplicit: true,
+  };
+  const target = String(craftDocId || "").trim();
+  if (target) entry.craftDocId = target;
+  else {
+    delete entry.craftDocId;
+    delete entry.craftNoteUrl;
+    delete entry.craftNoteModified;
+    delete entry.craftContentHash;
+    delete entry.markerBlockId;
+    delete entry.craftOwnership;
+    delete entry.craftEnvelope;
+  }
+  mapping[itemKey] = entry;
+  saveMapping(mapping);
+}
+
 export function getCraftMappedEntry(
   itemKey: string,
 ): SyncMappingEntry | undefined {
   itemKey = normalizeMappingKey(itemKey);
   const mapping = loadMapping();
   const entry = mapping[itemKey];
-  if (entry?.craftDocId) {
-    return entry;
-  }
+  if (entry?.craftDocId || entry?.craftTargetExplicit) return entry;
   return undefined;
 }
 
@@ -297,6 +323,7 @@ export function recordSyncResult(
     markerBlockId?: string;
     craftOwnership?: string;
     wpsMarkerBlockId?: string;
+    craftEnvelope?: ReauthoringEnvelope;
   },
 ): void {
   itemKey = normalizeMappingKey(itemKey);
@@ -350,6 +377,8 @@ export function recordSyncResult(
   }
   if (result.craftOwnership !== undefined)
     entry.craftOwnership = result.craftOwnership;
+  if (result.craftEnvelope !== undefined)
+    entry.craftEnvelope = result.craftEnvelope;
   mapping[itemKey] = entry;
   saveMapping(mapping);
 }
@@ -375,6 +404,7 @@ const CRAFT_MAPPING_FIELDS = [
   "craftContentHash",
   "markerBlockId",
   "craftOwnership",
+  "craftEnvelope",
 ] as const;
 
 /**

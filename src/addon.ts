@@ -1,3 +1,6 @@
+import { UiOperationRegistry } from "./modules/ui/registry";
+import type { ReadingPreviewState } from "./modules/ui/readingPreviewController";
+
 import { config } from "../package.json";
 import { DialogHelper } from "zotero-plugin-toolkit";
 import hooks from "./hooks";
@@ -18,6 +21,12 @@ class Addon {
       window: Window;
     };
     dialog?: DialogHelper;
+    ui: {
+      operations: UiOperationRegistry;
+      readingPreview?: ReadingPreviewState;
+      analysisWorkbench?: Window;
+      syncHistory?: Window;
+    };
   };
   // Lifecycle hooks
   public hooks: typeof hooks;
@@ -30,6 +39,7 @@ class Addon {
       config,
       env: __env__,
       initialized: false,
+      ui: { operations: new UiOperationRegistry() },
       ztoolkit: createZToolkit(),
     };
     this.hooks = hooks;

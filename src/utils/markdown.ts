@@ -225,7 +225,7 @@ function renderBlockLatex(
  * 表格行分割：支持 GFM 尾 | 可选（缺尾 | 不丢最后一列），
  * 且 `\|` 转义管道不作为分隔符（还原为字面 |）。
  */
-function splitTableRow(line: string): string[] {
+export function splitTableRow(line: string): string[] {
   const cells: string[] = [];
   let buf = "";
   for (let k = 0; k < line.length; k++) {

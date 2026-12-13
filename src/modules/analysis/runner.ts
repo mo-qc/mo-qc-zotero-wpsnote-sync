@@ -1,4 +1,5 @@
 import { readAttachmentFingerprint } from "./evidenceFingerprint";
+import type { WebSourceAnchor } from "../../types/pko";
 /**
  * 单篇论文分析执行。
  *
@@ -58,6 +59,7 @@ export interface AnalysisOutcome {
   /** 模型回退到非 lastUsed 条目时的模型名 */
   modelFallback?: string;
   quotes?: unknown[];
+  webSourceAnchors?: WebSourceAnchor[];
   usage?: AnalysisUsage;
   sources?: AnalysisSources;
 }
@@ -158,6 +160,7 @@ async function runAgent(
 ): Promise<{
   markdown: string;
   quotes: unknown[];
+  webSourceAnchors?: WebSourceAnchor[];
   usage?: AnalysisUsage;
   sources: AnalysisSources;
 }> {
@@ -218,6 +221,7 @@ async function runAgent(
   let collected = "";
   let finalized = false;
   let quotes: unknown[] = [];
+  let webSourceAnchors: WebSourceAnchor[] | undefined;
   let usage: AnalysisUsage | undefined;
   const sources: AnalysisSources = {};
   const artifacts = new Map<string, boolean>();
@@ -245,13 +249,12 @@ async function runAgent(
               String(event.text ?? "");
           }
           if (event?.type === "usage") {
-            usage ??= {};
             if (
               Number.isFinite(event.percentage) &&
               event.percentage >= 0 &&
               event.percentage <= 100
             )
-              usage.percentage = event.percentage;
+              (usage ??= {}).percentage = event.percentage;
             for (const field of [
               "inputTokens",
               "outputTokens",
@@ -260,10 +263,10 @@ async function runAgent(
             ] as const) {
               const value = event[field];
               if (Number.isSafeInteger(value) && value >= 0)
-                usage[field] = value;
+                (usage ??= {})[field] = value;
             }
             if (typeof event.contextWindowIsAuthoritative === "boolean") {
-              usage.contextWindowIsAuthoritative =
+              (usage ??= {}).contextWindowIsAuthoritative =
                 event.contextWindowIsAuthoritative;
             }
           }
@@ -281,6 +284,39 @@ async function runAgent(
             sources.artifacts = artifacts.size;
           }
           if (event?.type === "final") {
+            webSourceAnchors = Array.isArray(event.webSourceAnchors)
+              ? event.webSourceAnchors.map((anchor: unknown) => {
+                  if (
+                    !anchor ||
+                    typeof anchor !== "object" ||
+                    Array.isArray(anchor)
+                  )
+                    return {
+                      offset: undefined,
+                      sources: [],
+                    } as WebSourceAnchor;
+                  const value = anchor as Record<string, unknown>;
+                  return {
+                    ...(Object.hasOwn(value, "offset")
+                      ? { offset: value.offset }
+                      : {}),
+                    sources: Array.isArray(value.sources) ? value.sources : [],
+                    ...(value.placement === "end" ||
+                    value.placement === "inline"
+                      ? { placement: value.placement }
+                      : {}),
+                    ...(Array.isArray(value.phrases)
+                      ? {
+                          phrases: value.phrases.filter(
+                            (phrase): phrase is string =>
+                              typeof phrase === "string",
+                          ),
+                        }
+                      : {}),
+                    ...(typeof value.id === "string" ? { id: value.id } : {}),
+                  };
+                })
+              : undefined;
             if (Array.isArray(event.webSourceAnchors)) {
               const urls = new Set<string>();
               for (const anchor of event.webSourceAnchors) {
@@ -359,7 +395,13 @@ async function runAgent(
       return { ...quote, attachmentFingerprint };
     });
   }
-  return { markdown: text, quotes, sources, ...(usage ? { usage } : {}) };
+  return {
+    markdown: text,
+    quotes,
+    sources,
+    ...(webSourceAnchors ? { webSourceAnchors } : {}),
+    ...(usage ? { usage } : {}),
+  };
 }
 
 /**

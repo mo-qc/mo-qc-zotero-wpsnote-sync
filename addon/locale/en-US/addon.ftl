@@ -167,9 +167,9 @@ menu-analysis-item = AI Analyze This Paper
 menu-analysis-workbench = AI Analysis Workbench…
 menu-analysis-group = AI Analysis
 analysis-workbench-title = AI Paper Analysis
-analysis-local-note = Create local reading note
+analysis-local-note = Preview local reading note
 analysis-local-note-select-one = Select one paper to create a local reading note.
-analysis-local-note-created = Created the Zotero reading note.
+analysis-local-note-created = Saved the Zotero reading note.
 analysis-workbench-help = Tick the papers to process, pick an analysis prompt, then hit "Run". Body text comes from llm-for-zotero's MinerU Markdown first and falls back to PDF text; the result is written as a child note and pushed to WPS / Craft.
 analysis-workbench-empty = Nothing is selected in the main window. Select items in the item list, then hit "Refresh selection".
 analysis-refresh-selection = Refresh selection
@@ -201,6 +201,7 @@ error-label-craft-protection = [Craft write protection]
 advice-craft-protection = Review the existing Craft document first. Checking the network or forcing a sync will not override write protection.
 
 analysis-preview-title = Preview Zotero analysis child note
+analysis-approval-binding = Approval binding (applies only to this preview)
 analysis-preview-save = Save locally
 analysis-preview-sync = Save and sync
 analysis-preview-cancel = Cancel
@@ -213,3 +214,177 @@ analysis-file-option = Also save a Markdown file ({ $directory })
 analysis-file-unavailable = Set a valid Markdown directory in Archive to save a file copy.
 analysis-file-saved = Saved Markdown file { $name }
 analysis-file-failed = The child note was saved. The Markdown file could not be written: { $error }
+
+menu-generate-note = Generate / Update Note
+menu-preview-note = Preview Before Write…
+menu-review-candidates = Review Candidates ({ $n })
+menu-open-in = Open in…
+menu-more = More
+menu-capability-pending = Candidate review will be available in the reauthoring stage
+menu-link-unavailable = No link is available for this item
+
+menu-action-generate = Generate note
+menu-action-generate-disabled = Select one library item
+menu-action-rebuild = Rebuild note
+menu-action-rebuild-disabled = Unavailable in the current context
+menu-action-preview = Preview note
+menu-action-preview-disabled = Select one library item
+menu-action-workbench = Analysis workbench
+menu-action-workbench-disabled = Unavailable in the current context
+menu-action-followup = Ask a follow-up
+menu-action-followup-disabled = Unavailable in the current context
+menu-action-freshness = Check freshness
+menu-action-freshness-disabled = Unavailable in the current context
+menu-action-open-craft = Open in Craft
+menu-action-open-craft-disabled = No link is available for this item
+menu-action-open-wps = Open in WPS
+menu-action-open-wps-disabled = No link is available for this item
+menu-action-open-zotero = Open in Zotero
+menu-action-open-zotero-disabled = No link is available for this item
+menu-action-copy-links = Copy links
+menu-action-copy-links-disabled = Unavailable in the current context
+menu-action-pull = Pull remote changes
+menu-action-pull-disabled = Unavailable in the current context
+menu-action-review-candidates = Review candidates
+menu-action-review-candidates-disabled = Unavailable in the current context
+menu-action-four-way-diff = Compare four versions
+menu-action-four-way-diff-disabled = Unavailable in the current context
+menu-action-new-version = Create version
+menu-action-new-version-disabled = Unavailable in the current context
+menu-action-finalize = Finalize
+menu-action-finalize-disabled = Unavailable in the current context
+menu-action-export = Export copy
+menu-action-export-disabled = Unavailable in the current context
+menu-action-capability = View capabilities
+menu-action-capability-disabled = Unavailable in the current context
+
+onboarding-title = Welcome to Literature Note
+
+onboarding-steps = 1. Zotero child notes are ready.
+    2. Connect Craft / WPS later in plugin settings.
+    3. Open a read-only example. AI analysis requires llm-for-zotero.
+
+onboarding-example = Open example preview
+
+onboarding-skip = Skip
+
+onboarding-sample = Unprocessed · This read-only example will not be saved or synced.
+
+menu-action-sync = Sync notes
+menu-action-sync-disabled = Unavailable in the current context
+
+menu-action-force-sync = Force sync
+menu-action-force-sync-disabled = Unavailable in the current context
+
+menu-action-history = Sync history
+menu-action-history-disabled = Unavailable in the current context
+
+onboarding-connect = Open settings to connect Craft / WPS
+
+analysis-change-summary = Content slots: +{ $added } added · ~{ $modified } changed · −{ $removed } removed · { $total } total
+analysis-change-summary-no-baseline = { $total } content slots · No comparable baseline
+
+analysis-change-summary-evidence = Finding evidence: verified { $verified } · passage { $passage } · conservative { $conservative } · unverified { $unverified }
+
+analysis-operation-error = The literature note operation did not complete successfully. Check capability and connection status before retrying.
+analysis-operation-done = The literature note operation completed.
+
+sync-status-target = { $target }: { $ok } succeeded, { $fail } failed, { $partial } partial
+
+analysis-phase-number = Current stage: { $stage } / 8 · { $name }
+analysis-phase-failed = Stage { $stage } did not complete
+
+analysis-stage-read = Read
+analysis-stage-structure = Structure
+analysis-stage-evidence = Gather evidence
+analysis-stage-compose = Compose
+analysis-stage-preview = Preview and approve
+analysis-stage-distribute = Distribute
+analysis-stage-readback = Read back
+analysis-stage-review = Review
+
+analysis-distribution-partial = Partially completed
+
+analysis-preview-unprocessed = Unprocessed · This preview is read-only. It adds no findings and does not save or sync.
+
+analysis-artifact-mineru = Source: MinerU extraction
+analysis-artifact-synthetic = Source: synthetic paper structure
+
+sync-status-no-writes = Remote write requests: 0
+
+menu-capability-report = Capability report
+menu-action-craft-target = Set Craft target for this item…
+menu-action-craft-target-disabled = Select one item to set its Craft target
+menu-action-craft-target-verify = Verify and continue…
+menu-action-craft-target-confirm = Bind this item
+menu-action-craft-target-clear = Unbind this item
+menu-action-craft-target-cancel = Cancel
+menu-action-craft-target-current = Current target: { $target }
+menu-action-craft-target-input-help = Paste a Craft share link or API document ID. A read-only check runs before you confirm the binding.
+menu-action-craft-target-legacy = Could not uniquely verify the document; use its API document ID
+menu-action-craft-target-title = Set Craft target for this item
+menu-action-craft-target-none = Not set
+menu-action-craft-target-invalid = Enter a Craft API document ID or valid Craft share link
+menu-action-craft-target-unconfigured = Configure the Craft API first
+menu-action-craft-target-no-title = Untitled
+menu-action-craft-target-confirm-title = Confirm Craft target
+menu-action-craft-target-confirm-body = Only this item will be rebound to: { $title } · { $id }. The old document remains; nothing has been synced.
+menu-action-craft-target-changed = The document identity or state changed. Verify it again.
+menu-action-craft-target-bound = Bound to { $target }; nothing has been synced and Craft content was not modified.
+menu-action-craft-target-cleared = This item's Craft target was cleared; the remote document was not modified.
+
+
+candidate-review-title = Review synchronized changes
+candidate-review-prompt = Choose one decision for every candidate before applying.
+candidate-review-incomplete = Choose one decision for every candidate before applying.
+candidate-review-empty = No pending readback candidates.
+candidate-review-capabilities = Reauthoring capabilities
+candidate-review-unknown = Unknown
+candidate-review-metadata = Source: { $origin } · Modified by: { $author } · Time: { $time }
+candidate-review-source = Source attribution
+candidate-review-source-placeholder = Select source…
+candidate-review-origin-craft = Craft AI
+candidate-review-origin-wps = WPS AI
+candidate-review-origin-manual = Manual
+candidate-review-origin-zotero = Zotero
+candidate-review-origin-agent = Agent
+candidate-review-slot = Target slot
+candidate-review-slot-placeholder = Select target slot…
+candidate-review-decision-adopt = Adopt
+candidate-review-decision-keep = Keep current text
+candidate-review-decision-new-version = Save as new version
+candidate-review-decision-skip = Skip
+candidate-review-apply = Apply decisions
+
+candidate-history-title = Finalized versions
+candidate-history-restore = Restore version { $version } as a local draft
+candidate-history-unavailable = Cannot restore: the version is incompatible or the draft has changed. Reopen the review window.
+candidate-history-restored = Restored as a local draft. Not approved or synchronized.
+
+candidate-final-preview = Preview current draft
+candidate-final-local = Finalize locally in Zotero (no distribution)
+candidate-final-failed = Could not finalize. Reopen the review window.
+
+sync-status-unconfirmed = Outcome unknown: { $unknown }; not attempted: { $skipped }. Inspect the destination without making changes before retrying.
+
+sync-status-target-reachable = Read-only checks reached { $n } destination(s), but could not confirm whether the writes completed.
+
+candidate-method-present = Method detected; invocation not verified
+candidate-method-absent = Method not detected
+
+candidate-review-conflict = Decisions were not applied. Check the selected sources and slots. If the draft has changed, reopen the review window.
+
+candidate-final-distribute = Review final distribution
+candidate-final-history-retained = Earlier versions are retained; this version is locked locally in Zotero
+candidate-final-new-target = Create a new note
+candidate-final-confirm-distribute = Confirm finalization and distribute to the listed targets
+candidate-final-local-locked = Zotero: final version locked
+candidate-final-result-success = Written
+candidate-final-result-failed = Failed
+candidate-final-result-unknown = Write status unknown; do not retry blindly
+candidate-final-result-not-attempted = Not attempted
+candidate-final-result-partial = Partially written
+
+reading-figure-cards = Figure cards
+reading-figure-cards-empty = No figure assets are available
+reading-figure-cards-not-uploaded = Image remains local and has not been uploaded

@@ -12,6 +12,13 @@ describe("blockDiff", function () {
       expect(out).to.deep.equal(["第一段", "第二段", "# 标题"]);
     });
 
+    it("keeps multiline display math with internal blank lines in one block", function () {
+      const formula = "$$\na+b\n\nc+d\n$$";
+      expect(
+        splitTopLevelBlocks(`# Title\n\n${formula}\n\nTail`),
+      ).to.deep.equal(["# Title", formula, "Tail"]);
+    });
+
     it("keeps callout with internal blank lines as one block", function () {
       const md = "<callout>📋 摘要\n\n多段内容</callout>\n\n下一段";
       expect(splitTopLevelBlocks(md)).to.deep.equal([
@@ -25,6 +32,14 @@ describe("blockDiff", function () {
       expect(splitTopLevelBlocks(md)).to.deep.equal([
         "```js\nconst a = 1;\n\nconst b = 2;\n```",
         "之后",
+      ]);
+    });
+
+    it("keeps tilde fences and does not close them on shorter fences", function () {
+      const code = "~~~~js\n~~~\n\nconst x = 1;\n~~~~";
+      expect(splitTopLevelBlocks(`${code}\n\nTail`)).to.deep.equal([
+        code,
+        "Tail",
       ]);
     });
 

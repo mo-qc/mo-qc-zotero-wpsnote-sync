@@ -44,6 +44,7 @@ describe("craft search fallback ownership", function () {
   let globals: TestGlobals;
   const originals: Record<string, any> = {};
   const STUBBED = [
+    "probeGet",
     "searchDocuments",
     "createDocuments",
     "fetchBlocks",
@@ -59,6 +60,7 @@ describe("craft search fallback ownership", function () {
       originals[name] = proto[name];
       proto[name] = async () => {
         calls[name] = (calls[name] || 0) + 1;
+        if (name === "probeGet") return { status: 200 };
         if (name === "searchDocuments") {
           return { items: [{ id: "OTHER-DOC", title: "Shared Title" }] };
         }
@@ -88,6 +90,50 @@ describe("craft search fallback ownership", function () {
     for (const name of STUBBED) proto[name] = originals[name];
     for (const key of Object.keys(getAllMappings())) removeMappedNote(key);
     globals?.restore();
+  });
+
+  it("uses an explicitly mapped Craft target instead of the legacy Extra id", async function () {
+    const item = makeItem("EXPLICIT1");
+    const extra = "ZWS-Craft-Id: LEGACY-EXTRA-DOC";
+    item.setField("extra", extra);
+    recordSyncResult(mappingKeyFor({ key: item.key, libraryID: 1 }), {
+      success: true,
+      noteId: "WPS-ONLY-MAPPING",
+    });
+    const observedIds: string[] = [];
+    const proto = CraftClient.prototype as any;
+    proto.listDocuments = async () => ({ items: [] });
+    proto.fetchBlocks = async (id: string) => {
+      observedIds.push(id);
+      throw new Error("stop after target lookup");
+    };
+
+    await syncItemCraft(item, {
+      include: NO_CONTENT,
+      bodyTemplate: "{{#if hasAnnotations}}<p>x</p>{{/if}}",
+    });
+
+    expect(observedIds[0]).to.equal("LEGACY-EXTRA-DOC");
+    expect(item.getField("extra")).to.equal(extra);
+  });
+
+  it("restores the legacy Extra target when no explicit per-item target exists", async function () {
+    const item = makeItem("LEGACY001");
+    item.setField("extra", "ZWS-Craft-Id: LEGACY-EXTRA-DOC");
+    const observedIds: string[] = [];
+    const proto = CraftClient.prototype as any;
+    proto.listDocuments = async () => ({ items: [] });
+    proto.fetchBlocks = async (id: string) => {
+      observedIds.push(id);
+      throw new Error("stop after target lookup");
+    };
+
+    await syncItemCraft(item, {
+      include: NO_CONTENT,
+      bodyTemplate: "{{#if hasAnnotations}}<p>x</p>{{/if}}",
+    });
+
+    expect(observedIds[0]).to.equal("LEGACY-EXTRA-DOC");
   });
 
   it("never adopts a document already mapped to another item", async function () {

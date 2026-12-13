@@ -1,3 +1,12 @@
+import {
+  readReleasedBody,
+  remoteSurfaceValidator,
+  revokeReleasedBodies,
+  takeRemoteReview,
+} from "./analysis/previewStore";
+import type { ComposeTree } from "../types/pko";
+import { pkoStore } from "./pko/store";
+import { persistApprovedComposeTree } from "./pko";
 /**
  * Zotero → WPS/Craft 笔记同步引擎。
  */
@@ -18,12 +27,23 @@ import {
   ZoteroNote,
   ZoteroNoteImage,
 } from "../utils/xmlBuilder";
-import { getPref, getMcpConfig, getSyncTargets } from "../utils/prefs";
+import {
+  getPref,
+  getMcpConfig,
+  getSyncTargets,
+  getCraftConfig,
+} from "../utils/prefs";
 import { getString } from "../utils/locale";
-import { syncItemCraft } from "./craftSync";
+import { getCraftClient } from "./craftClient";
+import {
+  partitionFingerprint,
+  readCraftDocIdFromExtra,
+  syncItemCraft,
+} from "./craftSync";
 import { PARTITION_PHRASE } from "../utils/partition";
 import {
   getMappedEntry,
+  getCraftMappedEntry,
   getAllMappings,
   getWpsContentHash,
   recordSyncResult,
@@ -200,6 +220,69 @@ export async function syncItemWithLock(
   return withOperationLock(operationLock, "api.syncItem", () =>
     syncItem(item, options),
   );
+}
+
+export function resolveAnalysisCraftTarget(
+  item: Zotero.Item,
+): string | undefined {
+  if (!Boolean(getPref("updateExisting"))) return undefined;
+  const mapped = getCraftMappedEntry(mappingKeyFor(item));
+  return (
+    mapped?.craftDocId ??
+    (mapped?.craftTargetExplicit ? undefined : readCraftDocIdFromExtra(item))
+  );
+}
+
+export function resolveAnalysisWpsTarget(item: Zotero.Item): string | undefined {
+  if (!Boolean(getPref("updateExisting"))) return undefined;
+  return getMappedEntry(mappingKeyFor(item))?.noteId ?? readNoteIdFromExtra(item);
+}
+
+export async function captureAnalysisSyncTarget(
+  item: Zotero.Item,
+  signal: AbortSignal,
+) {
+  const capture = async (only?: "craft" | "wps") => {
+    const update = Boolean(getPref("updateExisting"));
+    return Promise.all(
+      getSyncTargets()
+        .filter((surface) => !only || only === surface)
+        .map(async (surface) => {
+          checkCancelled(signal);
+          if (surface === "craft") {
+            const config = getCraftConfig();
+            const id = update ? resolveAnalysisCraftTarget(item) : undefined;
+            const client = getCraftClient(config.link, config.token, signal);
+            const snapshot = id
+              ? partitionFingerprint([await client.fetchBlocks(id)])
+              : undefined;
+            return {
+              surface,
+              update,
+              config,
+              id,
+              snapshot,
+              archiveByTag: getPref("craftArchiveByTag"),
+            };
+          }
+          const config = getMcpConfig();
+          const id = resolveAnalysisWpsTarget(item);
+          const client = getClient();
+          const snapshot = id ? await client.readNoteFull(id) : undefined;
+          return { surface, update, config, id, snapshot };
+        }),
+    );
+  };
+  const reviewed = await capture();
+  return async (surface?: "craft" | "wps") => {
+    if (
+      JSON.stringify(
+        reviewed.filter((entry) => !surface || entry.surface === surface),
+      ) !== JSON.stringify(await capture(surface))
+    )
+      throw new Error("Remote sync destination changed; review again");
+    checkCancelled(signal);
+  };
 }
 
 export function getClient(options?: SyncOptions): WpsMcpClient {
@@ -394,7 +477,11 @@ export function mergeSyncResults(
 ): SyncResult {
   const targetResults: TargetSyncResult[] = results.map((r, i) => ({
     target: targets[i],
+    outcome: r.outcome ?? (r.success ? "success" : "failed"),
+    ...(r.readback ? { readback: r.readback } : {}),
     success: r.success,
+    ...(r.partialWarning ? { partial: true } : {}),
+    ...(r.unchanged ? { unchanged: true } : {}),
     noteId: r.noteId,
     noteUrl: r.noteUrl,
     error: r.error,
@@ -425,32 +512,137 @@ export function mergeSyncResults(
   };
 }
 
+/** Observation only: reachability does not establish whether a write committed. */
+async function observeUnknownTarget(
+  target: "craft" | "wps", id: string | undefined, options?: SyncOptions,
+): Promise<SyncResult["readback"]> {
+  if (!id) return "no-target";
+  if (options?.signal?.aborted) return "unavailable";
+  try {
+    if (target === "craft") {
+      const cfg = getCraftConfig();
+      const root = await getCraftClient(cfg.link, cfg.token, options?.signal).fetchBlocks(id);
+      if (root?.id !== id) return "unavailable";
+    } else if (!(await getClient(options).readNoteFull(id)).trim()) {
+      return "unavailable";
+    }
+    return options?.signal?.aborted ? "unavailable" : "reachable";
+  } catch {
+    return "unavailable";
+  }
+}
+
 async function syncItemUnlocked(
   item: Zotero.Item,
   options?: SyncOptions,
 ): Promise<SyncResult> {
   const targets = getSyncTargets();
-  // 双目标：串行执行各自完整流程（Craft 独立执行路径，模板/锁/触发机制共用），聚合结果
-  if (targets.length > 1) {
-    const results: SyncResult[] = [];
-    for (const t of targets) {
-      results.push(
-        t === "craft"
-          ? await syncItemCraft(item, options)
-          : await syncItemWps(item, options),
+  const bodies = options?.remoteReview
+    ? await takeRemoteReview(options.remoteReview, item, targets)
+    : undefined;
+  const runTarget = async (target: "wps" | "craft") => {
+    const notify = (stage: "running" | "done" | "partial" | "failed") => {
+      try {
+        if (!options?.signal?.aborted)
+          options?.onTargetProgress?.(target, stage);
+      } catch {
+        /* UI observers must not change sync outcomes. */
+      }
+    };
+    notify("running");
+    let enteredWriter = false;
+    try {
+      checkCancelled(options?.signal);
+      const body = bodies?.find((entry) => entry.surface === target);
+      if (target === "craft" && body?.approvedComposeTree && !body.finalized) {
+        const tree = body.approvedComposeTree as ComposeTree;
+        const existing = await pkoStore.readOnly(tree.pkoId);
+        if (!existing)
+          throw new Error("Approved PKO has no durable source snapshot; initialize it from the approved preparation before synchronization");
+        await persistApprovedComposeTree(tree.pkoId, tree);
+        const current = await pkoStore.readOnly(tree.pkoId);
+        if (!current || current.itemId !== item.id || current.final?.locked ||
+            current.composeTree?.payloadDigest && current.composeTree.payloadDigest !== tree.payloadDigest)
+          throw new Error("Approved ComposeTree no longer matches the current PKO");
+
+      }
+      // 在消费正文之前取「首写前复核」闭包：writer 紧贴第一个写请求前
+      // 再验一次目标与审批，填平许可消费到首写之间的异步变更窗口。
+      const validateAtWrite = body
+        ? remoteSurfaceValidator(body, target)
+        : undefined;
+      const wpsBody = target === "wps" && body ? await readReleasedBody(body, "wps") : undefined;
+      checkCancelled(options?.signal);
+      enteredWriter = true;
+      const result = await (target === "craft"
+        ? syncItemCraft(item, options, body, validateAtWrite)
+        : syncItemWps(
+            item,
+            options,
+            wpsBody,
+            validateAtWrite,
+            body?.targetId,
+          ));
+      notify(
+        !result.success ? "failed" : result.partialWarning ? "partial" : "done",
       );
+      return bodies && !result.success && result.errorType === "network"
+        ? { ...result, outcome: "unknown" as const, readback: await observeUnknownTarget(target, result.noteId ?? body?.targetId, options) }
+        : result;
+    } catch (error) {
+      notify("failed");
+      if (!bodies) throw error;
+      return {
+        success: false, itemKey: item.key, title: item.getField("title") as string,
+        error: getString("err-unknown"),
+        ...(enteredWriter ? { readback: "unavailable" as const } : {}),
+        outcome: enteredWriter ? "unknown" as const : options?.signal?.aborted ? "not-attempted" as const : "failed" as const,
+      };
     }
-    return mergeSyncResults(results, targets);
+  };
+  try {
+    // 双目标：串行执行各自完整流程（Craft 独立执行路径，模板/锁/触发机制共用），聚合结果
+    if (targets.length > 1) {
+      const results: SyncResult[] = [];
+      for (const t of targets) {
+        if (bodies && results.some((result) => result.outcome === "unknown")) {
+          results.push({ success: false, itemKey: item.key, title: item.getField("title") as string, outcome: "not-attempted" });
+        } else {
+          results.push(await runTarget(t));
+        }
+      }
+      return mergeSyncResults(results, targets);
+    }
+    const target = targets[0] === "craft" ? "craft" : "wps";
+    const result = await runTarget(target);
+    return {
+      ...result,
+      targetResults: [
+        {
+          target,
+          outcome: result.outcome ?? (result.success ? "success" : "failed"),
+          ...(result.readback ? { readback: result.readback } : {}),
+          success: result.success,
+          noteId: result.noteId,
+          noteUrl: result.noteUrl,
+          error: result.error,
+          ...(result.partialWarning ? { partial: true } : {}),
+          ...(result.unchanged ? { unchanged: true } : {}),
+        },
+      ],
+    };
+  } finally {
+    if (bodies) revokeReleasedBodies(bodies);
   }
-  return targets[0] === "craft"
-    ? syncItemCraft(item, options)
-    : syncItemWps(item, options);
 }
 
 /** WPS 目标执行路径（单目标与双目标共用） */
 async function syncItemWps(
   item: Zotero.Item,
   options?: SyncOptions,
+  approvedBody?: string,
+  validateAtWrite?: () => Promise<void>,
+  approvedTargetId?: string,
 ): Promise<SyncResult> {
   const result: SyncResult = {
     success: false,
@@ -472,7 +664,7 @@ async function syncItemWps(
     // 附件路径须在渲染（含 hash）之前确认，否则失效路径会进入正文与指纹
     await hydrateAttachmentPaths(data);
     const title = buildNoteTitle(data, titleTemplate);
-    const xml = buildNoteXml(data, bodyTemplate);
+    const xml = approvedBody ?? buildNoteXml(data, bodyTemplate);
     // 内容级基准：子笔记/批注修改不会 bump 父条目 dateModified，只有渲染正文
     // 的指纹才能真正判断"本次有没有需要推送的变化"。
     contentHash = computeContentHash(xml);
@@ -505,6 +697,9 @@ async function syncItemWps(
         mapped = { noteId: extraNoteId, noteUrl: "" };
       }
     }
+
+    if (approvedTargetId !== undefined && (mapped?.noteId ?? "") !== approvedTargetId)
+      throw new Error("WPS destination changed; review again");
 
     // 校验映射笔记在 WPS 端仍可见（排除回收站）：笔记被删除后
     // get_note_outline 仍可读到回收站内容，但 search_notes/list_notes
@@ -545,6 +740,8 @@ async function syncItemWps(
         visible = true;
       }
       if (!visible) {
+        if (approvedBody !== undefined)
+          throw new Error("WPS destination unavailable; review again");
         ztoolkit.log(
           "Mapped note trashed in WPS, clearing mapping",
           item.key,
@@ -574,6 +771,7 @@ async function syncItemWps(
     ) {
       ztoolkit.log("Content-hash WPS sync: skip unchanged render", item.key);
       result.success = true;
+      result.unchanged = true;
       result.noteId = mappedEntry.noteId;
       result.noteUrl = mappedEntry.noteUrl;
       recordSyncResult(mappingKeyFor(item), {
@@ -684,6 +882,8 @@ async function syncItemWps(
         return result;
       }
       if (resolution === "create-copy") {
+        if (approvedBody !== undefined)
+          throw new Error("WPS destination changed; review again");
         noteId = undefined;
         noteUrl = undefined;
         mapped = undefined;
@@ -699,7 +899,7 @@ async function syncItemWps(
 
     // 2. 映射未命中时，按标题关键词搜索（用文献标题本身做锚点，
     //    与标题模板前缀无关，避免用户改模板后兜底失效重复建笔记）
-    if (!noteId && updateExisting) {
+    if (!noteId && updateExisting && approvedBody === undefined) {
       const existing = (await client.searchNotes(
         data.title,
         10,
@@ -743,10 +943,16 @@ async function syncItemWps(
 
     // 3. 仍无匹配则新建笔记
     if (!noteId) {
+      // 首写前最后复核：目标快照或审批在此刻失效则零写退出
+      await validateAtWrite?.();
+      checkCancelled(options?.signal);
       const created = await client.createNote(title);
       noteId = created.noteId;
       noteUrl = created.noteUrl;
       wasCreated = true;
+      // 创建空笔记后再次核验审批/目标，失效时不继续写正文块。
+      await validateAtWrite?.();
+      checkCancelled(options?.signal);
       registerCreatedNote();
     }
 
@@ -755,7 +961,7 @@ async function syncItemWps(
     try {
       outline = await client.getNoteOutline(noteId);
     } catch (err: any) {
-      if (mapped && isMappingInvalidError(err)) {
+      if (mapped && isMappingInvalidError(err) && approvedBody === undefined) {
         ztoolkit.log("Mapped note invalid, recreating", item.key, noteId);
         // 只清 WPS 目标字段：Craft 侧的 docId / 基准不能跟着丢
         clearTargetMapping(mappingKeyFor(item), "wps");
@@ -784,6 +990,8 @@ async function syncItemWps(
     let imageAnchorId = firstBlockId;
     let imageAnchorPosition: "before" | "after" = "after";
     if (wasCreated) {
+      await validateAtWrite?.();
+      checkCancelled(options?.signal);
       await client.editBlock(noteId, "replace", {
         block_id: firstBlockId,
         content: xml,
@@ -805,12 +1013,20 @@ async function syncItemWps(
         ztoolkit.log("Append WPS marker failed (non-fatal)", e);
       }
     } else {
+      // 覆盖既有笔记的首写前最后复核（新建路径已在 createNote 前复核）
+      await validateAtWrite?.();
+      checkCancelled(options?.signal);
       const region = await client.replaceZoteroRegion(
         noteId,
         xml,
         PARTITION_PHRASE,
         WPS_MARKER_XML,
         outline,
+        approvedBody !== undefined,
+        async () => {
+          await validateAtWrite?.();
+          checkCancelled(options?.signal);
+        },
       );
       result.wpsMarkerBlockId = region.markerBlockId;
       imageAnchorId = region.imageAnchorId;
@@ -818,14 +1034,16 @@ async function syncItemWps(
     }
 
     // 同步 Zotero 笔记中的图片（外网 URL、内嵌 data URL、本地附件转 base64）
-    const failedImages = await syncNoteImages(
-      client,
-      noteId,
-      imageAnchorId,
-      data.notes,
-      item.libraryID,
-      imageAnchorPosition,
-    );
+    const failedImages = approvedBody
+      ? 0
+      : await syncNoteImages(
+          client,
+          noteId,
+          imageAnchorId,
+          data.notes,
+          item.libraryID,
+          imageAnchorPosition,
+        );
 
     // 同步标签（清理非法字符、emoji、超长层级）
     let tagSyncFailed = false;

@@ -213,6 +213,8 @@ export class CraftClient {
     query?: Record<string, string | number | boolean | undefined>,
     body?: unknown,
     attempt = 0,
+    probe = false,
+    binary = false,
   ): Promise<T> {
     if (!this.base) {
       throw new CraftError("Craft API link 未配置", 0, "NO_LINK");
@@ -263,8 +265,15 @@ export class CraftClient {
       res = await Promise.race([
         fetch(url, {
           method,
-          headers: this.headers(),
-          body: body === undefined ? undefined : JSON.stringify(body),
+          ...(probe || binary ? { redirect: "error" as const } : {}),
+          headers: binary
+            ? { ...this.headers(), "Content-Type": "application/octet-stream" }
+            : this.headers(),
+          body: binary
+            ? (body as ArrayBuffer)
+            : body === undefined
+              ? undefined
+              : JSON.stringify(body),
           signal: controller?.signal,
         }),
         timeout,
@@ -287,13 +296,22 @@ export class CraftClient {
         );
       }
       // 幂等方法（GET/PUT/DELETE）重试一次
+      if (probe) throw new CraftError("Craft probe unreachable", 0, "NETWORK");
       if (transient && attempt < 1) {
         ztoolkit.log(
           `Craft network error, retrying ${method} ${path} (attempt ${attempt + 1})`,
           e,
         );
         await this.sleep(800);
-        return this.request<T>(method, path, query, body, attempt + 1);
+        return this.request<T>(
+          method,
+          path,
+          query,
+          body,
+          attempt + 1,
+          probe,
+          binary,
+        );
       }
       // 主动 abort 会让 race 先拿到 fetch 的 AbortError；超时就统一报超时，
       // 不要把底层取消异常误归类成普通网络错误
@@ -313,6 +331,27 @@ export class CraftClient {
       }
     }
 
+    if (probe) {
+      let payload: unknown;
+      if (res.ok || res.status === 403) {
+        try {
+          payload = await res.json();
+        } catch {
+          /* no usable JSON */
+        }
+      }
+      return {
+        status: res.status,
+        retryAfter: res.headers.get("Retry-After"),
+        body: res.ok ? payload : undefined,
+        policyDenied:
+          res.status === 403 &&
+          !!payload &&
+          typeof payload === "object" &&
+          (Reflect.get(payload, "code") === "policy_default_denied" ||
+            Reflect.get(payload, "error") === "policy_default_denied"),
+      } as T;
+    }
     // 429：尊重 Retry-After，否则指数退避 + 抖动（Craft 文档建议），最多重试 3 次
     if (res.status === 429 && attempt < 3) {
       const retryAfterSec = Number(res.headers.get("Retry-After") || "");
@@ -327,7 +366,15 @@ export class CraftClient {
         path,
       );
       await this.sleep(backoffMs);
-      return this.request<T>(method, path, query, body, attempt + 1);
+      return this.request<T>(
+        method,
+        path,
+        query,
+        body,
+        attempt + 1,
+        probe,
+        binary,
+      );
     }
     // 主动 pacing：空间级预算（100 req/60s，所有客户端共享）接近打满时暂缓，
     // 读 X-RateLimit-Remaining/Reset，避免撞墙后才被动退避。
@@ -402,6 +449,37 @@ export class CraftClient {
     const p = fn().finally(() => this.inflight.delete(key));
     this.inflight.set(key, p);
     return p;
+  }
+
+  async probeGet(
+    path: "/connection" | "/blocks" | "/internal-links" | "/documents",
+    documentId?: string,
+  ) {
+    const query =
+      path === "/blocks"
+        ? { id: documentId, maxDepth: 0 }
+        : path === "/internal-links"
+          ? { level: "block" }
+          : path === "/documents"
+            ? { location: "trash" }
+            : undefined;
+    if (
+      !["/connection", "/blocks", "/internal-links", "/documents"].includes(
+        path,
+      ) ||
+      (path === "/blocks" && !documentId)
+    )
+      throw new CraftError("Invalid probe route");
+    return this.request<{
+      status: number;
+      retryAfter: string | null;
+      body: unknown;
+      policyDenied: boolean;
+    }>("GET", path, query, undefined, 0, true);
+  }
+
+  waitForProbeRetry(ms: number) {
+    return this.sleep(ms);
   }
 
   async connection(): Promise<{ space: CraftSpaceInfo }> {
@@ -531,6 +609,52 @@ export class CraftClient {
     blocks: Array<{ id: string; markdown: string }>,
   ): Promise<{ items: CraftBlock[] }> {
     return this.request("PUT", "/blocks", undefined, { blocks });
+  }
+
+  /** Separate from content updates; deliberately do not echo the read block. */
+  async updateTableFormatting(
+    id: string,
+    headerRow: boolean,
+  ): Promise<{ items: CraftBlock[] }> {
+    if (!id.trim())
+      throw new CraftError("Craft 表格 ID 为空", 0, "INVALID_BLOCK_ID");
+    return this.request("PUT", "/blocks", undefined, {
+      blocks: [{ id, tableFormatting: { headerRow } }],
+    });
+  }
+
+  async createBlockComment(
+    blockId: string,
+    content: string,
+  ): Promise<{ items: { commentId: string }[] }> {
+    if (!blockId.trim() || !content.trim())
+      throw new CraftError("Craft 评论参数为空", 0, "INVALID_COMMENT");
+    return this.request("POST", "/comments", undefined, {
+      comments: [{ blockId, content }],
+    });
+  }
+
+  /** Upload creates a block at the end of the page. Only use on an isolated page after AB approval. */
+  async uploadImage(
+    fileName: string,
+    pageId: string,
+    bytes: ArrayBuffer,
+  ): Promise<{ blockId: string; assetUrl: string }> {
+    if (
+      !/^[a-z0-9][a-z0-9_.-]*\.(png|jpe?g|webp)$/i.test(fileName) ||
+      !pageId.trim() ||
+      !bytes.byteLength
+    )
+      throw new CraftError("Craft 图片参数无效", 0, "INVALID_IMAGE");
+    return this.request(
+      "POST",
+      "/upload",
+      { fileName, position: "end", pageId },
+      bytes,
+      0,
+      false,
+      true,
+    );
   }
 
   async searchDocuments(

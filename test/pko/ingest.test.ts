@@ -1,6 +1,10 @@
 import { expect } from "chai";
 import { readPaperBody } from "../../src/modules/analysis/paperBody";
-import { assemblePaper } from "../../src/modules/pko/ingest";
+import {
+  assemblePaper,
+  fingerprintAbstractSource,
+  hashPkoText,
+} from "../../src/modules/pko/ingest";
 import { resolveSections } from "../../src/modules/pko/structure";
 
 describe("PKO ingestion", function () {
@@ -56,6 +60,18 @@ describe("PKO ingestion", function () {
         stale: false,
       };
     }
+    before.findings.paper = {
+      ...before.findings.syn0,
+      id: "paper",
+      sectionId: "",
+      sourceHash: before.sourceFingerprint,
+    };
+    const unchanged = await assemblePaper(
+      item,
+      input("# 方法\n旧结果\n# 讨论\n稳定结论", 7),
+      before,
+    );
+    expect(unchanged.findings.paper.stale).to.be.false;
     const after = await assemblePaper(
       item,
       input("# 方法\n更新结果\n# 讨论\n稳定结论", 8),
@@ -67,6 +83,7 @@ describe("PKO ingestion", function () {
         .filter((block) => block.stale)
         .map((block) => block.text),
     ).to.deep.equal(["更新结果"]);
+    expect(after.findings.paper.stale).to.be.true;
     expect(after.findings.syn0.stale).to.be.true;
     expect(after.findings.syn1).to.equal(before.findings.syn1);
     expect(after.coveredSectionIds).to.deep.equal(["syn1"]);
@@ -106,5 +123,20 @@ describe("PKO ingestion", function () {
       ).to.deep.equal(["新段"]);
       expect(result.coveredSectionIds).to.be.empty;
     }
+  });
+
+  it("fingerprints an abstract without entering the body fallback chain", async function () {
+    let attachmentReads = 0;
+    const item = {
+      getAttachments: () => {
+        attachmentReads++;
+        return [];
+      },
+      getField: (field: string) =>
+        field === "abstractNote" ? "摘要正文" : "Abstract",
+    } as unknown as Zotero.Item;
+    const fingerprint = await fingerprintAbstractSource(item);
+    expect(fingerprint).to.equal(await hashPkoText("0:0:摘要正文"));
+    expect(attachmentReads).to.equal(1);
   });
 });

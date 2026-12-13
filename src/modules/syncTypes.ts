@@ -6,6 +6,7 @@
 import type { McpInterfaceType } from "./wpsMcpClient";
 import type { ExtractOptions } from "./zoteroItem";
 import type { SyncMappingEntry } from "./syncMapping";
+import type { ReauthoringEnvelope } from "../types/layout";
 
 export type ConflictResolution = "overwrite" | "skip" | "create-copy";
 
@@ -13,6 +14,7 @@ export type ConflictResolution = "overwrite" | "skip" | "create-copy";
 export type ConflictKind = "item" | "wps" | "craft" | "both";
 
 export interface SyncOptions {
+  remoteReview?: object;
   interfaceType?: McpInterfaceType;
   endpoint?: string;
   apiKey?: string;
@@ -24,6 +26,10 @@ export interface SyncOptions {
   bodyTemplate?: string;
   include?: ExtractOptions;
   concurrency?: number;
+  onTargetProgress?: (
+    target: "wps" | "craft",
+    stage: "running" | "done" | "partial" | "failed",
+  ) => void;
   onProgress?: (current: number, total: number, title: string) => void;
   onConflict?: (
     item: Zotero.Item,
@@ -37,8 +43,14 @@ export interface SyncOptions {
 export type SyncErrorType = "network" | "mcp" | "image" | "other";
 
 /** 双目标下每个目标的独立结果（避免聚合后丢失 Craft 的 docId / URL） */
+export type SyncOutcome = "success" | "failed" | "unknown" | "not-attempted";
+
 export interface TargetSyncResult {
+  outcome?: SyncOutcome;
+  readback?: "reachable" | "unavailable" | "no-target";
   target: "wps" | "craft";
+  partial?: boolean;
+  unchanged?: boolean;
   success: boolean;
   /** WPS noteId 或 Craft documentId */
   noteId?: string;
@@ -47,6 +59,10 @@ export interface TargetSyncResult {
 }
 
 export interface SyncResult {
+  outcome?: SyncOutcome;
+  readback?: "reachable" | "unavailable" | "no-target";
+  /** Craft 获批同步写后绑定的再加工信封（严格回读通过后才有） */
+  craftEnvelope?: ReauthoringEnvelope;
   success: boolean;
   itemKey: string;
   title: string;
@@ -63,6 +79,8 @@ export interface SyncResult {
   partialWarning?: string;
   /** WPS 分区 marker 块 id（本次写入后记录，随 recordSyncResult 落映射） */
   wpsMarkerBlockId?: string;
-  /** 仅双目标聚合时有值：各目标独立的成功状态与链接 */
+  /** 已执行端的独立结果 */
   targetResults?: TargetSyncResult[];
+  /** A content-hash match skipped remote writes for this target. */
+  unchanged?: boolean;
 }

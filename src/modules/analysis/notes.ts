@@ -1,3 +1,4 @@
+import { renderZoteroLayout } from "../pko/layout";
 import { saveZoteroHtml } from "../pko/render/zoteroHtml";
 import { readAttachmentFingerprint } from "./evidenceFingerprint";
 import type { AnalysisSources, AnalysisUsage } from "./runner";
@@ -152,6 +153,55 @@ export async function snapshotAnalysisTarget(item: Zotero.Item) {
   return note ? JSON.stringify([note.id, note.getNote()]) : "new";
 }
 
+const trustedReadingBodies = new WeakMap<ReadingLayoutBody, string>();
+
+export interface ReadingLayoutBody {
+  readonly html: string;
+}
+
+const readingCitationPattern = /\[\[(?:cite|quote):[\w, -]+\]\]/g;
+
+async function renderReadingCitations(
+  item: Zotero.Item,
+  template: string,
+  quotes: unknown[],
+) {
+  const markers = [...new Set(template.match(readingCitationPattern) ?? [])];
+  if (!markers.length) return template;
+  const labels = (
+    await renderCitations(item, markers.join("\n"), quotes)
+  ).split("\n");
+  const substitutions = new Map(
+    markers.map((marker, index) => [marker, inline(labels[index])]),
+  );
+  // Only process text, not markup attributes or destinations.
+  return template
+    .split(/(<[^>]+>)/g)
+    .map((part, index) =>
+      index % 2
+        ? part
+        : part.replace(
+            readingCitationPattern,
+            (marker) => substitutions.get(marker) ?? marker,
+          ),
+    )
+    .join("");
+}
+
+export async function prepareReadingLayoutBody(
+  item: Zotero.Item,
+  quotes: unknown[],
+  ...args: Parameters<typeof renderZoteroLayout>
+): Promise<ReadingLayoutBody> {
+  const { html } = renderZoteroLayout(...args);
+  if (!html.trim()) throw new Error("Unable to render reading layout");
+  const body = Object.freeze({
+    html: await renderReadingCitations(item, html, quotes),
+  });
+  trustedReadingBodies.set(body, html);
+  return body;
+}
+
 const approvals = new WeakMap<
   object,
   {
@@ -161,6 +211,8 @@ const approvals = new WeakMap<
     snapshot?: string;
     rendered: string;
     includeLedger: boolean;
+    nativeHtml?: string;
+    nativeTemplate?: string;
   }
 >();
 
@@ -170,7 +222,11 @@ export function approveAnalysisWrite(
   snapshot?: string,
   rendered = markdown,
   includeLedger = false,
+  nativeBody?: ReadingLayoutBody,
 ): object {
+  const nativeTemplate = nativeBody && trustedReadingBodies.get(nativeBody);
+  if (nativeBody && !nativeTemplate)
+    throw new Error("Untrusted reading layout");
   const token = {};
   approvals.set(token, {
     item: `${item.libraryID}:${item.key}`,
@@ -178,6 +234,8 @@ export function approveAnalysisWrite(
     snapshot,
     rendered,
     includeLedger,
+    nativeHtml: nativeBody?.html,
+    nativeTemplate,
     expires: Date.now() + 30_000,
   });
   return token;
@@ -186,6 +244,7 @@ export function approveAnalysisWrite(
 export interface WriteNoteOptions {
   approval: object;
   validateBeforeWrite?: () => Promise<void>;
+  validateAtCommit?: () => void;
   signal?: AbortSignal;
   quotes?: unknown[];
   usage?: AnalysisUsage;
@@ -242,18 +301,18 @@ export async function renderCitations(
     const fingerprint = (await readAttachmentFingerprint(pdf)) || "";
     sources.set(id, { key: pdf.key, fingerprint });
   }
-  const ledger = new Map<string, string>();
+  const ledger = new Map<string, { label: string; state: import("../../types/pko").CiteState; href?: string }>();
   const rendered = markdown.replace(citationPattern, (_, ids: string) =>
     ids
       .split(",")
       .map((id) => {
         const safeId = /^Q_[\w-]+$/.test(id.trim()) ? id.trim() : "未知引用";
-        const record = (label: string) => {
-          ledger.set(safeId, label);
+        const record = (label: string, state: import("../../types/pko").CiteState, href?: string) => {
+          ledger.set(safeId, { label, state, href });
           return label;
         };
         const q = rows.get(id.trim());
-        if (!q) return record("[未核实]");
+        if (!q) return record("[未核实]", "unverified");
         const pdf =
           typeof q.contextItemId === "number"
             ? sources.get(q.contextItemId)
@@ -274,7 +333,7 @@ export async function renderCitations(
               (typeof q.attachmentFingerprint === "string" &&
                 q.attachmentFingerprint !== fingerprint)))
         )
-          return record("[证据过期]");
+          return record("[证据过期]", "unverified");
         const page =
           typeof q.pageHintIndex === "number" &&
           Number.isSafeInteger(q.pageHintIndex) &&
@@ -292,7 +351,8 @@ export async function renderCitations(
           /^[A-Z0-9]{8}$/.test(pdf.key)
         ) {
           return record(
-            `[第 ${page} 页](zotero://open-pdf/library/items/${pdf.key}?page=${page})`,
+            `[第 ${page} 页](zotero://open-pdf/library/items/${pdf.key}?page=${page})`, "verified",
+            `zotero://open-pdf/library/items/${pdf.key}?page=${page}`,
           );
         }
         const label =
@@ -301,21 +361,21 @@ export async function renderCitations(
             ? q.pageHintLabel.trim()
             : "";
         if (label || page)
-          return record(`第 ${label || page} 页 [页码定位不可用]`);
+          return record(`第 ${label || page} 页 [页码定位不可用]`,
+            q.anchorMatch === "passage" || q.sourceMatchSource === "context-text" ? "passage" : "conservative");
         if (
           q.anchorMatch === "passage" ||
           q.sourceMatchSource === "context-text"
         )
-          return record("[段落证据]");
-        return record("[保守引用]");
+          return record("[段落证据]", "passage");
+        return record("[保守引用]", "conservative");
       })
       .join(" "),
   );
   if (!includeLedger) return rendered;
   const entries = [...ledger];
-  const expired = entries.filter(([, label]) => label === "[证据过期]").length;
-  const verified = entries.filter(([, label]) =>
-    label.startsWith("[第 "),
+  const expired = entries.filter(([, { label }]) => label === "[证据过期]").length;
+  const verified = entries.filter(([, { state }]) => state === "verified",
   ).length;
   const input = usage?.inputTokens ?? "未报告";
   const output = usage?.outputTokens ?? "未报告";
@@ -324,7 +384,8 @@ export async function renderCitations(
     usage?.contextWindow && usage.percentage !== undefined
       ? `${usage.percentage}%（${usage.contextWindowIsAuthoritative === true ? "服务商报告" : "宿主报告"}）`
       : "未报告";
-  const bullets = entries.map(([id, label]) => `- ${id} ${label}`);
+  const bullets = entries.map(([id, { label, state, href }]) =>
+    `- ${href ? `[${id}](${href})` : id} · ${state} · ${label}`);
   return [
     rendered,
     "## 证据台账",
@@ -366,7 +427,11 @@ function replaceGeneratedNote(current: string, generated: string): string {
   return current.slice(0, start) + generated + current.slice(boundary);
 }
 
-function renderNoteHtml(markdown: string, options: WriteNoteOptions): string {
+function renderNoteHtml(
+  markdown: string,
+  options: WriteNoteOptions,
+  nativeHtml?: string,
+): string {
   const stamp = new Date().toLocaleString("zh-CN");
   const footer = [
     `分析指令：${escapeHtml(options.promptName)}`,
@@ -392,7 +457,7 @@ function renderNoteHtml(markdown: string, options: WriteNoteOptions): string {
   return (
     ANALYSIS_NOTE_MARK +
     `<p><strong>AI 分析</strong></p>` +
-    markdownToHtml(markdown) +
+    (nativeHtml ?? markdownToHtml(markdown)) +
     `<p><em>${footer}</em></p>` +
     fingerprintComment +
     ANALYSIS_NOTE_END
@@ -493,7 +558,15 @@ export async function writeAnalysisNote(
         options.usage,
         options.sources,
       );
-      if (rendered !== grant.rendered)
+      if (
+        rendered !== grant.rendered ||
+        (grant.nativeTemplate &&
+          (await renderReadingCitations(
+            item,
+            grant.nativeTemplate,
+            options.quotes ?? [],
+          )) !== grant.nativeHtml)
+      )
         throw new Error(
           "Analysis evidence changed since preview; review again",
         );
@@ -524,10 +597,11 @@ export async function writeAnalysisNote(
       }
       if (options.signal?.aborted) throw new Error("Analysis cancelled");
       const current = existing?.getNote() || "";
-      const generated = renderNoteHtml(rendered, options);
+      const generated = renderNoteHtml(rendered, options, grant.nativeHtml);
       const html = existing
         ? replaceGeneratedNote(current, generated)
         : `<div data-schema-version="9">${generated}</div>`;
+      options.validateAtCommit?.();
       const selfSaveMarker = markSelfSave(String(item.key || ""));
       try {
         await saveZoteroHtml(note, html, { notifierData: selfSaveMarker });

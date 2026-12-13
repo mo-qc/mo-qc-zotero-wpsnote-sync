@@ -1,3 +1,15 @@
+import { parsePresentationProfile } from "./pko/layout/profile";
+import { createAbortController } from "./ui/shared";
+
+import {
+  canWriteCraft,
+  probeCraftBoundary,
+  recordCraftCapability,
+  type CraftCapabilityState,
+} from "./pko/craftProbe";
+import { renderOperationError } from "./ui/operationNotice";
+import { pkoStore } from "./pko/store";
+import { createCapabilityProbe } from "./ui/capabilityProbe";
 import { testExportDirectory } from "./exportDirectory";
 import { config } from "../../package.json";
 import { buildNoteTitle, buildNoteXml } from "../utils/xmlBuilder";
@@ -16,6 +28,12 @@ import {
   setPref,
   getAutoSyncLibraryIds,
 } from "../utils/prefs";
+import { bindReadingSettings } from "./ui/readingSettings";
+import { inspectLiveHostCapabilities } from "./ui/hostCapabilities";
+import {
+  bindPreferenceDisclosure,
+  bindPreferenceTabs,
+} from "./ui/preferenceTabs";
 import { WpsMcpClient } from "./wpsMcpClient";
 import { CraftClient } from "./craftClient";
 import { restartChangePoller } from "./changePoller";
@@ -29,6 +47,7 @@ import {
   type AnalysisPrompt,
   type AnalysisPromptMode,
 } from "./analysis/prompts";
+import { bindUiAction } from "./ui/dispatcher";
 import { openAnalysisWorkbench } from "./analysis/workbench";
 import { getString } from "../utils/locale";
 import { injectNativeStyles } from "../utils/nativeStyles";
@@ -257,9 +276,10 @@ function bindAnalysisTab(): void {
     editingId = "";
     render();
   });
-  workbenchBtn?.addEventListener("command", () => {
-    void openAnalysisWorkbench();
-  });
+  workbenchBtn?.addEventListener(
+    "command",
+    bindUiAction("workbench", () => void openAnalysisWorkbench()),
+  );
   render();
 }
 
@@ -469,10 +489,57 @@ function buildLibraryList(doc: Document) {
   }
 }
 
+const craftCapabilityLabels = {
+  connected: "pref-craft-probe-connected",
+  partial: "pref-craft-probe-partial",
+  blocked: "pref-craft-probe-blocked",
+  token_invalid: "pref-craft-probe-token-invalid",
+  rate_limited: "pref-craft-probe-rate-limited",
+  unreachable: "pref-craft-probe-unreachable",
+} as const satisfies Record<CraftCapabilityState, string>;
+
+function showCraftCapability(doc: Document, state: CraftCapabilityState, policyDenied: boolean) {
+  const level = state === "connected" ? "ready" : state === "partial" ? "partial" : "failed";
+  const message = `${getString(craftCapabilityLabels[state])}${policyDenied ? " · policy_default_denied" : ""}`;
+  const row = doc.getElementById("zws-craft-capability");
+  row?.setAttribute("data-probe-state", level);
+  if (row) row.textContent = message;
+  return message;
+}
+
 function bindPrefEvents() {
   const doc = addon.data.prefs?.window.document;
   if (!doc) return;
 
+  const makeProbe = (id: string) =>
+    createCapabilityProbe((state) => {
+      const row = doc.getElementById(id);
+      if (!row) return;
+      row.setAttribute("data-probe-state", state);
+      row.textContent = getString(
+        {
+          untested: "pref-cap-untested",
+          checking: "pref-cap-checking",
+          ready: "pref-cap-verified",
+          failed: "pref-cap-failed",
+        }[state] as
+          | "pref-cap-untested"
+          | "pref-cap-checking"
+          | "pref-cap-verified"
+          | "pref-cap-failed",
+      );
+    });
+  const directoryProbe = makeProbe("zws-directory-capability");
+  const wpsProbe = makeProbe("zws-wps-capability");
+  const craftProbe = makeProbe("zws-craft-capability");
+  try {
+    const saved = JSON.parse(getPref("craftCapability"));
+    if (Object.hasOwn(craftCapabilityLabels, saved?.state)) {
+      showCraftCapability(doc, saved.state, Array.isArray(saved.diagnostics) && saved.diagnostics.includes("policy_default_denied"));
+    }
+  } catch {
+    // Keep the untested state for a missing or unreadable snapshot.
+  }
   const exportTest = doc.getElementById(
     "zws-markdown-test",
   ) as XUL.Button | null;
@@ -486,8 +553,17 @@ function bindPrefEvents() {
   const exportImages = doc.getElementById(
     "zws-markdown-images",
   ) as HTMLInputElement | null;
+  const invalidateDirectory = () => {
+    directoryProbe.invalidate();
+    if (exportStatus) exportStatus.textContent = "";
+  };
+  for (const field of [exportRoot, exportSubdir, exportImages]) {
+    field?.addEventListener("input", invalidateDirectory);
+    field?.addEventListener("syncfrompreference", invalidateDirectory);
+  }
   exportTest?.addEventListener("command", async () => {
     if (!exportStatus || !exportRoot || !exportSubdir || !exportImages) return;
+    const result = directoryProbe.begin();
     exportTest.disabled = true;
     exportStatus.textContent = "";
     try {
@@ -496,28 +572,69 @@ function bindPrefEvents() {
         exportSubdir.value,
         exportImages.value,
       );
+      if (!result("ready")) return;
       exportStatus.textContent = getString("pref-markdown-test-ok");
-    } catch (error) {
-      exportStatus.textContent = String(error);
+    } catch {
+      if (!result("failed")) return;
+      exportStatus.textContent = getString("pref-cap-directory-failed");
     } finally {
       exportTest.disabled = false;
     }
   });
 
-  // 横版 tab 切换：按 data-tab / data-panel 显隐面板
-  doc.querySelector(".zws-tab-bar")?.addEventListener("click", (ev: Event) => {
-    const btn = (ev.target as Element).closest?.(
-      ".zws-tab",
-    ) as HTMLElement | null;
-    if (!btn?.dataset.tab) return;
-    const tab = btn.dataset.tab;
-    doc
-      .querySelectorAll(".zws-tab")
-      .forEach((t: Element) => t.classList.toggle("active", t === btn));
-    doc.querySelectorAll(".zws-tab-panel").forEach((p: Element) => {
-      const panel = p as HTMLElement;
-      panel.classList.toggle("active", panel.dataset.panel === tab);
-    });
+  bindPreferenceTabs(doc);
+  bindPreferenceDisclosure(
+    doc,
+    () => getPref("prefAdvancedOpen"),
+    (value) => setPref("prefAdvancedOpen", value),
+  );
+  bindReadingSettings(doc);
+  renderOperationError(doc);
+  const mineruRow = doc.getElementById("zws-mineru-capability");
+  const selected = Zotero.getMainWindow()
+    ?.ZoteroPane?.getSelectedItems()
+    .find((item) => item.isRegularItem());
+  if (mineruRow) {
+    mineruRow.textContent = getString("pref-cap-mineru-unknown");
+    if (selected) {
+      void pkoStore
+        .readOnly(`${selected.libraryID}:${selected.key}`)
+        .then((pko) => {
+          if (!pko || !mineruRow.isConnected) return;
+          mineruRow.setAttribute("data-probe-state", pko.sourceMode === "mineru" ? "ready" : "partial");
+          mineruRow.textContent =
+            pko.sourceMode === "mineru"
+              ? getString("pref-cap-mineru-cached", {
+                  args: {
+                    sections: pko.sections.length,
+                    figures: pko.figures?.length ?? 0,
+                  },
+                })
+              : getString("pref-cap-mineru-synthetic");
+        })
+        .catch(() => {
+          /* An unreadable cache must not trigger a repair. */
+        });
+    }
+  }
+
+  const agentStatus = doc.getElementById("zws-agent-capability");
+  const bnStatus = doc.getElementById("zws-bn-capability");
+  void inspectLiveHostCapabilities(
+    Zotero as Parameters<typeof inspectLiveHostCapabilities>[0],
+  ).then((host) => {
+    if (agentStatus?.isConnected) {
+      agentStatus.setAttribute("data-probe-state", host.agent ? "ready" : "partial");
+      agentStatus.textContent = host.agent
+        ? getString("pref-cap-agent-ready")
+        : getString("pref-cap-agent-degraded");
+    }
+    if (bnStatus?.isConnected) {
+      bnStatus.setAttribute("data-probe-state", host.betterNotes ? "ready" : "partial");
+      bnStatus.textContent = host.betterNotes
+        ? getString("pref-cap-bn-ready")
+        : getString("pref-cap-bn-degraded");
+    }
   });
 
   buildLibraryList(doc);
@@ -680,6 +797,10 @@ function bindPrefEvents() {
   const serverTokenInput = doc.getElementById(
     `zotero-prefpane-${config.addonRef}-mcpServerToken`,
   ) as HTMLInputElement | null;
+  serverTokenInput?.addEventListener("input", () => {
+    if (serverTokenInput.value !== getPref("mcpServerToken"))
+      setPref("mcpServerToken", serverTokenInput.value);
+  });
   doc
     .getElementById(`zotero-prefpane-${config.addonRef}-mcpServerTokenGenerate`)
     ?.addEventListener("command", () => {
@@ -691,22 +812,8 @@ function bindPrefEvents() {
         ztoolkit.log("Failed to generate MCP server token", e);
       }
     });
-  // 打字即防抖保存：change 要等失焦才触发，期间切换接口/重开设置页会用
-  // pref 旧值覆盖未保存的输入（用户看到"输入的 key 变成了别的"）
-  let authSaveTimer: ReturnType<typeof setTimeout> | undefined;
-  mcpAuthInput?.addEventListener("input", () => {
-    if (authSaveTimer) clearTimeout(authSaveTimer);
-    authSaveTimer = setTimeout(() => {
-      const value = mcpAuthInput.value.trim();
-      if (currentInterface() === "local") {
-        setLocalMcpToken(value);
-      } else {
-        setApiKey(value);
-      }
-    }, 300);
-  });
-  mcpAuthInput?.addEventListener("change", () => {
-    if (authSaveTimer) clearTimeout(authSaveTimer);
+  const saveMcpAuth = () => {
+    if (!mcpAuthInput) return;
     const value = mcpAuthInput.value.trim();
     if (currentInterface() === "local") {
       setLocalMcpToken(value);
@@ -719,7 +826,9 @@ function bindPrefEvents() {
     }
     setPref("mcpConfigJson", "");
     refreshMcpStatus();
-  });
+  };
+  mcpAuthInput?.addEventListener("input", saveMcpAuth);
+  mcpAuthInput?.addEventListener("change", saveMcpAuth);
 
   // MCP JSON 配置实时校验与状态提示
   if (mcpConfigInput && mcpConfigStatus) {
@@ -747,7 +856,9 @@ function bindPrefEvents() {
       }
       const json = mcpConfigInput?.value.trim() || "";
       const parsed = json ? parseMcpConfigJson(json) : getMcpConfig();
+      const result = wpsProbe.begin();
       if (!parsed || !parsed.apiKey) {
+        result("failed");
         mcpTestResult.className = "zws-mcp-test-result error";
         mcpTestResult.textContent = json
           ? getString("pref-test-json-invalid")
@@ -757,9 +868,7 @@ function bindPrefEvents() {
       mcpTestBtn.disabled = true;
       setButtonLabel(mcpTestBtn, getString("pref-test-testing"));
       mcpTestResult.className = "zws-mcp-test-result pending";
-      mcpTestResult.textContent = getString("pref-test-connecting", {
-        args: { endpoint: parsed.endpoint },
-      });
+      mcpTestResult.textContent = getString("pref-cap-checking");
       try {
         const client = new WpsMcpClient({
           ...parsed,
@@ -767,18 +876,13 @@ function bindPrefEvents() {
           retries: 0,
         });
         await client.initialize();
+        if (!result("ready")) return;
         mcpTestResult.className = "zws-mcp-test-result ok";
-        mcpTestResult.textContent = getString("pref-test-ok", {
-          args: {
-            kind: mcpKindLabel(parsed.interfaceType),
-            endpoint: parsed.endpoint,
-          },
-        });
-      } catch (e: any) {
+        mcpTestResult.textContent = getString("pref-cap-verified");
+      } catch {
+        if (!result("failed")) return;
         mcpTestResult.className = "zws-mcp-test-result error";
-        mcpTestResult.textContent = getString("pref-test-failed", {
-          args: { error: e?.message || String(e) },
-        });
+        mcpTestResult.textContent = getString("pref-cap-failed");
       } finally {
         mcpTestBtn.disabled = false;
         setButtonLabel(mcpTestBtn, btnLabel);
@@ -786,7 +890,32 @@ function bindPrefEvents() {
     });
   }
 
-  // Craft 连接：token 加密存储（打字防抖 + change 双保险）+ 连接测试
+  const invalidateWps = () => {
+    wpsProbe.invalidate();
+    if (mcpTestResult) mcpTestResult.textContent = "";
+  };
+  for (const field of [mcpAuthInput, mcpConfigInput, mcpInterfaceSelect]) {
+    for (const event of ["input", "change", "command", "syncfrompreference"])
+      field?.addEventListener(event, invalidateWps);
+  }
+
+  const paletteInput = doc.getElementById("zws-craft-palette") as HTMLTextAreaElement | null;
+  if (paletteInput) {
+    paletteInput.value = getPref("craftPaletteJson");
+    const updatePalette = () => {
+      const valid = parsePresentationProfile(paletteInput.value) !== null;
+      if (!valid) {
+        paletteInput.setAttribute("aria-invalid", "true");
+        return;
+      }
+      paletteInput.removeAttribute("aria-invalid");
+      if (paletteInput.value !== getPref("craftPaletteJson"))
+        setPref("craftPaletteJson", paletteInput.value);
+    };
+    paletteInput.addEventListener("input", updatePalette);
+  }
+
+  // Craft 连接：token 即时加密存储+ 连接测试
   const craftTokenInput = doc.getElementById(
     `zotero-prefpane-${config.addonRef}-craftApiToken`,
   ) as HTMLInputElement | null;
@@ -796,35 +925,51 @@ function bindPrefEvents() {
   const craftTestResult = doc.getElementById(
     `zotero-prefpane-${config.addonRef}-craftTestResult`,
   ) as HTMLSpanElement | null;
+  const craftLinkInput = doc.getElementById(
+    `zotero-prefpane-${config.addonRef}-craftApiLink`,
+  );
+  let craftValidation: AbortController | undefined;
+  doc.defaultView?.addEventListener("unload", () => craftValidation?.abort(), { once: true });
+  const invalidateCraft = () => {
+    craftValidation?.abort();
+    craftProbe.invalidate();
+    if (getPref("craftCapability")) setPref("craftCapability", "");
+    if (craftTestResult) {
+      craftTestResult.textContent = "";
+      craftTestResult.removeAttribute("data-probe-state");
+    }
+  };
+  for (const field of [craftTokenInput, craftLinkInput]) {
+    for (const event of ["input", "change", "syncfrompreference"])
+      field?.addEventListener(event, invalidateCraft);
+  }
   if (craftTokenInput) {
     craftTokenInput.value = getCraftApiToken();
-    let craftSaveTimer: ReturnType<typeof setTimeout> | undefined;
     const saveCraftToken = () => {
       const v = craftTokenInput.value.trim();
       if (v !== getCraftApiToken()) setCraftApiToken(v);
     };
-    craftTokenInput.addEventListener("input", () => {
-      if (craftSaveTimer) clearTimeout(craftSaveTimer);
-      craftSaveTimer = setTimeout(saveCraftToken, 300);
-    });
-    craftTokenInput.addEventListener("change", () => {
-      if (craftSaveTimer) clearTimeout(craftSaveTimer);
-      saveCraftToken();
-    });
+    craftTokenInput.addEventListener("input", saveCraftToken);
+    craftTokenInput.addEventListener("change", saveCraftToken);
   }
   if (craftTestBtn && craftTestResult) {
     const craftBtnLabel =
       getButtonLabel(craftTestBtn) || getString("pref-test-verify");
     craftTestBtn.addEventListener("command", async () => {
-      const v = craftTokenInput?.value.trim() || "";
-      if (v && v !== getCraftApiToken()) setCraftApiToken(v);
+      if (craftValidation) return;
       const cfg = getCraftConfig();
+      cfg.token = craftTokenInput?.value.trim() ?? cfg.token;
+      const result = craftProbe.begin();
       if (!cfg.link || !cfg.token) {
+        result("failed");
         craftTestResult.className = "zws-mcp-test-result error";
         craftTestResult.textContent = getString("pref-test-craft-missing");
         return;
       }
+      const controller = createAbortController();
+      craftValidation = controller;
       craftTestBtn.disabled = true;
+      craftTestResult.removeAttribute("data-probe-state");
       setButtonLabel(craftTestBtn, getString("pref-test-testing"));
       craftTestResult.className = "zws-mcp-test-result pending";
       craftTestResult.textContent = getString("pref-test-craft-connecting");
@@ -833,25 +978,24 @@ function bindPrefEvents() {
           link: cfg.link,
           token: cfg.token,
           timeoutMs: 15000,
+          signal: controller.signal,
         });
-        const info = await client.connection();
-        craftTestResult.className = "zws-mcp-test-result ok";
-        craftTestResult.textContent = getString("pref-test-craft-connected", {
-          args: {
-            space:
-              info.space?.name ||
-              info.space?.id ||
-              getString("pref-test-craft-ok"),
-          },
-        });
-      } catch (e) {
+        const documentId = (doc.getElementById("zws-craft-probe-document") as HTMLInputElement | null)?.value.trim();
+        const capability = await probeCraftBoundary(client, documentId || undefined);
+        const allowed = canWriteCraft(capability);
+        if (controller.signal.aborted || !result(allowed ? "ready" : "failed")) return;
+        recordCraftCapability(capability);
+        const message = showCraftCapability(doc, capability.state, capability.diagnostics.includes("policy_default_denied"));
+        const details = capability.diagnostics.filter((value) => value !== "policy_default_denied");
+        craftTestResult.className = "zws-mcp-test-result";
+        craftTestResult.setAttribute("data-probe-state", capability.state === "partial" ? "partial" : allowed ? "ready" : "failed");
+        craftTestResult.textContent = [message, ...details].join(" · ");
+      } catch {
+        if (controller.signal.aborted || !result("failed")) return;
         craftTestResult.className = "zws-mcp-test-result error";
-        craftTestResult.textContent = getString("pref-test-failed", {
-          args: {
-            error: e instanceof Error ? e.message : String(e),
-          },
-        });
+        craftTestResult.textContent = getString("pref-cap-failed");
       } finally {
+        craftValidation = undefined;
         craftTestBtn.disabled = false;
         setButtonLabel(craftTestBtn, craftBtnLabel);
       }

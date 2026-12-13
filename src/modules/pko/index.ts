@@ -1,5 +1,18 @@
+import { collectLayoutAnnotations } from "./layout/annotations";
+import { layout } from "./layout";
+import { extractAnnotations } from "../zoteroItem";
+import { getColorSemanticMap } from "../../utils/prefs";
+import type { AnalysisOutcome } from "../analysis/runner";
+import { readAttachmentFingerprint } from "../analysis/evidenceFingerprint";
+import { mapAnalysisOutcome } from "./understand";
 import { composePaper } from "./compose";
-import { assemblePaper, fingerprintPaperCache, ingestPaper } from "./ingest";
+import {
+  assemblePaper,
+  fingerprintAbstractSource,
+  fingerprintPaperCache,
+  sectionSourceHash,
+  ingestPaper,
+} from "./ingest";
 import type { ComposeTree, PaperKnowledgeObject } from "../../types/pko";
 import { pkoStore } from "./store";
 
@@ -9,8 +22,12 @@ type PrepareResult = {
 };
 type PreparerDependencies = {
   load: (id: string) => Promise<PaperKnowledgeObject | undefined>;
-  save: (pko: PaperKnowledgeObject) => Promise<void>;
+  save?: (
+    pko: PaperKnowledgeObject,
+    previous?: PaperKnowledgeObject,
+  ) => Promise<void>;
   fingerprint: typeof fingerprintPaperCache;
+  sourceFingerprint: (item: Zotero.Item) => Promise<string | undefined>;
   ingest: (item: Zotero.Item) => ReturnType<typeof ingestPaper>;
   assemble: typeof assemblePaper;
   compose: typeof composePaper;
@@ -25,12 +42,14 @@ export function createPaperKnowledgePreparer(
     id: string,
   ): Promise<PrepareResult> {
     const previous = await dependencies.load(id);
-    if (
-      previous?.cacheFingerprint &&
-      previous.title === String(item.getField("title") || "")
-    ) {
-      const fingerprint = await dependencies.fingerprint(item);
-      if (fingerprint === previous.cacheFingerprint) {
+    if (previous?.title === String(item.getField("title") || "")) {
+      const cached =
+        previous.cacheFingerprint !== undefined
+          ? previous.cacheFingerprint === (await dependencies.fingerprint(item))
+          : previous.source.kind === "abstract" &&
+            previous.sourceFingerprint ===
+              (await dependencies.sourceFingerprint(item));
+      if (cached) {
         return {
           pko: previous,
           preview: await dependencies.compose(previous, "reading-ledger"),
@@ -40,7 +59,7 @@ export function createPaperKnowledgePreparer(
     const source = await dependencies.ingest(item);
     const pko = await dependencies.assemble(item, source, previous);
     const preview = await dependencies.compose(pko, "reading-ledger");
-    await dependencies.save(pko);
+    await dependencies.save?.(pko, previous);
     return { pko, preview };
   }
   return function preparePaperKnowledge(item: Zotero.Item) {
@@ -53,11 +72,169 @@ export function createPaperKnowledgePreparer(
   };
 }
 
-export const preparePaperKnowledge = createPaperKnowledgePreparer({
-  load: (id) => pkoStore.load(id),
-  save: (pko) => pkoStore.save(pko),
+const persistentPreparation = {
+  load: (id: string) => pkoStore.load(id),
+  save: async (pko: PaperKnowledgeObject, previous?: PaperKnowledgeObject) => {
+    if (!previous) return pkoStore.save(pko);
+    return pkoStore.update(
+      pko.pkoId,
+      (draft) => {
+        if (
+          draft.sourceFingerprint !== previous.sourceFingerprint ||
+          draft.itemId !== previous.itemId ||
+          draft.final?.locked
+        )
+          throw new Error("PKO changed during source refresh; reload before saving");
+        const revision = draft.revision;
+        const durableState = {
+          views: draft.views, candidates: draft.candidates, versions: draft.versions,
+          reauthoringOverrides: draft.reauthoringOverrides, final: draft.final,
+          userZoneBlockIds: draft.userZoneBlockIds,
+        };
+        Object.assign(draft, pko);
+        draft.views = durableState.views;
+        draft.candidates = durableState.candidates;
+        draft.versions = durableState.versions;
+        draft.reauthoringOverrides = durableState.reauthoringOverrides;
+        draft.final = durableState.final;
+        draft.userZoneBlockIds = durableState.userZoneBlockIds;
+        draft.revision = revision;
+      },
+      previous.revision,
+    ).then(() => undefined);
+  },
   fingerprint: fingerprintPaperCache,
+  sourceFingerprint: fingerprintAbstractSource,
   ingest: ingestPaper,
   assemble: assemblePaper,
   compose: composePaper,
+};
+
+export const preparePaperKnowledge = createPaperKnowledgePreparer(
+  persistentPreparation,
+);
+const prepareForAnalysisIndex = createPaperKnowledgePreparer({
+  ...persistentPreparation,
+  ingest: (item) => ingestPaper(item, false),
 });
+
+export async function recordPaperAnalysis(
+  item: Zotero.Item,
+  prepared: PaperKnowledgeObject,
+  outcome: AnalysisOutcome,
+  binding: { sectionId?: string; skillId?: string; skillVersion?: string } = {},
+) {
+  if (!outcome.ok || !outcome.markdown.trim()) return undefined;
+  assertAnalysisTarget(item, prepared);
+  const { pko } = await prepareForAnalysisIndex(item);
+  const finding = await bindPaperAnalysis(pko, prepared, outcome, binding);
+  if (!finding) return undefined;
+  return (await pkoStore.appendFinding(
+    pko.pkoId,
+    pko.sourceFingerprint,
+    finding,
+  ))
+    ? finding
+    : undefined;
+}
+
+async function composeAnalysisDraft(
+  item: Zotero.Item,
+  prepared: PaperKnowledgeObject,
+  outcome: AnalysisOutcome,
+) {
+  assertAnalysisTarget(item, prepared);
+  const { pko } = await prepareReadOnlyPaperKnowledge(item);
+  const finding = await bindPaperAnalysis(pko, prepared, outcome);
+  if (!finding)
+    throw new Error(
+      "Analysis source changed or produced no preview; run again",
+    );
+  const draft = {
+    ...pko,
+    findings: { ...pko.findings, [finding.id]: finding },
+  };
+  return { tree: await composePaper(draft, "reading-ledger"), draft };
+}
+
+export async function composeAnalysisPreview(
+  ...args: Parameters<typeof composeAnalysisDraft>
+) {
+  return (await composeAnalysisDraft(...args)).tree;
+}
+
+export async function prepareAnalysisDistribution(
+  ...[item, prepared, outcome]: Parameters<typeof composeAnalysisDraft>
+) {
+  const { tree, draft } = await composeAnalysisDraft(item, prepared, outcome);
+  const reading = await collectLayoutAnnotations(
+    tree,
+    draft,
+    extractAnnotations(item),
+    getColorSemanticMap(),
+  );
+  return { tree, plan: layout(reading.tree, reading.pko) };
+}
+
+function assertAnalysisTarget(
+  item: Zotero.Item,
+  prepared: PaperKnowledgeObject,
+) {
+  if (
+    prepared.pkoId !== `${item.libraryID}:${item.key}` ||
+    prepared.itemId !== item.id
+  )
+    throw new Error("Analysis source does not match the PKO item");
+}
+
+async function bindPaperAnalysis(
+  pko: PaperKnowledgeObject,
+  prepared: PaperKnowledgeObject,
+  outcome: AnalysisOutcome,
+  binding: { sectionId?: string; skillId?: string; skillVersion?: string } = {},
+) {
+  if (prepared.sourceFingerprint !== pko.sourceFingerprint) return undefined;
+  const sectionId = binding.sectionId ?? "";
+  const sourceHash = sectionId
+    ? await sectionSourceHash(prepared, sectionId)
+    : prepared.sourceFingerprint;
+  if (!sourceHash) return undefined;
+  const attachment = pko.attachmentId
+    ? Zotero.Items.get(pko.attachmentId)
+    : undefined;
+  return mapAnalysisOutcome(outcome, {
+    ...binding,
+    sectionId,
+    sourceHash,
+    itemId: pko.itemId,
+    attachmentId: pko.attachmentId,
+    attachmentFingerprint: attachment
+      ? await readAttachmentFingerprint(attachment)
+      : undefined,
+  });
+}
+
+export const prepareReadOnlyPaperKnowledge = createPaperKnowledgePreparer({
+  load: (id) => pkoStore.readOnly(id),
+  fingerprint: fingerprintPaperCache,
+  sourceFingerprint: fingerprintAbstractSource,
+  ingest: (item) => ingestPaper(item, false),
+  assemble: assemblePaper,
+  compose: composePaper,
+});
+
+/** Persist the exact tree released by the approved analysis preview, with current revision checks. */
+export async function initializePersistentPaperKnowledge(pko: PaperKnowledgeObject) {
+  return pkoStore.initialize(pko);
+}
+
+export async function persistApprovedComposeTree(id: string, tree: ComposeTree) {
+  const current = await pkoStore.readOnly(id);
+  if (!current || tree.pkoId !== id) throw new Error("Approved PKO is unavailable");
+  return pkoStore.update(id, (draft) => {
+    if (draft.pkoId !== tree.pkoId || draft.sourceFingerprint !== current.sourceFingerprint)
+      throw new Error("PKO source changed before approved ComposeTree persistence");
+    if (draft.final?.locked) throw new Error("Finalized PKO must be reopened as a new version");
+    draft.composeTree = JSON.parse(JSON.stringify(tree));
+  }, current.revision);
+}

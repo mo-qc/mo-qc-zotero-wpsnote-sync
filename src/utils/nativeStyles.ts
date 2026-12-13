@@ -297,14 +297,17 @@ export const ZOTERO_NATIVE_CSS = `
   color: var(--zws-muted);
 }
 .zws-mcp-status.ok,
-.zws-mcp-test-result.ok {
+.zws-mcp-test-result.ok,
+[data-probe-state="ready"] {
   color: var(--zws-ok);
 }
 .zws-mcp-status.error,
-.zws-mcp-test-result.error {
+.zws-mcp-test-result.error,
+[data-probe-state="failed"] {
   color: var(--zws-err);
 }
-.zws-mcp-status.fallback {
+.zws-mcp-status.fallback,
+[data-probe-state="partial"] {
   color: var(--zws-warn);
 }
 
@@ -420,6 +423,17 @@ export const ZOTERO_NATIVE_CSS = `
 }
 
 /* 语义渲染预览内部 */
+.zws-preview-batch {
+  content-visibility: auto;
+  contain-intrinsic-block-size: auto 600px;
+}
+.zws-preview-wide { display: none; }
+.zws-preview-locked { background: color-mix(in srgb, CanvasText 8%, Canvas); padding: 6px 10px; }
+@media (min-width: 760px) {
+  .zws-preview-wide { display: flex; gap: 6px; }
+  .zws-preview-narrow { display: none; }
+  .zws-preview-wide button[aria-pressed="true"] { font-weight: bold; }
+}
 .zws-render-view .rv-h {
   margin: 10px 0 6px;
   font-weight: 600;
@@ -466,6 +480,8 @@ export const ZOTERO_NATIVE_CSS = `
   margin: 8px 0;
 }
 .zws-render-view .rv-table { border-collapse: collapse; margin: 6px 0; }
+.zws-render-view table[data-craft-header] tr:nth-child(odd) { background: color-mix(in srgb, CanvasText 6%, Canvas); }
+.zws-render-view table[data-craft-header] th { background: var(--zws-border); text-align: start; }
 .zws-render-view .rv-td {
   border: 1px solid var(--zws-border-strong);
   padding: 4px 8px;

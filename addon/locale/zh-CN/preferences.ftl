@@ -114,3 +114,126 @@ pref-markdown-test = 测试写入权限
 pref-markdown-test-ok = 导出目录可写。
 
 pref-markdown-images = 图片目录（相对于 Markdown 文件）
+
+pref-pko-draft-mode = 生成模式
+pref-pko-draft-mode-enhanced = 宿主加工
+pref-pko-draft-mode-skeleton = 骨架视图
+pref-pko-draft-mode-direct = 单轮直连
+pref-pko-section-default = 默认章节范围
+pref-pko-section-default-all = 全部章节
+pref-pko-section-default-evidence-only = 仅证据章节
+pref-pko-craft-layout-enabled = 启用 Craft 排版
+    .tooltiptext = 控制 Craft 的研读版式设置。
+pref-pko-craft-subpage-threshold = Craft 子页阈值
+pref-pko-wps-layout-enabled = 启用 WPS 排版
+    .tooltiptext = 控制 WPS 的研读版式设置。
+pref-pko-reauthor-poll-seconds = 回吸轮询秒数（0 为关闭）
+pref-pko-reauthor-auto-adopt = 自动采纳（恒关）
+    .tooltiptext = 回吸内容需要人工审阅后才能采纳。
+pref-pko-finalize-requires-confirm = 定稿需二次确认
+    .tooltiptext = 控制定稿时是否要求额外确认。
+pref-pko-candidate-retention-days = 候选保留天数（0 为永久）
+
+pref-cap-host-heading = 同步与宿主能力
+pref-cap-agent-ready = 🟢 llm-for-zotero：已检测到 Agent 接口
+pref-cap-agent-degraded = 🟡 llm-for-zotero：Agent 接口不可用。骨架未加工，不产生新结论；原有笔记仍可排版。
+pref-cap-bn-ready = 🟢 Better Notes：编辑器接口就绪
+pref-cap-bn-degraded = 🟡 Better Notes：编辑器接口未就绪；仍可使用 Zotero 原生笔记。
+
+pref-cap-directory-label = 目录：
+pref-cap-wps-label = WPS 笔记：
+pref-cap-craft-label = Craft：
+pref-cap-untested = 🟡 尚未验证
+pref-cap-checking = 🟡 正在验证
+pref-cap-verified = 🟢 测试通过
+pref-cap-failed = 🔴 测试失败
+pref-cap-directory-failed = 目录写入测试失败；不影响 Zotero 笔记与同步。
+
+pref-cap-mineru-unknown = 🟡 MinerU：当前所选条目没有已验证的 PKO 缓存。
+pref-cap-mineru-cached = 🟢 MinerU 缓存：{ $sections } 节，{ $figures } 张图。
+pref-cap-mineru-synthetic = 🟡 MinerU：缓存使用合成结构，不提供高保真图表或公式。
+pref-cap-zotero-note = 🟢 Zotero 子笔记：本地保存支持自保存事件标记。
+pref-cap-runtime = 🟡 运行时：宿主权限档和上下文窗口未报告。插件分发仍需要批准凭证。
+
+pref-ui-notifications = 通知设置
+pref-ui-quiet-mode = 全屏阅读、编辑笔记或预览时暂停后台提醒
+    .tooltiptext = 阅读全屏、编辑笔记或打开预览时，暂缓后台变更提醒。
+
+pref-ui-change-summary =
+    .label = 显示批准前的变更摘要
+    .tooltiptext = 决定批准前是否折叠详细变更信息。
+
+pref-ui-reset-notifications = 恢复通知组默认
+
+pref-ui-reset-pko-group = 恢复本组研读设置默认值
+
+pref-ui-apply = 应用研读设置
+pref-ui-discard = 放弃未应用的改动
+pref-ui-draft-invalid = 请修正无效的设置值
+
+pref-ui-draft-preview = 设置预览：{ $mode } · { $sections } · 启用排版：{ $layout }
+
+pref-ui-sample-title = 实时正文示例（只读）
+
+pref-ui-sample-extract = 摘录
+    示例：研究对比了两种阅读策略的记忆效果。
+
+pref-ui-sample-evidence = 证据台账
+    示例：间隔复习组在延后测验中的表现更好。
+
+pref-ui-sample-unprocessed = 未加工 · 骨架视图不产生新结论
+
+pref-ui-close-title = 未保存的研读设置
+
+pref-ui-close-invalid = 草稿有无效设置，不能保存。可以返回修正，或放弃改动并关闭。
+
+pref-ui-close-message = 关闭前保存研读设置的修改？
+
+pref-ui-close-save = 保存并关闭
+
+pref-ui-close-edit = 返回修正
+
+pref-craft-probe-document = 已知空白测试文档 ID（可选，仅用于本次只读验证）
+pref-craft-probe-connected = Craft 已连接。
+pref-craft-probe-partial = Craft 部分可用：块接口缺少 id 或 markdown，不能用这次探测确认块字段。
+pref-craft-probe-blocked = Craft 网关未放行；请检查 API 连接的访问授权后重新验证。
+pref-craft-probe-token-invalid = Craft 凭据无效；请重新填写 token。
+pref-craft-probe-rate-limited = Craft 请求受限；请稍后重试。
+pref-craft-probe-unreachable = 无法连接 Craft；请检查 API 端点和网络。
+
+pref-setting-help-section-text = 选择只读研读预览显示全部章节或仅证据。
+pref-setting-help-section =
+    .title = 选择只读研读预览显示全部章节或仅证据。
+
+pref-setting-help-mode-text = 选择宿主 Agent、直连分析或未加工骨架。
+pref-setting-help-mode =
+    .title = 选择宿主 Agent、直连分析或未加工骨架。
+
+pref-setting-help-summary-text = 决定批准前是否折叠详细变更信息。
+
+pref-setting-help-wps-layout-text = 控制 WPS 的研读版式设置。 随三端原生排版启用；当前仅保存设置。
+
+pref-setting-help-craft-layout-text = 控制 Craft 的研读版式设置。 随三端原生排版启用；当前仅保存设置。
+
+pref-setting-help-subpage-text = 设置 Craft 研读内容拆分子页的块数阈值，范围为 50–1000。 随三端原生排版启用；当前仅保存设置。
+pref-setting-help-subpage =
+    .title = 设置 Craft 研读内容拆分子页的块数阈值，范围为 50–1000。
+
+pref-setting-help-quiet-text = 阅读全屏、编辑笔记或打开预览时，暂缓后台变更提醒。
+
+pref-setting-help-retention-text = 设置回吸候选保留天数。 随再加工功能启用；当前仅保存设置。
+pref-setting-help-retention =
+    .title = 设置回吸候选保留天数。
+
+pref-setting-help-finalize-text = 控制定稿时是否要求额外确认。 随再加工功能启用；当前仅保存设置。
+
+pref-setting-help-poll-text = 设置回吸轮询频率，单位为秒；0 表示关闭。 随再加工功能启用；当前仅保存设置。
+pref-setting-help-poll =
+    .title = 设置回吸轮询频率，单位为秒；0 表示关闭。
+
+pref-setting-help-adopt-text = 回吸内容需要人工审阅后才能采纳。
+
+pref-ui-advanced-controls = 高级设置
+
+pref-craft-palette = 装饰色板（JSON）
+pref-craft-palette-help = 留空使用默认色板。每组必须同时提供 color 和 colorDark，均为六位十六进制颜色；无效输入不会保存。

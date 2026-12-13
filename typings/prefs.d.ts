@@ -41,6 +41,8 @@ declare namespace _ZoteroTypes {
       "mcpServerToken": string;
       "syncTargetWps": boolean;
       "syncTargetCraft": boolean;
+      "craftProbeMaxAgeHours": number;
+      "craftCapability": string;
       "craftApiLink": string;
       "craftApiToken": string;
       "craftFolderId": string;
@@ -48,6 +50,22 @@ declare namespace _ZoteroTypes {
       "readingPreset": string;
       "craftArchiveByTag": boolean;
       "pkoAutoQueue": boolean;
+      "onboardingDone": boolean;
+      "quietMode": boolean;
+      "showChangeSummary": boolean;
+      "prefAdvancedOpen": string;
+      "pkoDraftMode": string;
+      "pkoSectionDefault": string;
+      "craftLayoutEnabled": boolean;
+      "craftSubpageThreshold": number;
+      "previewWysiwyg": boolean;
+      "previewRenderBatch": number;
+      "craftPaletteJson": string;
+      "wpsLayoutEnabled": boolean;
+      "reauthorPollSeconds": number;
+      "reauthorAutoAdopt": boolean;
+      "finalizeRequiresConfirm": boolean;
+      "candidateRetentionDays": number;
     };
   }
 }

@@ -1,3 +1,5 @@
+import { dispatchUiAction } from "./ui/dispatcher";
+import { isQuietNow } from "./ui/quietMode";
 /**
  * WPS 端改动轮询提醒（受控双向的"主动发现"环节）。
  * 定期比对映射中的 noteModified 基准，发现 WPS 端新改动时弹汇总窗，
@@ -7,8 +9,6 @@ import { getPref, getCraftConfig } from "../utils/prefs";
 import {
   getAllMappings,
   getCraftBaseline,
-  removeMappedNote,
-  clearTargetMapping,
   parseMappingKey,
 } from "./syncMapping";
 import { beginOperation, endOperation, getClient } from "./syncEngine";
@@ -18,7 +18,6 @@ import {
   extractLastModified,
   type CraftClient,
 } from "./craftClient";
-import { clearCraftDocIdFromExtra } from "./craftSync";
 import { runWithConcurrency } from "../utils/concurrencyHelper";
 import { pullFromCraft, pullFromWps } from "./ui";
 import { applyNativeDialogStyles } from "../utils/nativeStyles";
@@ -85,7 +84,7 @@ function scheduleNext(): void {
 
 export interface PollOnceOptions {
   /**
-   * true（默认，后台轮询）：清理孤儿/失效映射、记录已提醒标记、弹出汇总对话框。
+   * true（默认，后台轮询）：只读检测，可记录内存提醒标记和弹出汇总对话框。
    * false（MCP / agent 工具等外部只读调用）：只做检测——不改映射、不写 Zotero、
    * 不更新已提醒标记、不弹窗，避免「只读」工具产生本地写副作用或阻塞在用户对话框上。
    */
@@ -135,9 +134,7 @@ export async function pollOnce(
     } finally {
       endOperation();
     }
-    if (interactive && changed.length && !pollerStopped) {
-      // key 按端隔离：双目标条目同轮两端都变时，单槽会互相覆盖导致下轮重复提醒
-      for (const c of changed) markNotified(`${c.key}:${c.target}`, c.wpsTime);
+    if (interactive && changed.length && !pollerStopped && !isQuietNow()) {
       await showChangeDialog(changed);
     }
     return changed.map((c) => c.key);
@@ -189,8 +186,7 @@ async function loadCraftModifiedTimes(
 async function detectChanges(
   wpsClient: ReturnType<typeof getClient> | undefined,
   craftClient: CraftClient | undefined,
-  /** 是否允许清理映射 / 回写 extra；只读检测传 false */
-  mutate = true,
+  interactive: boolean,
 ): Promise<ChangedEntry[]> {
   const mapping = getAllMappings();
   const entries = Object.entries(mapping).filter(
@@ -215,22 +211,14 @@ async function detectChanges(
   >(
     entries,
     async ([key, entry]) => {
-      // 孤儿映射清理：条目已从 Zotero 删除时移除映射，避免每轮空查
-      let item: Zotero.Item | undefined;
+      // 只读跳过已删除的条目，不清理映射
       // 映射键带 libraryID：群组库条目不再被误判为「用户库找不到」的孤儿
       const { libraryID, itemKey } = parseMappingKey(key);
       try {
         const found = await Zotero.Items.getByLibraryAndKey(libraryID, itemKey);
         if (!found || found.deleted) {
-          if (mutate) {
-            removeMappedNote(key);
-            ztoolkit.log("Poller: orphan mapping cleared", key);
-          } else {
-            ztoolkit.log("Poller: orphan mapping detected (read-only)", key);
-          }
           return null;
         }
-        item = found;
       } catch (e) {
         ztoolkit.log("Poller: item lookup failed", key, e);
         return null;
@@ -238,7 +226,6 @@ async function detectChanges(
 
       // 双目标 entry（noteId + craftDocId 并存）两个分支各检测各的基准
       const out: ChangedEntry[] = [];
-
       // Craft 分支：craft 基准（ISO；兼容旧数据的 ISO noteModified）
       const craftBase = getCraftBaseline(entry);
       if (craftBase && entry.craftDocId && craftClient) {
@@ -280,18 +267,7 @@ async function detectChanges(
                   e instanceof CraftError &&
                   (e.status === 404 || e.status === 400)
                 ) {
-                  // 文档已删（回收站）：清映射与 extra 冗余，下次同步走新建。
-                  // 增量跳过先行后，同步路径不再做存在性校验，轮询成为唯一的悬空映射发现点。
-                  // 只读检测（MCP/agent）只报告，不动映射与 extra。
-                  if (mutate) {
-                    // 仅 Craft 文档失效：清 Craft 目标字段，保留 WPS 映射
-                    clearTargetMapping(key, "craft");
-                    if (item) await clearCraftDocIdFromExtra(item);
-                  }
-                  ztoolkit.log(
-                    "Poller: craft doc missing, mapping cleared",
-                    key,
-                  );
+                  ztoolkit.log("Poller: craft doc missing (read-only)", key);
                 } else {
                   ztoolkit.log("fetchBlocks failed during poll", key, e);
                 }
@@ -352,24 +328,35 @@ async function detectChanges(
   return results.flatMap((r) => r ?? []);
 }
 
-async function showChangeDialog(changed: ChangedEntry[]): Promise<void> {
-  const items: Zotero.Item[] = [];
+export async function resolvePollTargets(changed: ChangedEntry[]) {
+  const wpsItems: Zotero.Item[] = [];
+  const craftItems: Zotero.Item[] = [];
   const titles: string[] = [];
-  const targetOf = new Map<string, "wps" | "craft">();
+  const resolved: ChangedEntry[] = [];
+  const titled = new Set<number>();
   for (const c of changed) {
     try {
       const { libraryID, itemKey } = parseMappingKey(c.key);
       const item = await Zotero.Items.getByLibraryAndKey(libraryID, itemKey);
-      if (item && !item.deleted) {
-        items.push(item);
+      if (!item || item.deleted) continue;
+      if (!titled.has(item.id)) {
         titles.push(String(item.getField("title") || c.key));
-        targetOf.set(item.key, c.target);
+        titled.add(item.id);
       }
+      (c.target === "craft" ? craftItems : wpsItems).push(item);
+      resolved.push(c);
     } catch (e) {
       ztoolkit.log("resolve item failed", c.key, e);
     }
   }
-  if (!items.length) return;
+  return { titles, wpsItems, craftItems, resolved };
+}
+
+async function showChangeDialog(changed: ChangedEntry[]): Promise<void> {
+  const { titles, wpsItems, craftItems, resolved } =
+    await resolvePollTargets(changed);
+  // 条目解析跨异步边界；此时用户可能已经打开预览或进入全屏。
+  if (!titles.length || pollerStopped || isQuietNow()) return;
 
   const esc = (s: string) => Zotero.Utilities.htmlSpecialChars(s);
   const shown = titles
@@ -381,8 +368,8 @@ async function showChangeDialog(changed: ChangedEntry[]): Promise<void> {
       ? `<li class="zws-dialog-more">${getString("poll-more", { args: { n: titles.length } })}</li>`
       : "";
 
-  const hasWps = changed.some((c) => c.target === "wps");
-  const hasCraft = changed.some((c) => c.target === "craft");
+  const hasWps = wpsItems.length > 0;
+  const hasCraft = craftItems.length > 0;
   const headline =
     hasWps && hasCraft
       ? getString("poll-headline-both")
@@ -427,18 +414,22 @@ async function showChangeDialog(changed: ChangedEntry[]): Promise<void> {
     fitContent: true,
     noDialogMode: true,
   });
+  // 只在确实打开提醒后记去重，静默掉的版本下轮仍可发现。
+  for (const c of resolved) markNotified(`${c.key}:${c.target}`, c.wpsTime);
   applyNativeDialogStyles(dialog, dialogData);
 
   await dialog.dialogData.unloadLock!.promise;
 
-  if (dialog.dialogData._lastButtonId === "pull") {
-    const wpsItems: Zotero.Item[] = [];
-    const craftItems: Zotero.Item[] = [];
-    for (const it of items) {
-      if (targetOf.get(it.key) === "craft") craftItems.push(it);
-      else wpsItems.push(it);
-    }
-    if (wpsItems.length) await pullFromWps(wpsItems);
-    if (craftItems.length) await pullFromCraft(craftItems);
+  if (dialog.dialogData._lastButtonId === "pull" && !pollerStopped) {
+    await dispatchUiAction("pull", async () => {
+      if (wpsItems.length) await pullFromWps(wpsItems);
+      for (const item of craftItems) {
+        const entry = getAllMappings()[`${item.libraryID}:${item.key}`];
+        if (entry?.markerBlockId) {
+          const { openCandidateWindow } = await import("./ui/candidateWindow");
+          await openCandidateWindow(item);
+        } else await pullFromCraft([item]);
+      }
+    });
   }
 }

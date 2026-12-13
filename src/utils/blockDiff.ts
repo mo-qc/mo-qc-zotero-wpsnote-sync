@@ -50,6 +50,23 @@ export function splitTopLevelBlocks(markdown: string): string[] {
       continue;
     }
 
+    if (t === "$$") {
+      const end = lines.findIndex(
+        (candidate, index) => index > i && candidate.trim() === "$$",
+      );
+      if (end > i) {
+        flush();
+        blocks.push(
+          lines
+            .slice(i, end + 1)
+            .join("\n")
+            .trim(),
+        );
+        i = end;
+        continue;
+      }
+    }
+
     // callout：配对收集（内部允许空行）
     if (t.startsWith("<callout>")) {
       flush();
@@ -66,12 +83,14 @@ export function splitTopLevelBlocks(markdown: string): string[] {
     }
 
     // 代码围栏：配对收集（内部允许空行）
-    if (t.startsWith("```")) {
+    const fence = /^(`{3,}|~{3,})[^`~]*$/.exec(t)?.[1];
+    if (fence) {
       flush();
       const chunk = [line];
       for (i++; i < lines.length; i++) {
         chunk.push(lines[i]);
-        if (lines[i].trim().startsWith("```")) break;
+        const closing = /^(`{3,}|~{3,})$/.exec(lines[i].trim())?.[1];
+        if (closing?.[0] === fence[0] && closing.length >= fence.length) break;
       }
       const joined = chunk.join("\n").trim();
       if (joined) blocks.push(joined);

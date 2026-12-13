@@ -1,8 +1,11 @@
+import { showResults } from "./dialogs";
+import { removeOperationStatus, showOperationStatus } from "./operationNotice";
 /** 右键 / 工具菜单注册（文献笔记 ▸ 生命周期分组） */
 import { getString } from "../../utils/locale";
 import { hostExportFormats, supportsHostExport } from "../exportSuite";
 import { exportItems, exportMarkdownSelection } from "./markdownExport";
-import { getSyncTargetsLabel } from "../../utils/prefs";
+import { inspectLiveHostCapabilities } from "./hostCapabilities";
+import { getPref, getSyncTargetsLabel } from "../../utils/prefs";
 import { getSelectedItems } from "../zoteroItem";
 import {
   analyzeItemsQuick,
@@ -11,6 +14,18 @@ import {
 import { runSync } from "./sync";
 import { pullFromAllTargets } from "./pull";
 import { openSyncHistory } from "./history";
+import { openReadingPreview } from "./previewWindow";
+import { openCraftTargetDialog } from "./craftTarget";
+import { pkoStore } from "../pko/store";
+import {
+  getCraftMappedEntry,
+  getCraftNoteUrl,
+  getMappedNote,
+} from "../syncMapping";
+import { openUrlSafely } from "./shared";
+import { bindUiAction } from "./dispatcher";
+import { PREFERENCES_PANE_ID } from "./onboarding";
+import { openCandidateWindow } from "./candidateWindow";
 export type MenuRegistration = { win: Window; id: string };
 export const menuRegistrations: MenuRegistration[] = [];
 
@@ -85,8 +100,11 @@ export function appendMenuSubmenu(
 }
 
 /** 右键快捷：用默认分析指令跑选中的论文，结果写子笔记并同步。 */
-export function analyzeSelection() {
-  const items = getSelectedItems().filter(
+export function analyzeSelection(
+  selection = getSelectedItems(),
+  mode?: "agent" | "single",
+) {
+  const items = selection.filter(
     (item) => item.isRegularItem && item.isRegularItem(),
   );
   const popup = new ztoolkit.ProgressWindow(addon.data.config.addonName, {
@@ -107,35 +125,30 @@ export function analyzeSelection() {
       type: "default",
     })
     .show();
-  void analyzeItemsQuick(items)
+  void analyzeItemsQuick(items, mode)
     .then((result) => {
-      popup
-        .createLine({
-          text: result.ok
-            ? getString("analysis-done", {
-                args: { title: items[0].getField("title") || "" },
-              })
-            : getString("analysis-failed", {
-                args: { error: result.errors[0] || "unknown" },
-              }),
-          type: result.errors.length ? "warning" : "success",
-        })
-        .show();
-      if (result.ok) {
-        for (const error of result.errors) {
-          popup.createLine({ text: error, type: "warning" }).show();
-        }
-      }
+      if (
+        !addon.data.alive ||
+        (!result.ok && !result.failed && !result.errors.length)
+      )
+        return;
+      const win = Zotero.getMainWindow();
+      if (win && result.syncResults?.length) {
+        showResults(
+          result.syncResults,
+          win,
+          Boolean(result.failed || result.errors.length),
+        );
+      } else if (win)
+        showOperationStatus(
+          win,
+          result.failed || result.errors.length ? "failed" : "done",
+        );
     })
-    .catch((error) => {
-      popup
-        .createLine({
-          text: getString("analysis-failed", {
-            args: { error: String(error?.message || error).slice(0, 120) },
-          }),
-          type: "error",
-        })
-        .show();
+    .catch(() => {
+      if (!addon.data.alive) return;
+      const win = Zotero.getMainWindow();
+      if (win) showOperationStatus(win, "failed");
     });
 }
 
@@ -146,51 +159,256 @@ export function registerMenus(win: Window) {
 
   // 条目右键：全部收进「文献笔记」子菜单，按笔记生命周期分组：
   // 成稿（生成/更新 + AI 深化）→ 对齐（取回）→ 档案
-  const itemPopup =
-    appendMenuSubmenu(
-      win,
-      "zotero-itemmenu",
-      "zotero-wpsnote-sync-menu",
-      "zotero-wpsnote-sync-submenu-popup",
-      getString("menu-submenu-title"),
-      menuIcon,
-    ) ?? "zotero-itemmenu";
+  const itemPopup = appendMenuSubmenu(
+    win,
+    "zotero-itemmenu",
+    "zotero-wpsnote-sync-menu",
+    "zotero-wpsnote-sync-submenu-popup",
+    getString("menu-submenu-title"),
+    menuIcon,
+  );
 
-  // ── 成稿：生成 / 更新笔记内容 ──
+  if (!itemPopup) return;
+  const popup = win.document.getElementById(itemPopup);
+  if (!popup) return;
+  const selected = () => {
+    const items = getSelectedItems();
+    return items.length === 1 && items[0].isRegularItem()
+      ? items[0]
+      : undefined;
+  };
+  const preview = (skeleton = false) => {
+    const item = selected();
+    if (!item) return;
+    void openReadingPreview(item, false, skeleton).catch(() => {
+      if (addon.data.alive && !win.closed) showOperationStatus(win, "failed");
+    });
+  };
+  const generateId = "zws-generate-note";
+  const previewId = "zws-preview-note";
+  const candidatesId = "zws-review-candidates";
   appendMenuItem(
     win,
     itemPopup,
-    "zotero-wpsnote-sync-menuitem",
-    getString("menu-sync-to", { args: { target: targetLabel } }),
+    generateId,
+    getString("menu-generate-note"),
     menuIcon,
-    () => {
-      runSync();
-    },
+    bindUiAction("generate", async () => {
+      const item = selected();
+      if (!item) return;
+      const mode = getPref("pkoDraftMode");
+      if (mode === "skeleton") {
+        preview(true);
+        return;
+      }
+      if (
+        mode !== "direct" &&
+        !(
+          await inspectLiveHostCapabilities(
+            Zotero as Parameters<typeof inspectLiveHostCapabilities>[0],
+          )
+        ).agent
+      ) {
+        showOperationStatus(win, "degraded", [
+          `E025: ${getString("pref-cap-agent-degraded")}`,
+        ]);
+        preview(true);
+        return;
+      }
+      analyzeSelection([item], mode === "direct" ? "single" : "agent");
+    }),
   );
   appendMenuItem(
     win,
     itemPopup,
+    previewId,
+    getString("menu-preview-note"),
+    "",
+    bindUiAction("preview", () => preview()),
+  );
+  appendMenuItem(
+    win,
+    itemPopup,
+    candidatesId,
+    getString("menu-review-candidates", { args: { n: 0 } }),
+    "",
+    bindUiAction("review-candidates", () => {
+      const item = selected();
+      if (item)
+        void openCandidateWindow(item).catch((error) =>
+          ztoolkit.log("Candidate review failed", error),
+        );
+    }),
+  );
+  const candidates = win.document.getElementById(candidatesId);
+  candidates?.setAttribute("hidden", "true");
+  candidates?.removeAttribute("disabled");
+  candidates?.removeAttribute("tooltiptext");
+
+  const openPopup = appendMenuSubmenu(
+    win,
+    itemPopup,
+    "zws-open-in",
+    "zws-open-in-popup",
+    getString("menu-open-in"),
+    "",
+  );
+  const morePopup = appendMenuSubmenu(
+    win,
+    itemPopup,
+    "zws-more",
+    "zws-more-popup",
+    getString("menu-more"),
+    "",
+  );
+  if (!openPopup || !morePopup) return;
+  const links = (item: Zotero.Item) => {
+    const key = `${item.libraryID}:${item.key}`;
+    const craft = getCraftMappedEntry(key);
+    return {
+      Craft: craft ? getCraftNoteUrl(craft) : "",
+      WPS: getMappedNote(key)?.noteUrl,
+      Zotero: `zotero://select/${item.libraryID === Zotero.Libraries.userLibraryID ? "library" : `groups/${Zotero.Groups.getGroupIDFromLibraryID(item.libraryID)}`}/items/${item.key}`,
+    };
+  };
+  const surfaces = ["Craft", "WPS", "Zotero"] as const;
+  const actions = {
+    Craft: "open-craft",
+    WPS: "open-wps",
+    Zotero: "open-zotero",
+  } as const;
+  for (const surface of surfaces) {
+    appendMenuItem(
+      win,
+      openPopup,
+      `zws-open-${surface}`,
+      getString(`menu-action-${actions[surface]}`),
+      "",
+      bindUiAction(actions[surface], () => {
+        const item = selected();
+        const url = item && links(item)[surface];
+        if (url) openUrlSafely(url);
+      }),
+    );
+  }
+  let menuRequest = 0;
+  popup.addEventListener("popupshowing", (event: Event) => {
+    if (event.target !== popup) return;
+    const request = ++menuRequest;
+    const item = selected();
+    for (const [id, action] of [
+      [generateId, "generate"],
+      [previewId, "preview"],
+    ] as const) {
+      const node = win.document.getElementById(id);
+      node?.toggleAttribute("disabled", !item);
+      if (item) node?.removeAttribute("tooltiptext");
+      else
+        node?.setAttribute(
+          "tooltiptext",
+          getString(`menu-action-${action}-disabled`),
+        );
+    }
+    const urls = item && links(item);
+    for (const surface of surfaces) {
+      const link = win.document.getElementById(`zws-open-${surface}`);
+      link?.toggleAttribute("disabled", !urls?.[surface]);
+      link?.setAttribute(
+        "tooltiptext",
+        urls?.[surface]
+          ? ""
+          : getString(`menu-action-${actions[surface]}-disabled`),
+      );
+    }
+    candidates?.setAttribute("hidden", "true");
+    candidates?.toggleAttribute("disabled", !item);
+    if (!item || !candidates) return;
+    void pkoStore
+      .readOnly(`${item.libraryID}:${item.key}`)
+      .then((pko) => {
+        const n = pko?.candidates.filter((entry) => entry.decision === "pending").length ?? 0;
+        const hasHistory = pko?.versions.some((entry) => entry.reason === "finalized");
+        if (
+          request !== menuRequest ||
+          !candidates.isConnected ||
+          selected()?.id !== item.id
+        )
+          return;
+        if (n > 0) {
+          candidates.setAttribute(
+            "label",
+            getString("menu-review-candidates", { args: { n } }),
+          );
+          candidates.removeAttribute("hidden");
+        } else if (hasHistory || pko?.composeTree) {
+          candidates.setAttribute("label", getString(hasHistory ? "candidate-history-title" : "candidate-final-preview"));
+          candidates.removeAttribute("hidden");
+        } else {
+          candidates.setAttribute("hidden", "true");
+        }
+      })
+      .catch((error) =>
+        ztoolkit.log("Could not read pending candidates", error),
+      );
+  });
+  popup.addEventListener("popuphiding", (event: Event) => {
+    if (event.target === popup) menuRequest++;
+  });
+
+  appendMenuItem(
+    win,
+    morePopup,
+    "zws-capability-report",
+    getString("menu-capability-report"),
+    "",
+    bindUiAction("capability", () =>
+      Zotero.Utilities.Internal.openPreferences(PREFERENCES_PANE_ID),
+    ),
+  );
+
+  appendMenuItem(
+    win,
+    morePopup,
+    "zws-craft-target-menuitem",
+    getString("menu-action-craft-target"),
+    "",
+    bindUiAction("craft-target", () => {
+      const item = selected();
+      if (item) void openCraftTargetDialog(item);
+    }),
+  );
+
+  // ── 成稿：生成 / 更新笔记内容 ──
+  appendMenuItem(
+    win,
+    morePopup,
+    "zotero-wpsnote-sync-menuitem",
+    getString("menu-sync-to", { args: { target: targetLabel } }),
+    menuIcon,
+    bindUiAction("sync", () => runSync()),
+  );
+  appendMenuItem(
+    win,
+    morePopup,
     "zotero-wpsnote-sync-force-menuitem",
     getString("menu-force-sync-to-wpsnote", { args: { target: targetLabel } }),
     menuIcon,
-    () => {
-      runSync(true);
-    },
+    bindUiAction("force-sync", () => runSync(true)),
   );
   // ── 成稿 · AI 分析：单篇快捷 + 工作台（批量 / 换指令）──
   const aiPopup =
     appendMenuSubmenu(
       win,
-      itemPopup,
+      morePopup,
       "zotero-wpsnote-sync-ai-menu",
       "zotero-wpsnote-sync-ai-submenu-popup",
       getString("menu-analysis-group"),
       "",
-    ) ?? itemPopup;
+    ) ?? morePopup;
 
   // command 事件可能被 menupopup 层捕获监听拦截，补 click 双保险并加锁防双触发。
   let analyzeBusy = false;
-  const runQuick = () => {
+  const runQuick = bindUiAction("generate", () => {
     if (analyzeBusy) return;
     analyzeBusy = true;
     // analyzeSelection 内部是异步的模型调用 + 写笔记：busy 必须覆盖整个任务，
@@ -201,7 +419,7 @@ export function registerMenus(win: Window) {
       .finally(() => {
         analyzeBusy = false;
       });
-  };
+  });
   appendMenuItem(
     win,
     aiPopup,
@@ -219,50 +437,44 @@ export function registerMenus(win: Window) {
     "zotero-wpsnote-sync-analysis-workbench-menuitem",
     getString("menu-analysis-workbench"),
     menuIcon,
-    () => {
-      void openAnalysisWorkbench();
-    },
+    bindUiAction("workbench", () => void openAnalysisWorkbench()),
   );
 
   // ── 对齐：取回远端修改（合并 WPS / Craft 入口）+ 档案 ──
-  appendMenuSeparator(win, itemPopup, "zotero-wpsnote-sync-menu-sep-pull");
+  appendMenuSeparator(win, morePopup, "zotero-wpsnote-sync-menu-sep-pull");
   appendMenuItem(
     win,
-    itemPopup,
+    morePopup,
     "zotero-wpsnote-sync-pull-menuitem",
     getString("menu-pull-remote", { args: { target: targetLabel } }),
     menuIcon,
-    () => {
-      void pullFromAllTargets();
-    },
+    bindUiAction("pull", () => void pullFromAllTargets()),
   );
   appendMenuItem(
     win,
-    itemPopup,
+    morePopup,
     "zotero-wpsnote-sync-archive-menuitem",
     getString("menu-sync-history"),
     menuIcon,
-    () => {
-      openSyncHistory();
-    },
+    bindUiAction("history", () => openSyncHistory()),
   );
 
   const exportPopup =
     appendMenuSubmenu(
       win,
-      itemPopup,
+      morePopup,
       "zws-export-copy",
       "zws-export-copy-popup",
       getString("menu-export-copy"),
       "",
-    ) ?? itemPopup;
+    ) ?? morePopup;
   appendMenuItem(
     win,
     exportPopup,
     "zotero-wpsnote-sync-export-markdown-menuitem",
     getString("menu-export-markdown"),
     "",
-    () => void exportMarkdownSelection(),
+    bindUiAction("export", () => void exportMarkdownSelection()),
   );
 
   const labels = {
@@ -278,7 +490,10 @@ export function registerMenus(win: Window) {
       id,
       labels[format],
       "",
-      () => void exportItems(getSelectedItems(), format),
+      bindUiAction(
+        "export",
+        () => void exportItems(getSelectedItems(), format),
+      ),
     );
     win.document
       .getElementById(exportPopup)
@@ -307,9 +522,7 @@ export function registerMenus(win: Window) {
       args: { target: targetLabel },
     }),
     menuIcon,
-    () => {
-      runSync();
-    },
+    bindUiAction("sync", () => runSync()),
   );
   appendMenuItem(
     win,
@@ -319,9 +532,7 @@ export function registerMenus(win: Window) {
       args: { target: targetLabel },
     }),
     menuIcon,
-    () => {
-      runSync(true);
-    },
+    bindUiAction("force-sync", () => runSync(true)),
   );
   appendMenuItem(
     win,
@@ -329,9 +540,7 @@ export function registerMenus(win: Window) {
     "zotero-wpsnote-sync-history-menuitem",
     getString("menu-sync-history"),
     menuIcon,
-    () => {
-      openSyncHistory();
-    },
+    bindUiAction("history", () => openSyncHistory()),
   );
 
   // 同步目标文案实时化：targetLabel 只在菜单注册时求值一次，
@@ -378,6 +587,8 @@ export function registerMenus(win: Window) {
 }
 
 export function unregisterMenus(win?: Window) {
+  for (const window of win ? [win] : Zotero.getMainWindows())
+    removeOperationStatus(window);
   for (let i = menuRegistrations.length - 1; i >= 0; i--) {
     const reg = menuRegistrations[i];
     if (win && reg.win !== win) continue;

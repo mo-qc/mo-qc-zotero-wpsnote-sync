@@ -141,6 +141,14 @@ describe("analysis/notes", function () {
           pageHintIndex: 2,
         },
       ];
+      const ledger = await renderCitations(item, "[[cite:Q_1,Q_2,Q_3,Q_4]] [[quote:Q_1]]", [
+        ...quotes.map((quote) => ({ ...quote, attachmentFingerprint: "20:40" })),
+        { id: "Q_2" }, { id: "Q_3", anchorMatch: "passage" },
+      ], true);
+      expect(ledger).to.include("[Q_1](zotero://open-pdf/library/items/ABCDEFGH?page=3) · verified ·");
+      expect(ledger).to.include("Q_2 · conservative · [保守引用]");
+      expect(ledger).to.include("Q_3 · passage · [段落证据]");
+      expect(ledger).to.include("Q_4 · unverified · [未核实]");
       const render = async () =>
         markdownToHtml(await renderCitations(item, "[[quote:Q_1]]", quotes));
       expect(await render()).to.include(

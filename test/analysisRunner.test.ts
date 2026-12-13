@@ -31,6 +31,7 @@ describe("analysis Agent contract", function () {
                 type: "final",
                 text: " \n",
                 quoteCitations: [{ id: "Q_1" }],
+                webSourceAnchors: [{ id: "W_1", sources: [] }],
               });
               return { text: "duplicate" };
             },
@@ -58,6 +59,9 @@ describe("analysis Agent contract", function () {
       expect(result.markdown).to.equal("draft!");
       expect(result.usage).to.deep.equal({ inputTokens: 25 });
       expect(result.quotes).to.deep.equal([{ id: "Q_1" }]);
+      expect(result.webSourceAnchors).to.deep.equal([
+        { id: "W_1", sources: [] },
+      ]);
       expect(decisions).to.deep.equal([[7, false]]);
     } finally {
       globals.Zotero = previous;
@@ -100,6 +104,11 @@ describe("analysis Agent contract", function () {
             runTurn: async (req: unknown, emit: (e: unknown) => void) => {
               request = req;
               emit({ type: "message_delta", text: "done" });
+              emit({
+                type: "usage",
+                inputTokens: -1,
+                contextWindow: "invalid",
+              });
               return { text: "done", quoteCitations: [{ id: "Q_1" }] };
             },
           },
@@ -128,6 +137,7 @@ describe("analysis Agent contract", function () {
         providerProtocol: "openai_chat_compat",
       });
       expect(result.markdown).to.equal("done");
+      expect(result.usage).to.equal(undefined);
       expect(result.quotes).to.deep.equal([{ id: "Q_1" }]);
     } finally {
       globals.Zotero = previous;

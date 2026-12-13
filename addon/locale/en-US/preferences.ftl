@@ -115,3 +115,126 @@ pref-markdown-test = Test Write Access
 pref-markdown-test-ok = The export directory is writable.
 
 pref-markdown-images = Images folder (relative to the Markdown file)
+
+pref-pko-draft-mode = Draft mode
+pref-pko-draft-mode-enhanced = Host analysis
+pref-pko-draft-mode-skeleton = Skeleton
+pref-pko-draft-mode-direct = Direct single turn
+pref-pko-section-default = Default section scope
+pref-pko-section-default-all = All sections
+pref-pko-section-default-evidence-only = Evidence sections only
+pref-pko-craft-layout-enabled = Enable Craft layout
+    .tooltiptext = Control reading layout for Craft.
+pref-pko-craft-subpage-threshold = Craft subpage threshold
+pref-pko-wps-layout-enabled = Enable WPS layout
+    .tooltiptext = Control reading layout for WPS.
+pref-pko-reauthor-poll-seconds = Read-back interval in seconds (0 disables polling)
+pref-pko-reauthor-auto-adopt = Automatic adoption (always off)
+    .tooltiptext = Review imported changes before accepting them.
+pref-pko-finalize-requires-confirm = Confirm before finalizing
+    .tooltiptext = Require an additional confirmation when finalizing.
+pref-pko-candidate-retention-days = Candidate retention in days (0 keeps indefinitely)
+
+pref-cap-host-heading = Sync and host capabilities
+pref-cap-agent-ready = 🟢 llm-for-zotero: Agent interface detected
+pref-cap-agent-degraded = 🟡 llm-for-zotero: Agent interface unavailable. The scaffold is unprocessed and adds no findings; existing notes can still be formatted.
+pref-cap-bn-ready = 🟢 Better Notes: editor interface available
+pref-cap-bn-degraded = 🟡 Better Notes: editor interface unavailable; native Zotero notes remain available.
+
+pref-cap-directory-label = Export directory:
+pref-cap-wps-label = WPS Notes:
+pref-cap-craft-label = Craft:
+pref-cap-untested = 🟡 Not verified
+pref-cap-checking = 🟡 Checking
+pref-cap-verified = 🟢 Test passed
+pref-cap-failed = 🔴 Test failed
+pref-cap-directory-failed = Directory write test failed; Zotero notes and synchronization are unaffected.
+
+pref-cap-mineru-unknown = 🟡 MinerU: no verified PKO cache for the selected item.
+pref-cap-mineru-cached = 🟢 MinerU cache: { $sections } sections, { $figures } figures.
+pref-cap-mineru-synthetic = 🟡 MinerU: cached structure is synthetic; high-fidelity figures, tables and equations are unavailable.
+pref-cap-zotero-note = 🟢 Zotero child notes: local saves support self-save event markers.
+pref-cap-runtime = 🟡 Runtime: host permissions and context window are unreported. Plugin distribution requires approval.
+
+pref-ui-notifications = Notifications
+pref-ui-quiet-mode = Pause background reminders during fullscreen reading, note editing, or previews
+    .tooltiptext = Defer background change reminders while reading full screen, editing a note, or previewing.
+
+pref-ui-change-summary =
+    .label = Show the change summary before approval
+    .tooltiptext = Choose whether detailed changes start collapsed in the approval window.
+
+pref-ui-reset-notifications = Restore notification defaults
+
+pref-ui-reset-pko-group = Restore reading defaults for this group
+
+pref-ui-apply = Apply reading settings
+pref-ui-discard = Discard unapplied changes
+pref-ui-draft-invalid = Correct invalid setting values
+
+pref-ui-draft-preview = Settings preview: { $mode } · { $sections } · Layout enabled: { $layout }
+
+pref-ui-sample-title = Live sample content (read-only)
+
+pref-ui-sample-extract = Extract
+    Example: The study compares recall under two reading strategies.
+
+pref-ui-sample-evidence = Evidence ledger
+    Example: The spaced-review group performed better on the delayed test.
+
+pref-ui-sample-unprocessed = Unprocessed · The skeleton view produces no new findings
+
+pref-ui-close-title = Unsaved reading settings
+
+pref-ui-close-invalid = The draft contains invalid settings and cannot be saved. Return to edit or discard changes and close.
+
+pref-ui-close-message = Save changes to reading settings before closing?
+
+pref-ui-close-save = Save and close
+
+pref-ui-close-edit = Return to edit
+
+pref-craft-probe-document = Known blank test document ID (optional; this read-only check only)
+pref-craft-probe-connected = Craft is connected.
+pref-craft-probe-partial = Craft is partially available: id or markdown is missing, so block fields could not be verified.
+pref-craft-probe-blocked = Craft gateway denied access. Check the API connection permissions and validate again.
+pref-craft-probe-token-invalid = Craft credentials are invalid. Re-enter the token.
+pref-craft-probe-rate-limited = Craft rate limit reached. Try again later.
+pref-craft-probe-unreachable = Craft is unreachable. Check the API endpoint and network.
+
+pref-setting-help-section-text = Choose all sections or evidence only for the read-only preview.
+pref-setting-help-section =
+    .title = Choose all sections or evidence only for the read-only preview.
+
+pref-setting-help-mode-text = Choose the host agent, direct analysis, or an unprocessed outline.
+pref-setting-help-mode =
+    .title = Choose the host agent, direct analysis, or an unprocessed outline.
+
+pref-setting-help-summary-text = Choose whether detailed changes start collapsed in the approval window.
+
+pref-setting-help-wps-layout-text = Control reading layout for WPS. Takes effect when native layout is enabled; currently saved only.
+
+pref-setting-help-craft-layout-text = Control reading layout for Craft. Takes effect when native layout is enabled; currently saved only.
+
+pref-setting-help-subpage-text = Set the Craft subpage threshold from 50 to 1,000 blocks. Takes effect when native layout is enabled; currently saved only.
+pref-setting-help-subpage =
+    .title = Set the Craft subpage threshold from 50 to 1,000 blocks.
+
+pref-setting-help-quiet-text = Defer background change reminders while reading full screen, editing a note, or previewing.
+
+pref-setting-help-retention-text = Set how many days to retain imported candidates. Takes effect when reauthoring is enabled; currently saved only.
+pref-setting-help-retention =
+    .title = Set how many days to retain imported candidates.
+
+pref-setting-help-finalize-text = Require an additional confirmation when finalizing. Takes effect when reauthoring is enabled; currently saved only.
+
+pref-setting-help-poll-text = Set the import polling interval in seconds. Use 0 to turn it off. Takes effect when reauthoring is enabled; currently saved only.
+pref-setting-help-poll =
+    .title = Set the import polling interval in seconds. Use 0 to turn it off.
+
+pref-setting-help-adopt-text = Review imported changes before accepting them.
+
+pref-ui-advanced-controls = Advanced settings
+
+pref-craft-palette = Presentation palette (JSON)
+pref-craft-palette-help = Leave blank for defaults. Each entry must provide both color and colorDark as six-digit hex colors. Invalid input is not saved.

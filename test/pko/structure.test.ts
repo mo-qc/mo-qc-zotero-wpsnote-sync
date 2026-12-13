@@ -75,52 +75,53 @@ describe("PKO structure", function () {
     expect(blocks[1].charStart).to.equal(18);
     expect(blocks.at(-1)?.charEnd).to.equal(12 + source.length);
   });
-});
 
-describe("PKO synthetic section ranges", function () {
-  it("ignores headings inside multiline blocks", function () {
-    const source = [
-      "# 方法",
-      "<!-- annotation",
-      "## 批注标题",
-      "-->",
-      "$$",
-      "## 公式内容",
-      "$$",
-      "# 结果",
-    ].join("\r\n");
-    expect(
-      resolveSections(source, undefined).sections.map(
-        (section) => section.heading,
-      ),
-    ).to.deep.equal(["方法", "结果"]);
-  });
+  describe("synthetic section ranges", function () {
+    it("ignores headings inside multiline blocks", function () {
+      const source = [
+        "# 方法",
+        "<!-- annotation",
+        "## 批注标题",
+        "-->",
+        "$$",
+        "## 公式内容",
+        "$$",
+        "# 结果",
+      ].join("\r\n");
+      expect(
+        resolveSections(source, undefined).sections.map(
+          (section) => section.heading,
+        ),
+      ).to.deep.equal(["方法", "结果"]);
+    });
 
-  it("keeps closed annotations intact and preserves text after unclosed ones", function () {
-    const source =
-      "<!-- annotation: 引文 -->\r\n<annotation>\r\n原文\r\n</annotation>\r\n<annotation>\r\n# 结果";
-    expect(parseBlocks(source).map(({ kind, md }) => [kind, md])).to.deep.equal(
-      [
+    it("keeps closed annotations intact and preserves text after unclosed ones", function () {
+      const source =
+        "<!-- annotation: 引文 -->\r\n<annotation>\r\n原文\r\n</annotation>\r\n<annotation>\r\n# 结果";
+      expect(
+        parseBlocks(source).map(({ kind, md }) => [kind, md]),
+      ).to.deep.equal([
         ["annotation", "<!-- annotation: 引文 -->"],
         ["annotation", "<annotation>\r\n原文\r\n</annotation>"],
         ["annotation", "<annotation>"],
         ["heading", "# 结果"],
-      ],
-    );
-  });
-  it("preserves hierarchy and partitions the source without overlap", function () {
-    const source = "导言\n# 方法\n## 子节\n内容\n# 结果\n结论";
-    const result = resolveSections(source, undefined);
-    expect(
-      result.sections.map(({ path, parentIndex, charStart, charEnd }) => [
-        path,
-        parentIndex,
-        source.slice(charStart, charEnd),
-      ]),
-    ).to.deep.equal([
-      ["方法", undefined, "导言\n# 方法\n"],
-      ["方法 › 子节", 0, "## 子节\n内容\n"],
-      ["结果", undefined, "# 结果\n结论"],
-    ]);
+      ]);
+    });
+
+    it("preserves hierarchy and partitions the source without overlap", function () {
+      const source = "导言\n# 方法\n## 子节\n内容\n# 结果\n结论";
+      const result = resolveSections(source, undefined);
+      expect(
+        result.sections.map(({ path, parentIndex, charStart, charEnd }) => [
+          path,
+          parentIndex,
+          source.slice(charStart, charEnd),
+        ]),
+      ).to.deep.equal([
+        ["方法", undefined, "导言\n# 方法\n"],
+        ["方法 › 子节", 0, "## 子节\n内容\n"],
+        ["结果", undefined, "# 结果\n结论"],
+      ]);
+    });
   });
 });

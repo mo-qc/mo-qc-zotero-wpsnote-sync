@@ -2,7 +2,7 @@ import { wpsXmlToCraftMarkdown } from "./craftMarkdown";
 import { identifyBuiltInBody } from "./template";
 import { buildNoteXml, type ZoteroItemData } from "./xmlBuilder";
 
-const text = (value: string) =>
+export const escapeCraftLayoutText = (value: string) =>
   value
     .replace(/\s+/g, " ")
     .trim()
@@ -11,8 +11,25 @@ const text = (value: string) =>
     .replace(/>/g, "&gt;")
     .replace(/[\\`*_[\]#~]/g, "\\$&");
 
-const highlight = (value: string, light: string, dark: string) =>
-  `<highlight color="${light}" colorDark="${dark}">${value}</highlight>`;
+export const craftLayoutHighlight = (
+  value: string,
+  light: string,
+  dark: string,
+) => `<highlight color="${light}" colorDark="${dark}">${value}</highlight>`;
+
+export const CRAFT_ANNOTATION_COLORS: Record<string, [string, string]> = {
+  "#ffd400": ["🟨 黄色", "yellow"],
+  "#ff6666": ["🟥 红色", "red"],
+  "#5fb236": ["🟩 绿色", "green"],
+  "#2ea8e5": ["🟦 蓝色", "blue"],
+  "#a28ae5": ["🟪 紫色", "purple"],
+  "#e56eee": ["🟪 品红", "pink"],
+  "#aaaaaa": ["⬜ 灰色", "gray"],
+  "#f19837": ["🟧 橙色", "#f19837"],
+};
+
+const text = escapeCraftLayoutText;
+const highlight = craftLayoutHighlight;
 
 export function normalizeCraftLayoutTag(raw: string): string {
   const tag = raw
@@ -116,21 +133,11 @@ export function renderCraftLayout(
       group.push(ann);
       groups.set(color, group);
     }
-    const colors: Record<string, [string, string]> = {
-      "#ffd400": ["🟨 黄色", "yellow"],
-      "#ff6666": ["🟥 红色", "red"],
-      "#5fb236": ["🟩 绿色", "green"],
-      "#2ea8e5": ["🟦 蓝色", "blue"],
-      "#a28ae5": ["🟪 紫色", "purple"],
-      "#e56eee": ["🟪 品红", "pink"],
-      "#aaaaaa": ["⬜ 灰色", "gray"],
-      "#f19837": ["🟧 橙色", "#f19837"],
-    };
     const content: string[] = [];
     for (const [color, group] of groups) {
       const explicit = /^#[0-9a-f]{6}$/.test(color);
       const [name, shade] =
-        colors[color] ??
+        CRAFT_ANNOTATION_COLORS[color] ??
         (explicit ? [`🎨 ${color}`, color] : ["未标色", "gray"]);
       content.push(`### ${name} · ${group.length} 条`);
       group.forEach((ann, index) => {

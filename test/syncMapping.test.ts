@@ -2,10 +2,12 @@ import { expect } from "chai";
 import type {
   recordSyncResult as RecordSyncResult,
   getMappedEntry as GetMappedEntry,
+  getCraftMappedEntry as GetCraftMappedEntry,
   getAllMappings as GetAllMappings,
   removeMappedNote as RemoveMappedNote,
   recordPullNoteId as RecordPullNoteId,
   updateNoteModified as UpdateNoteModified,
+  setCraftTarget as SetCraftTarget,
 } from "../src/modules/syncMapping";
 
 const storage: Record<string, any> = {};
@@ -27,23 +29,62 @@ const storage: Record<string, any> = {};
 describe("syncMapping", function () {
   let recordSyncResult: typeof RecordSyncResult;
   let getMappedEntry: typeof GetMappedEntry;
+  let getCraftMappedEntry: typeof GetCraftMappedEntry;
   let getAllMappings: typeof GetAllMappings;
   let removeMappedNote: typeof RemoveMappedNote;
   let recordPullNoteId: typeof RecordPullNoteId;
   let updateNoteModified: typeof UpdateNoteModified;
+  let setCraftTarget: typeof SetCraftTarget;
 
   before(async function () {
     const mod = await import("../src/modules/syncMapping");
     recordSyncResult = mod.recordSyncResult;
     getMappedEntry = mod.getMappedEntry;
+    getCraftMappedEntry = mod.getCraftMappedEntry;
     getAllMappings = mod.getAllMappings;
     removeMappedNote = mod.removeMappedNote;
     recordPullNoteId = mod.recordPullNoteId;
     updateNoteModified = mod.updateNoteModified;
+    setCraftTarget = mod.setCraftTarget;
   });
 
   beforeEach(function () {
     Object.keys(storage).forEach((k) => delete storage[k]);
+  });
+
+  it("sets one item's Craft target while preserving its WPS mapping", function () {
+    recordSyncResult("ITEM1", {
+      success: true,
+      noteId: "WPS-NOTE-1",
+      noteUrl: "https://wps.test/note/1",
+      craftDocId: "OLD-CRAFT-DOC",
+      wpsContentHash: "wps-hash",
+    });
+    recordSyncResult("ITEM2", { success: true, craftDocId: "OTHER-CRAFT" });
+
+    setCraftTarget("ITEM1", "NEW-CRAFT-DOC");
+
+    expect(getMappedEntry("ITEM1")?.craftDocId).to.equal("NEW-CRAFT-DOC");
+    expect(getMappedEntry("ITEM1")?.noteId).to.equal("WPS-NOTE-1");
+    expect(getMappedEntry("ITEM1")?.noteUrl).to.equal(
+      "https://wps.test/note/1",
+    );
+    expect(getMappedEntry("ITEM1")?.wpsContentHash).to.equal("wps-hash");
+    expect(getCraftMappedEntry("ITEM2")?.craftDocId).to.equal("OTHER-CRAFT");
+  });
+
+  it("keeps an explicit Craft target tombstone so legacy Extra cannot restore it", function () {
+    recordSyncResult("ITEM1", {
+      success: true,
+      noteId: "WPS-NOTE-1",
+      craftDocId: "OLD-CRAFT-DOC",
+    });
+
+    setCraftTarget("ITEM1", undefined);
+
+    expect(getMappedEntry("ITEM1")?.noteId).to.equal("WPS-NOTE-1");
+    expect(getMappedEntry("ITEM1")?.craftDocId).to.be.undefined;
+    expect(getMappedEntry("ITEM1")?.craftTargetExplicit).to.equal(true);
   });
 
   it("records a successful sync result", function () {

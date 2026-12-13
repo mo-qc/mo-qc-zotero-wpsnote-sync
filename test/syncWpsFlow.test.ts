@@ -2,6 +2,13 @@ import { expect } from "chai";
 import { WpsMcpClient } from "../src/modules/wpsMcpClient";
 import { syncItem } from "../src/modules/syncEngine";
 import {
+  assertCommit,
+  authorizeRemoteReview,
+  remoteSurfaceValidator,
+  savePreview,
+} from "../src/modules/analysis/previewStore";
+import { bindRemoteTarget, prepareRemoteLayoutPayload } from "../src/modules/pko/layout/payload";
+import {
   getAllMappings,
   getMappedEntry,
   recordSyncResult,
@@ -204,6 +211,161 @@ describe("syncItem WPS state safety", function () {
     const entry = getAllMappings()["1:NEWKEY2"];
     expect(entry.noteId).to.equal("N9");
     expect(entry.lastSuccess).to.equal(false);
+  });
+
+  describe("审批链路首写前最后复核", function () {
+    async function prepareGrant(
+      item: any,
+      validateTarget?: (surface?: string) => Promise<void>,
+      targetId?: string,
+    ) {
+      const body = await prepareRemoteLayoutPayload(
+        {
+          pkoId: `1:${item.key}`,
+          composeDigest: "tree",
+          profileId: "native-v1",
+          surfaces: {
+            craft: { surface: "craft", diagnostics: [], blocks: [] },
+            wps: {
+              surface: "wps",
+              diagnostics: [],
+              blocks: [
+                {
+                  layer: "L2",
+                  role: "title",
+                  idempotencyKey: "title",
+                  markdown: "# Demo Paper",
+                },
+              ],
+            },
+            zotero: { surface: "zotero", diagnostics: [], blocks: [] },
+          },
+        },
+        "wps",
+      );
+      const preview = await savePreview({
+        libraryID: 1,
+        itemIds: [item.id],
+        markdown: "review",
+        quotes: [],
+        compose: {
+          pkoId: `1:${item.key}`,
+          payloadDigest: "tree",
+          slots: [],
+          remoteLayoutDigests: { wps: body.digest },
+          remoteTargetIds: targetId === undefined ? undefined : { wps: targetId },
+        },
+      });
+      const approved = await assertCommit(preview.id, preview);
+      return authorizeRemoteReview(
+        approved,
+        item,
+        [targetId === undefined ? body : bindRemoteTarget(body, targetId)],
+        validateTarget as any,
+        targetId === undefined ? undefined : { wps: targetId },
+      );
+    }
+
+    it("审批时选定的 WPS 笔记与实际映射不同时零写入", async function () {
+      seedMappedEntry();
+      const item = makeItem("ITEMKEY1");
+      const grant = await prepareGrant(item, undefined, "OTHER-NOTE");
+      const result = await syncItem(item, { include: NO_CONTENT, remoteReview: grant });
+      expect(result.success).to.equal(false);
+      expect(String(result.error)).to.include("WPS destination changed");
+      expect(calls.createNote).to.equal(undefined);
+      expect(calls.editBlock).to.equal(undefined);
+      expect(calls.replaceZoteroRegion).to.equal(undefined);
+    });
+
+    it("新建路径在 createNote 前重验目标，失效则零写退出", async function () {
+      const item = makeItem("LASTMILE1");
+      const events: string[] = [];
+      const grant = await prepareGrant(item, async (surface) => {
+        events.push(`validate:${surface ?? "all"}`);
+      });
+      const origCreate = (WpsMcpClient.prototype as any).createNote;
+      (WpsMcpClient.prototype as any).createNote = async function (
+        ...args: any[]
+      ) {
+        events.push("createNote");
+        return origCreate.apply(this, args);
+      };
+      try {
+        const result = await syncItem(item, {
+          include: NO_CONTENT,
+          remoteReview: grant,
+        });
+        expect(result.success).to.equal(true);
+        // 消费许可的逐端复核之后，紧贴首个写请求（createNote）前还有一次重验
+        const createIdx = events.indexOf("createNote");
+        const lastValidateBefore = events
+          .slice(0, createIdx)
+          .lastIndexOf("validate:wps");
+        expect(createIdx).to.be.at.least(1);
+        expect(lastValidateBefore).to.be.greaterThan(0);
+      } finally {
+        (WpsMcpClient.prototype as any).createNote = origCreate;
+      }
+    });
+
+    it("新建路径目标复核失败时不创建任何笔记", async function () {
+      const item = makeItem("LASTMILE2");
+      let checks = 0;
+      const grant = await prepareGrant(item, async () => {
+        checks++;
+        if (checks >= 3) throw new Error("destination changed");
+      });
+      const result = await syncItem(item, {
+        include: NO_CONTENT,
+        remoteReview: grant,
+      });
+      expect(result.success).to.equal(false);
+      expect(String(result.error)).to.include("destination changed");
+      expect(calls.createNote).to.equal(undefined);
+      expect(calls.editBlock).to.equal(undefined);
+    });
+
+    it("新建笔记返回后审批失效时不写正文块", async function () {
+      const item = makeItem("LASTMILE3");
+      let checks = 0;
+      const grant = await prepareGrant(item, async () => {
+        checks++;
+        if (checks >= 4) throw new Error("destination changed after create");
+      });
+      const result = await syncItem(item, {
+        include: NO_CONTENT,
+        remoteReview: grant,
+      });
+      expect(result.success).to.equal(false);
+      expect(String(result.error)).to.include(
+        "destination changed after create",
+      );
+      expect(calls.createNote).to.equal(1);
+      expect(calls.editBlock).to.equal(undefined);
+      expect(calls.appendMarkerBlock).to.equal(undefined);
+    });
+
+    it("覆盖路径在 replaceZoteroRegion 前重验目标，失效则零写退出", async function () {
+      seedMappedEntry();
+      (WpsMcpClient.prototype as any).listNotes = async () => [
+        { note_id: "N1" },
+      ];
+      const item = makeItem("ITEMKEY1");
+      let checks = 0;
+      const grant = await prepareGrant(item, async () => {
+        checks++;
+        if (checks >= 3) throw new Error("destination changed");
+      });
+      const result = await syncItem(item, {
+        include: NO_CONTENT,
+        remoteReview: grant,
+      });
+      expect(result.success).to.equal(false);
+      expect(String(result.error)).to.include("destination changed");
+      expect(calls.replaceZoteroRegion).to.equal(undefined);
+      expect(calls.editBlock).to.equal(undefined);
+    });
   });
 
   it("clears only the WPS side of a dual-target mapping", async function () {

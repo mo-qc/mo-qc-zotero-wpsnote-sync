@@ -1,3 +1,5 @@
+import { showOperationStatus } from "./operationNotice";
+import { dispatchUiAction } from "./dispatcher";
 /** 文献笔记档案窗口（列表 / 筛选 / 行内操作 / 重试） */
 import { exportItems } from "./markdownExport";
 import { hostExportFormats, supportsHostExport } from "../exportSuite";
@@ -35,14 +37,8 @@ import {
   parseDefaultTags,
 } from "./shared";
 import { listNoteProfiles } from "../../utils/noteProfile";
-import {
-  showResults,
-  confirmDelete,
-  errorTypeLabel,
-  errorActionAdvice,
-} from "./dialogs";
+import { showResults, confirmDelete, errorTypeLabel } from "./dialogs";
 // 缓存同步历史窗口，防止重复打开
-export let syncHistoryWindow: Window | null = null;
 
 export function isWindowClosed(win: Window | null): boolean {
   if (!win) return true;
@@ -53,6 +49,7 @@ export function isWindowClosed(win: Window | null): boolean {
   }
 }
 export function refreshSyncHistory() {
+  const syncHistoryWindow = addon.data.ui.syncHistory ?? null;
   if (isWindowClosed(syncHistoryWindow)) return;
   const iframe = syncHistoryWindow!.document.querySelector<HTMLIFrameElement>(
     "#zws-history-host iframe",
@@ -62,6 +59,7 @@ export function refreshSyncHistory() {
 export const DEFAULT_RETRY_CONCURRENCY = 2;
 
 export async function retryFailedItems(itemKeys: string[]) {
+  const win = addon.data.ui.syncHistory ?? Zotero.getMainWindow();
   const popup = new ztoolkit.ProgressWindow(addon.data.config.addonName, {
     closeTime: -1,
     closeOnClick: false,
@@ -73,11 +71,8 @@ export async function retryFailedItems(itemKeys: string[]) {
     .show();
 
   if (!beginOperation("retry")) {
-    popup.changeLine({
-      text: getString("busy-another-op"),
-      type: "fail",
-    });
-    popup.startCloseTimer(3000);
+    popup.close();
+    if (win) showOperationStatus(win, "failed", [getString("busy-another-op")]);
     return;
   }
   try {
@@ -137,17 +132,12 @@ export async function retryFailedItems(itemKeys: string[]) {
       },
     );
 
-    const succeeded = results.filter((r) => r.success).length;
-    popup.changeLine({
-      text: getString("retry-done", {
-        args: { ok: succeeded, total: results.length },
-      }),
-      type: succeeded === results.length ? "success" : "default",
-    });
-    popup.startCloseTimer(2000);
-    showResults(results);
+    showResults(results, win);
     refreshSyncHistory();
+  } catch {
+    if (win) showOperationStatus(win, "failed");
   } finally {
+    popup.close();
     endOperation();
   }
 }
@@ -199,61 +189,9 @@ export function bindHistoryActions(iframe: HTMLIFrameElement): () => void {
         const item = findItemByKey(itemKey);
         void exportItems(item ? [item] : [], format);
       } else if (action === "retry") {
-        (async () => {
-          const item = findItemByKey(itemKey);
-          if (!item) {
-            new ztoolkit.ProgressWindow(addon.data.config.addonName, {
-              closeTime: 3000,
-            })
-              .createLine({
-                text: getString("pull-no-mapping"),
-                type: "error",
-              })
-              .show();
-            return;
-          }
-          const popup = new ztoolkit.ProgressWindow(
-            addon.data.config.addonName,
-            { closeTime: -1, closeOnClick: false },
-          )
-            .createLine({
-              text: getString("retry-running"),
-              type: "default",
-            })
-            .show();
-          if (!beginOperation("retry")) {
-            popup.changeLine({
-              text: getString("busy-another-op"),
-              type: "fail",
-            });
-            popup.startCloseTimer(3000);
-            return;
-          }
-          try {
-            const result = await syncItem(item, {
-              addTags: parseDefaultTags(),
-              updateExisting: true,
-            });
-            popup.close();
-            showResults([result]);
-            refreshSyncHistory();
-          } catch (e: any) {
-            popup.close();
-            ztoolkit.log("Retry failed", itemKey, e?.message || String(e));
-            new ztoolkit.ProgressWindow(addon.data.config.addonName, {
-              closeTime: 4000,
-            })
-              .createLine({
-                text: getString("retry-failed", {
-                  args: { error: e?.message || String(e) },
-                }).slice(0, 120),
-                type: "error",
-              })
-              .show();
-          } finally {
-            endOperation();
-          }
-        })();
+        void dispatchUiAction("sync", async () => {
+          await retryFailedItems([itemKey]);
+        });
       } else if (action === "clear-mapping") {
         (async () => {
           try {
@@ -306,7 +244,7 @@ export function bindHistoryActions(iframe: HTMLIFrameElement): () => void {
           .show();
         return;
       }
-      retryFailedItems(failedKeys);
+      void dispatchUiAction("sync", () => retryFailedItems(failedKeys));
     });
   }
 
@@ -369,6 +307,8 @@ export function applyHistoryFilter(win: Window, keyword: string) {
 }
 
 export function closeSyncHistoryWindow() {
+  const syncHistoryWindow = addon.data.ui.syncHistory ?? null;
+  delete addon.data.ui.syncHistory;
   if (!isWindowClosed(syncHistoryWindow)) {
     try {
       syncHistoryWindow!.close();
@@ -376,7 +316,6 @@ export function closeSyncHistoryWindow() {
       ztoolkit.log("Failed to close sync history window", e);
     }
   }
-  syncHistoryWindow = null;
 }
 
 function renderHistoryDocument() {
@@ -524,6 +463,9 @@ function loadHistoryFrame(iframe: HTMLIFrameElement) {
 }
 
 export function openSyncHistory() {
+  if (!addon.data.alive) return;
+  const ui = addon.data.ui;
+  const syncHistoryWindow = ui.syncHistory ?? null;
   // 如果窗口已存在且未关闭，则聚焦并返回
   if (!isWindowClosed(syncHistoryWindow)) {
     syncHistoryWindow!.focus();
@@ -532,6 +474,7 @@ export function openSyncHistory() {
   const dialog = new ztoolkit.Dialog(1, 1);
   dialog.setDialogData({
     loadCallback: () => {
+      if (dialog.window !== ui.syncHistory || !addon.data.alive) return;
       const doc = dialog.window?.document;
       const host = doc?.getElementById("zws-history-host");
       if (!doc || !host) return;
@@ -544,7 +487,7 @@ export function openSyncHistory() {
       loadHistoryFrame(iframe);
     },
     unloadCallback: () => {
-      if (syncHistoryWindow === dialog.window) syncHistoryWindow = null;
+      if (ui.syncHistory === dialog.window) delete ui.syncHistory;
     },
   });
   dialog
@@ -568,5 +511,5 @@ export function openSyncHistory() {
       resizable: true,
     });
 
-  syncHistoryWindow = dialog.window ?? null;
+  if (dialog.window) ui.syncHistory = dialog.window;
 }

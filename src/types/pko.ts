@@ -47,6 +47,17 @@ export interface PkoBlock {
   md?: string;
   assetPath?: string;
   caption?: string;
+  annotationComment?: string;
+  annotationType?: string;
+  annotationKey?: string;
+  annotationColor?: string;
+  annotationGroup?: string;
+  annotationTags?: string[];
+  annotationPdfAnchor?: {
+    attachmentKey: string;
+    pageIndex: number;
+    groupId?: number;
+  };
   label?: string;
   equationCount?: number;
   listLevel?: number;
@@ -89,6 +100,15 @@ export interface PkoFigure {
   blockId: string;
 }
 
+export interface WebSourceAnchor {
+  /** 宿主提供；单位及引用跨度语义未定义，插件只原样保留，不用于定位。 */
+  offset: unknown;
+  sources: unknown[];
+  placement?: "end" | "inline";
+  phrases?: string[];
+  id?: string;
+}
+
 export interface PkoFinding {
   id: string;
   sectionId: string;
@@ -96,6 +116,9 @@ export interface PkoFinding {
   quoteIds: string[];
   citeState: CiteState;
   webAnchorIds: string[];
+  quoteCitations?: unknown[];
+  webSourceAnchors?: WebSourceAnchor[];
+  sources?: { webPages?: number; figures?: number; artifacts?: number };
   sourceHash: string;
   model?: string;
   skillId?: string;
@@ -117,6 +140,9 @@ export interface PkoFinding {
 export interface ComposeTree {
   pkoId: string;
   specId: string;
+  unprocessed?: boolean;
+  findingStates?: Record<CiteState, number>;
+  quoteCitations?: unknown[];
   slots: Array<{
     slotId: string;
     sectionId?: string;
@@ -150,6 +176,7 @@ export interface SurfaceViewState {
   lastSyncAt?: number;
   lastReadAt?: number;
   envelopeId?: string;
+  readBaseline?: import("../modules/pko/reflect").VerifiedReadBaseline;
   error?: string;
   degraded?: string[];
 }
@@ -161,6 +188,10 @@ export interface ReauthoringCandidate {
   sectionId?: string;
   surface: SurfaceId;
   beforeHash: string;
+  beforeText?: string;
+  envelopeId?: string;
+  remoteBlockId?: string;
+  selectedOrigin?: OriginSurface;
   afterText: string;
   afterHash: string;
   modifiedBy?: string;
@@ -168,6 +199,15 @@ export interface ReauthoringCandidate {
   guessedOrigin?: "ai" | "manual" | "unknown";
   decision: "pending" | "adopt" | "keep" | "new-version" | "skip";
   adoptedAs?: string;
+}
+
+export interface ReauthoringOverride {
+  candidateId: string;
+  blockId: string;
+  slotId: string;
+  origin: OriginSurface;
+  text: string;
+  digest: string;
 }
 
 export interface PkoVersion {
@@ -186,6 +226,15 @@ export interface PkoVersion {
   originAuthor?: string;
   composeDigest: string;
   surface?: SurfaceId;
+  snapshot?: {
+    sourceFingerprint?: string;
+    composeTree?: ComposeTree;
+    blocks: Record<string, PkoBlock>;
+    blockOrder: string[];
+    candidates: ReauthoringCandidate[];
+    reauthoringOverrides?: ReauthoringOverride[];
+    final?: PkoFinal;
+  };
 }
 
 export interface PaperKnowledgeObject {
@@ -224,8 +273,10 @@ export interface PaperKnowledgeObject {
   final?: PkoFinal;
   views: Partial<Record<SurfaceId, SurfaceViewState>>;
   candidates: ReauthoringCandidate[];
+  reauthoringOverrides?: ReauthoringOverride[];
   userZoneBlockIds: string[];
   versions: PkoVersion[];
   createdAt: number;
   updatedAt: number;
+  revision?: number;
 }

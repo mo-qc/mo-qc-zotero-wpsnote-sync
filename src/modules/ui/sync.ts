@@ -1,8 +1,8 @@
+import { showOperationStatus } from "./operationNotice";
 /** 成稿主线：生成 / 更新笔记 */
 import { getString } from "../../utils/locale";
 import { getPref, getSyncTargetsLabel } from "../../utils/prefs";
 import { syncSelectedItems } from "../syncEngine";
-import { getSelectedItems } from "../zoteroItem";
 import { createAbortController, parseDefaultTags } from "./shared";
 import {
   promptConflict,
@@ -13,7 +13,7 @@ export async function runSync(force = false) {
   const controller = createAbortController();
   let cancelled = false;
   // 成稿管线：锁定本次生成的选择集，笔记落地后可选接续 AI 深化（同一批文献）
-  const selectedItems = getSelectedItems();
+  const win = Zotero.getMainWindow();
 
   const popup = new ztoolkit.ProgressWindow(addon.data.config.addonName, {
     closeOnClick: false,
@@ -33,7 +33,7 @@ export async function runSync(force = false) {
     cancelled = true;
     controller.abort();
   };
-  (popup.win as any).addEventListener?.("unload", onPopupUnload);
+  (popup.win as any)?.addEventListener?.("unload", onPopupUnload);
 
   try {
     resetConflictBatchChoice();
@@ -60,24 +60,13 @@ export async function runSync(force = false) {
 
     if (cancelled) return;
 
-    const succeeded = results.filter((r) => r.success).length;
-    popup.changeLine({
-      progress: 100,
-      text: getString("sync-finish-count", {
-        args: { ok: succeeded, total: results.length },
-      }),
-    });
-    popup.startCloseTimer(1500);
-    showResults(results);
-  } catch (err: any) {
+    showResults(results, win);
+  } catch {
     if (cancelled) return;
-    popup.changeLine({
-      progress: 100,
-      text: err?.message || String(err),
-    });
-    popup.startCloseTimer(5000);
+    if (win) showOperationStatus(win, "failed");
   } finally {
     resetConflictBatchChoice();
-    (popup.win as any).removeEventListener?.("unload", onPopupUnload);
+    (popup.win as any)?.removeEventListener?.("unload", onPopupUnload);
+    if (!cancelled) popup.close();
   }
 }

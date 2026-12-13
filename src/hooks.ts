@@ -1,7 +1,12 @@
+import { createAbortController } from "./modules/ui/shared";
+
+import { refreshCraftCapability } from "./modules/pko/craftProbe";
 import { getString, initLocale } from "./utils/locale";
 import { createZToolkit } from "./utils/ztoolkit";
-import { preparePaperKnowledge } from "./modules/pko";
-import { createPaperKnowledgeNote } from "./modules/pko/zoteroNote";
+import {
+  preparePaperKnowledge,
+  prepareReadOnlyPaperKnowledge,
+} from "./modules/pko";
 import { pkoStore } from "./modules/pko/store";
 import {
   analyzeItemsQuick,
@@ -30,6 +35,10 @@ import {
   type ConflictResolution,
 } from "./modules/syncEngine";
 import { consumeSelfSaveEvent } from "./utils/selfSave";
+import {
+  closeReadingPreview,
+  openReadingPreview,
+} from "./modules/ui/previewWindow";
 import { closeAnalysisWorkbench } from "./modules/analysis/workbench";
 import {
   startChangePoller,
@@ -39,6 +48,11 @@ import {
 import { registerAgentTools, unregisterAgentTools } from "./modules/agentTools";
 import { registerBnEntry, unregisterBnEntry } from "./modules/betterNotesEntry";
 import { registerMcpServer, unregisterMcpServer } from "./modules/mcpServer";
+import {
+  closeOnboarding,
+  PREFERENCES_PANE_ID,
+  showOnboarding,
+} from "./modules/ui/onboarding";
 import { registerPrefsScripts } from "./modules/preferenceScript";
 import { htmlToWpsXml } from "./utils/htmlToWps";
 import { getPref, isAutoSyncLibrary } from "./utils/prefs";
@@ -71,6 +85,8 @@ let autoSyncFlushTimer: ReturnType<typeof setTimeout> | null = null;
 let flushingAutoSync = false;
 let releaseListenerOff: (() => void) | null = null;
 
+let craftStartupProbe: AbortController | undefined;
+
 async function onStartup() {
   await Promise.all([
     Zotero.initializationPromise,
@@ -81,6 +97,8 @@ async function onStartup() {
   initLocale();
 
   registerPrefs();
+  craftStartupProbe = createAbortController();
+  void refreshCraftCapability(craftStartupProbe.signal).catch(() => undefined);
 
   // 映射表文件镜像：prefs 损坏/清空时从带版本号的 JSON 自动恢复
   await initMappingPersistence();
@@ -116,7 +134,24 @@ async function onStartup() {
     analyzeItemsQuick(items || []);
   (addon.api as any).openAnalysisWorkbench = openAnalysisWorkbench;
   (addon.api as any).preparePaperKnowledge = preparePaperKnowledge;
-  (addon.api as any).createPaperKnowledgeNote = createPaperKnowledgeNote;
+  (addon.api as any).inspectPaperAnalysis = async (item: Zotero.Item) => {
+    const { pko, preview } = await prepareReadOnlyPaperKnowledge(item);
+    return {
+      pkoId: pko.pkoId,
+      sourceKind: pko.source.kind,
+      unprocessed: preview.unprocessed,
+      findings: Object.values(pko.findings).map((finding) => ({
+        id: finding.id,
+        sectionId: finding.sectionId,
+        stale: finding.stale,
+        citeState: finding.citeState,
+        quoteCount: finding.quoteIds.length,
+        webAnchorCount: finding.webAnchorIds.length,
+        usageReported: finding.usage !== undefined,
+      })),
+    };
+  };
+  (addon.api as any).createPaperKnowledgeNote = openReadingPreview;
   (addon.api as any).exportMarkdown = exportMarkdown;
   (addon.api as any).searchNotes = (query: string, limit?: number) =>
     getClient().searchNotes(query, limit);
@@ -165,6 +200,7 @@ async function onMainWindowLoad(win: _ZoteroTypes.MainWindow): Promise<void> {
   registerStyleSheet(win);
   registerMenus(win);
   registerBnEntry();
+  showOnboarding(win);
 
   // 启动 WPS 改动轮询提醒（内部防多窗口重复启动）
   startChangePoller();
@@ -183,6 +219,8 @@ async function onMainWindowUnload(win: Window): Promise<void> {
 }
 
 async function onShutdown(): Promise<void> {
+  craftStartupProbe?.abort();
+  craftStartupProbe = undefined;
   // 关闭前把尚未落盘的映射写入文件，并真正等待串行写链结束。
   // 旧实现 void 掉 Promise，bootstrap await 到的只是同步返回，可能提前卸载。
   // 加超时兜底：文件系统异常时也不能卡住 Zotero 的关闭流程。
@@ -227,8 +265,13 @@ async function onShutdown(): Promise<void> {
   unregisterMcpServer();
 
   // 关闭分析工作台与同步历史窗口，避免插件更新/禁用后残留孤儿窗口
+  addon.data.ui.operations.close();
+  closeOnboarding();
+  closeReadingPreview();
   closeAnalysisWorkbench();
   closeSyncHistoryWindow();
+  const { closeCandidateWindows } = await import("./modules/ui/candidateWindow");
+  closeCandidateWindows();
   unregisterMenus();
   ztoolkit.unregisterAll();
   addon.data.alive = false;
@@ -529,6 +572,7 @@ function registerPrefs() {
     // 去重失败不影响注册
   }
   Zotero.PreferencePanes.register({
+    id: PREFERENCES_PANE_ID,
     pluginID: addon.data.config.addonID,
     src: rootURI + "content/preferences.xhtml",
     label: getString("prefs-title"),

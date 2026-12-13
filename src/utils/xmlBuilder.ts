@@ -53,6 +53,7 @@ export interface ZoteroAnnotation {
     rects?: number[][];
   };
   imageAttachmentKey?: string;
+  pdfAnchor?: { attachmentKey: string; pageIndex: number; groupId?: number };
 }
 
 export interface ZoteroItemData {

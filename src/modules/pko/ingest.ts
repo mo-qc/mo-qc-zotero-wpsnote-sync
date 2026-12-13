@@ -63,12 +63,30 @@ export async function fingerprintPaperCache(item: Zotero.Item) {
   }
 }
 
-export async function ingestPaper(item: Zotero.Item) {
+/**
+ * 摘要来源的轻量指纹：只读 PDF 元数据和条目摘要，不进入正文回退链。
+ * 公式与 ingestPaper 的 sourceFingerprint 保持一致。
+ */
+export async function fingerprintAbstractSource(item: Zotero.Item) {
+  const pdf = findPdfAttachment(item);
+  const pdfPath = await pdf?.getFilePathAsync();
+  const pdfStat = pdfPath
+    ? await statFile(pdfPath).catch(() => undefined)
+    : undefined;
+  const plain = String(
+    (item as any).attachmentText || item.getField?.("abstractNote") || "",
+  ).trim();
+  if (!plain) return undefined;
+  return hashPkoText(`${pdfStat?.[0] ?? 0}:${pdfStat?.[1] ?? 0}:${plain}`);
+}
+
+export async function ingestPaper(item: Zotero.Item, allowQueue = true) {
   const pdf = findPdfAttachment(item);
   const beforeCache = await fingerprintPaperCache(item);
   const body = await readPaperBody(item, {
     includeManifest: true,
     convert:
+      allowQueue &&
       Zotero.Prefs.get(`${config.prefsPrefix}.pkoAutoQueue`, true) === true,
   });
   let manifest: unknown;
@@ -83,7 +101,7 @@ export async function ingestPaper(item: Zotero.Item) {
     ? await statFile(pdfPath).catch(() => undefined)
     : undefined;
   const sourceFingerprint = await hashPkoText(
-    `${pdfStat?.[0] ?? 0}:${pdfStat?.[1] ?? 0}:${body.text.length}`,
+    `${pdfStat?.[0] ?? 0}:${pdfStat?.[1] ?? 0}:${body.text}`,
   );
   const afterCache =
     body.kind === "mineru-cache" && beforeCache
@@ -154,6 +172,19 @@ function blockSignature(block: PkoBlock) {
     block.caption,
     block.assetPath,
   ]);
+}
+
+export async function sectionSourceHash(
+  pko: PaperKnowledgeObject,
+  sectionId: string,
+) {
+  const section = pko.sections.find((entry) => entry.sectionId === sectionId);
+  if (!section) return undefined;
+  return hashPkoText(
+    JSON.stringify(
+      section.blockIds.map((id) => blockSignature(pko.blocks[id])),
+    ),
+  );
 }
 
 export async function assemblePaper(
@@ -286,7 +317,15 @@ export async function assemblePaper(
   const findings = Object.fromEntries(
     Object.entries(previous?.findings ?? {}).map(([id, finding]) => [
       id,
-      unchanged.has(finding.sectionId) ? finding : { ...finding, stale: true },
+      (
+        finding.sectionId
+          ? unchanged.has(finding.sectionId)
+          : previous?.sourceFingerprint === input.sourceFingerprint &&
+            previous.sections.length === sections.length &&
+            unchanged.size === sections.length
+      )
+        ? finding
+        : { ...finding, stale: true },
     ]),
   );
   return {

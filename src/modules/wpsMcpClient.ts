@@ -719,6 +719,8 @@ export class WpsMcpClient {
     markerPhrase: string,
     markerXml: string,
     outline?: NoteOutline,
+    requireMarker = false,
+    beforeFirstWrite?: () => Promise<void>,
   ): Promise<{
     markerBlockId: string;
     imageAnchorId: string;
@@ -739,6 +741,15 @@ export class WpsMcpClient {
       new Set(blocks.map((b) => b.id)),
     );
 
+    if (
+      requireMarker &&
+      (!markerId ||
+        xml.indexOf(markerPhrase) !== xml.lastIndexOf(markerPhrase) ||
+        new Set(blocks.map((block) => block.id)).size !== blocks.length)
+    ) {
+      throw new Error("WPS reading note partition could not be verified");
+    }
+
     if (markerId) {
       const idx = blocks.findIndex((b) => b.id === markerId);
       // marker 之前的 Zotero 区整段删除（50/批攒进一次 batchEdit）；marker 及用户区不动
@@ -746,6 +757,7 @@ export class WpsMcpClient {
         .slice(0, idx)
         .map((b) => b.id)
         .filter(Boolean);
+      if (toDelete.length || newContentXml.trim()) await beforeFirstWrite?.();
       if (toDelete.length) {
         const operations: any[] = [];
         const DELETE_BATCH_SIZE = 50;

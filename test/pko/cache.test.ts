@@ -27,6 +27,7 @@ describe("PKO ingestion cache", function () {
       load: async () => pko,
       save: async () => void (saves += 1),
       fingerprint: async () => "same",
+      sourceFingerprint: async () => undefined,
       ingest: async () => {
         reads += 1;
         throw new Error("full text should not be read");
@@ -48,5 +49,83 @@ describe("PKO ingestion cache", function () {
     expect(result.preview.payloadDigest).to.equal("cached");
     expect(reads).to.equal(0);
     expect(saves).to.equal(0);
+  });
+
+  describe("PKO abstract cache", function () {
+    const abstractPko = {
+      ...pko,
+      pkoId: "1:ABSTRACT",
+      title: "Abstract paper",
+      sourceFingerprint: "abstract-fingerprint",
+      cacheFingerprint: undefined,
+      source: { kind: "abstract", attachmentId: 0 },
+    } as unknown as PaperKnowledgeObject;
+
+    it("returns an unchanged abstract PKO without ingesting or saving it again", async function () {
+      let ingests = 0;
+      let saves = 0;
+      let fingerprints = 0;
+      const prepare = createPaperKnowledgePreparer({
+        load: async () => abstractPko,
+        save: async () => void (saves += 1),
+        fingerprint: async () => undefined,
+        sourceFingerprint: async () => {
+          fingerprints++;
+          return "abstract-fingerprint";
+        },
+        ingest: async () => {
+          ingests++;
+          throw new Error("abstract should not be ingested again");
+        },
+        assemble: async () => abstractPko,
+        compose: async () => ({
+          pkoId: abstractPko.pkoId,
+          specId: "reading-ledger",
+          slots: [],
+          payloadDigest: "cached-abstract",
+        }),
+      });
+      const result = await prepare({
+        libraryID: 1,
+        key: "ABSTRACT",
+        getField: () => "Abstract paper",
+      } as Zotero.Item);
+      expect(result.pko).to.equal(abstractPko);
+      expect(result.preview.payloadDigest).to.equal("cached-abstract");
+      expect({ ingests, saves, fingerprints }).to.deep.equal({
+        ingests: 0,
+        saves: 0,
+        fingerprints: 1,
+      });
+    });
+
+    it("ingests again when the abstract source fingerprint changes", async function () {
+      let ingests = 0;
+      let saves = 0;
+      const prepare = createPaperKnowledgePreparer({
+        load: async () => abstractPko,
+        save: async () => void (saves += 1),
+        fingerprint: async () => undefined,
+        sourceFingerprint: async () => "changed-fingerprint",
+        ingest: async () => {
+          ingests++;
+          return {} as never;
+        },
+        assemble: async () => abstractPko,
+        compose: async () => ({
+          pkoId: abstractPko.pkoId,
+          specId: "reading-ledger",
+          slots: [],
+          payloadDigest: "refreshed-abstract",
+        }),
+      });
+      const result = await prepare({
+        libraryID: 1,
+        key: "ABSTRACT",
+        getField: () => "Abstract paper",
+      } as Zotero.Item);
+      expect(result.preview.payloadDigest).to.equal("refreshed-abstract");
+      expect({ ingests, saves }).to.deep.equal({ ingests: 1, saves: 1 });
+    });
   });
 });
