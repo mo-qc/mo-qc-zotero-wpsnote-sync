@@ -360,14 +360,18 @@ export function getItemModifiedTime(item: Zotero.Item): string {
   }
 }
 
-export function getSelectedItems(): Zotero.Item[] {
-  const zoteroPane = Zotero.getActiveZoteroPane();
+export function getSelectedItems(
+  pane?: ReturnType<typeof Zotero.getActiveZoteroPane> | null,
+): Zotero.Item[] {
+  const zoteroPane = pane === undefined ? Zotero.getActiveZoteroPane() : pane;
   if (!zoteroPane) return [];
   return (zoteroPane.getSelectedItems?.() || []) as Zotero.Item[];
 }
 
-export function getSelectedCollectionItems(): Zotero.Item[] {
-  const zoteroPane = Zotero.getActiveZoteroPane();
+export function getSelectedCollectionItems(
+  pane?: ReturnType<typeof Zotero.getActiveZoteroPane> | null,
+): Zotero.Item[] {
+  const zoteroPane = pane === undefined ? Zotero.getActiveZoteroPane() : pane;
   if (!zoteroPane) return [];
   const collection = zoteroPane.getSelectedCollection?.();
   if (!collection) return [];
@@ -475,12 +479,19 @@ export function extractItemData(
 
   const annotations = opts.includeAnnotations ? extractAnnotations(item) : [];
 
-  // 回链：优先打开首个 PDF 附件，无 PDF 则在 Zotero 中定位条目
-  const libPart = item.libraryID === 1 ? "library" : `groups/${item.libraryID}`;
+  const userLibraryID = Zotero.Libraries?.userLibraryID ?? 1;
+  const groupID =
+    item.libraryID === userLibraryID
+      ? undefined
+      : Zotero.Groups?.getGroupIDFromLibraryID(item.libraryID) || undefined;
+  const itemRoute = groupID ? `groups/${groupID}` : "library";
   const firstPdf = attachments.find((a) => a.isPDF);
-  const zoteroLink = firstPdf
-    ? `zotero://open-pdf/${libPart}/items/${firstPdf.key}`
-    : `zotero://select/${libPart}/items/${item.key}`;
+  const zoteroLink =
+    groupID || item.libraryID === userLibraryID
+      ? firstPdf
+        ? `zotero://open-pdf/${itemRoute}/items/${firstPdf.key}`
+        : `zotero://select/${itemRoute}/items/${item.key}`
+      : "";
 
   return {
     key: item.key,
@@ -497,6 +508,7 @@ export function extractItemData(
     DOI: String(item.getField("DOI") || ""),
     publicationTitle: String(item.getField("publicationTitle") || ""),
     zoteroLink,
+    groupID,
     tags,
     notes,
     attachments,

@@ -30,7 +30,7 @@ function inline(text: string): string {
   out = out.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
   out = out.replace(/(^|[^*])\*([^*]+)\*/g, "$1<em>$2</em>");
   out = out.replace(
-    /\[([^\]]+)\]\((https?:[^)\s]+|zotero:\/\/open-pdf\/library\/items\/[A-Z0-9]{8}\?page=\d+)\)/g,
+    /\[([^\]]+)\]\((https?:[^)\s]+|zotero:\/\/open-pdf\/(?:library|groups\/\d+)\/items\/[A-Z0-9]{8}\?page=\d+)\)/g,
     '<a href="$2">$1</a>',
   );
   return out;
@@ -341,6 +341,12 @@ export async function renderCitations(
                 q.attachmentFingerprint !== fingerprint)))
         )
           return record("[证据过期]", "unverified");
+        const userLibraryID = Zotero.Libraries?.userLibraryID ?? 1;
+        const groupID =
+          item.libraryID === userLibraryID
+            ? undefined
+            : Zotero.Groups?.getGroupIDFromLibraryID(item.libraryID);
+        const itemRoute = groupID ? `groups/${groupID}` : "library";
         const page =
           typeof q.pageHintIndex === "number" &&
           Number.isSafeInteger(q.pageHintIndex) &&
@@ -354,13 +360,13 @@ export async function renderCitations(
           fingerprint &&
           (sourceFileFingerprint === fingerprint ||
             q.attachmentFingerprint === fingerprint) &&
-          item.libraryID === Zotero.Libraries.userLibraryID &&
+          (groupID || item.libraryID === userLibraryID) &&
           /^[A-Z0-9]{8}$/.test(pdf.key)
         ) {
           return record(
-            `[第 ${page} 页](zotero://open-pdf/library/items/${pdf.key}?page=${page})`,
+            `[第 ${page} 页](zotero://open-pdf/${itemRoute}/items/${pdf.key}?page=${page})`,
             "verified",
-            `zotero://open-pdf/library/items/${pdf.key}?page=${page}`,
+            `zotero://open-pdf/${itemRoute}/items/${pdf.key}?page=${page}`,
           );
         }
         const label =

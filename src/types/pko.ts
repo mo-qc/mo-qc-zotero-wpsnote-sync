@@ -47,6 +47,8 @@ export interface PkoBlock {
   md?: string;
   assetPath?: string;
   caption?: string;
+  noteKind?: "ordinary" | "analysis";
+  noteImages?: import("../utils/xmlBuilder").ZoteroNoteImage[];
   annotationComment?: string;
   annotationType?: string;
   annotationKey?: string;
@@ -100,15 +102,6 @@ export interface PkoFigure {
   blockId: string;
 }
 
-export interface WebSourceAnchor {
-  /** 宿主提供；单位及引用跨度语义未定义，插件只原样保留，不用于定位。 */
-  offset: unknown;
-  sources: unknown[];
-  placement?: "end" | "inline";
-  phrases?: string[];
-  id?: string;
-}
-
 export interface PkoFinding {
   id: string;
   sectionId: string;
@@ -117,7 +110,6 @@ export interface PkoFinding {
   citeState: CiteState;
   webAnchorIds: string[];
   quoteCitations?: unknown[];
-  webSourceAnchors?: WebSourceAnchor[];
   sources?: { webPages?: number; figures?: number; artifacts?: number };
   sourceHash: string;
   model?: string;

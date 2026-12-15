@@ -73,6 +73,20 @@ describe("renderItemTemplate", function () {
     expect(result).to.include("Example Title");
   });
 
+  it("includes an LLM analysis child note in the WPS payload", function () {
+    const item = makeItem({
+      notes: [
+        {
+          title: "LLM analysis",
+          content: "LLM_RESULT_SENTINEL",
+          images: [],
+        },
+      ],
+    });
+    const result = buildNoteXml(item);
+    expect(result).to.include("LLM_RESULT_SENTINEL");
+  });
+
   it("renders the PaperNote preset with meta table and sections", function () {
     const preset = TEMPLATE_PRESETS.find((p) => p.id === "papernote");
     expect(preset, "papernote preset exists").to.exist;
@@ -96,6 +110,34 @@ describe("renderItemTemplate", function () {
     // 交替行底色
     expect(result).to.include('fontHighlightColor="#DBEEDD"');
     expect(result).to.include('fontHighlightColor="#F3FAF4"');
+  });
+
+  it("builds attachment links with the group ID and keeps user-library fixtures", function () {
+    const item = makeItem({
+      libraryID: 42,
+      groupID: 7,
+      zoteroLink: "zotero://select/groups/7/items/TESTKEY",
+      attachments: [
+        {
+          key: "PDFKEY01",
+          title: "Group PDF",
+          isPDF: true,
+        },
+      ],
+    });
+    const result = renderItemTemplate(
+      "{{#each attachments}}{{{zoteroOpenLink}}}{{/each}}",
+      item,
+    );
+    expect(result).to.include("zotero://open-pdf/groups/7/items/PDFKEY01");
+    expect(
+      renderItemTemplate(
+        "{{#each attachments}}{{{zoteroOpenLink}}}{{/each}}",
+        makeItem({
+          attachments: [{ key: "PDFKEY02", title: "Legacy PDF", isPDF: true }],
+        }),
+      ),
+    ).to.include("zotero://open-pdf/library/items/PDFKEY02");
   });
 
   it("supports hyphenated variable names", function () {

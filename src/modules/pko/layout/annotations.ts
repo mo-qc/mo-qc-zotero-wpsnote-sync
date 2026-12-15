@@ -3,7 +3,13 @@ import type {
   PaperKnowledgeObject,
   PkoBlock,
 } from "../../../types/pko";
-import type { ZoteroAnnotation } from "../../../utils/xmlBuilder";
+import type {
+  ZoteroAnnotation,
+  ZoteroItemData,
+  ZoteroNote,
+} from "../../../utils/xmlBuilder";
+import { htmlToWpsXml } from "../../../utils/htmlToWps";
+import { wpsXmlToCraftMarkdown } from "../../../utils/craftMarkdown";
 import { hashPkoText } from "../ingest";
 
 /** Ephemeral presentation inputs; never mutate the cached PKO or approval tree. */
@@ -57,12 +63,10 @@ export async function collectLayoutAnnotations(
   const slots = await Promise.all(
     tree.slots.map(async (slot) => {
       if (slot.slotId !== "user-annotations") return slot;
-      const previousAnnotationIds = slot.blockIds.filter((id) =>
-        id.startsWith(`${pko.pkoId}:annotation:`),
-      );
-      const preservedIds = slot.blockIds.filter(
-        (id) => !id.startsWith(`${pko.pkoId}:annotation:`),
-      );
+      const isRefreshable = (id: string) =>
+        id.startsWith(`${pko.pkoId}:annotation:`) && !protectedIds.has(id);
+      const previousAnnotationIds = slot.blockIds.filter(isRefreshable);
+      const preservedIds = slot.blockIds.filter((id) => !isRefreshable(id));
       const nextIds = [...preservedIds, ...refreshedIds];
       const listChanged =
         previousAnnotationIds.length !== refreshedIds.length ||
@@ -91,6 +95,11 @@ export async function collectLayoutAnnotations(
       const rendered = selected
         .map((block) => {
           const parts = [block.md ?? block.text];
+          if (block.noteKind) {
+            const kind =
+              block.noteKind === "analysis" ? "LLM 分析" : "普通笔记";
+            parts.unshift(`#### ${kind} · ${block.label || "未命名笔记"}\n`);
+          }
           if (block.annotationComment?.trim())
             parts.push(`💬 ${block.annotationComment.trim()}`);
           const metadata = [
@@ -104,9 +113,11 @@ export async function collectLayoutAnnotations(
           return parts.filter(Boolean).join("\n");
         })
         .join("\n\n");
-      const updated = { ...slot, rendered };
+      if (rendered === slot.rendered) return slot;
+      const { digest: _digest, ...content } = slot;
+      const updated = { ...content, rendered };
       const digest = await hashPkoText(JSON.stringify(updated));
-      annotationsChanged ||= rendered !== slot.rendered;
+      annotationsChanged = true;
       return { ...updated, digest };
     }),
   );

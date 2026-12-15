@@ -1,9 +1,14 @@
 import { collectLayoutAnnotations } from "./layout/annotations";
+import { htmlToWpsXml } from "../../utils/htmlToWps";
+import { wpsXmlToCraftMarkdown } from "../../utils/craftMarkdown";
+import { extractItemData } from "../zoteroItem";
+import { ANALYSIS_NOTE_MARK } from "../analysis/notes";
 import { layout } from "./layout";
 import { extractAnnotations } from "../zoteroItem";
 import { getColorSemanticMap } from "../../utils/prefs";
 import type { AnalysisOutcome } from "../analysis/runner";
 import { readAttachmentFingerprint } from "../analysis/evidenceFingerprint";
+import { hashPkoText } from "./ingest";
 import { mapAnalysisOutcome } from "./understand";
 import { composePaper } from "./compose";
 import {
@@ -43,9 +48,10 @@ export function createPaperKnowledgePreparer(
   ): Promise<PrepareResult> {
     const previous = await dependencies.load(id);
     if (previous?.title === String(item.getField("title") || "")) {
+      const currentFingerprint = await dependencies.fingerprint(item);
       const cached =
-        previous.cacheFingerprint !== undefined
-          ? previous.cacheFingerprint === (await dependencies.fingerprint(item))
+        currentFingerprint !== undefined
+          ? previous.cacheFingerprint === currentFingerprint
           : previous.source.kind === "abstract" &&
             previous.sourceFingerprint ===
               (await dependencies.sourceFingerprint(item));
@@ -145,6 +151,90 @@ export async function recordPaperAnalysis(
     : undefined;
 }
 
+async function enrichExistingNotes(
+  item: Zotero.Item,
+  pko: PaperKnowledgeObject,
+  tree: ComposeTree,
+) {
+  const notes = extractItemData(item).notes.map((note) => ({
+    title: note.title || "未命名笔记",
+    kind: note.content.includes(ANALYSIS_NOTE_MARK)
+      ? ("analysis" as const)
+      : ("ordinary" as const),
+    html: note.content,
+    images: note.images,
+  }));
+  const blocks = { ...pko.blocks };
+  const ids: string[] = [];
+  for (const [index, note] of notes.entries()) {
+    const id = `${pko.pkoId}:note:${index + 1}`;
+    const wpsXml = htmlToWpsXml(note.html);
+    const md = wpsXmlToCraftMarkdown(wpsXml);
+    blocks[id] = {
+      blockId: id,
+      sectionId: "",
+      sectionPath: "",
+      kind: "paragraph",
+      text: md,
+      html: note.html,
+      md,
+      noteKind: note.kind,
+      noteImages: note.images,
+      label: note.title,
+      owner: "source",
+      sourceHash: await hashPkoText(
+        JSON.stringify([note.title, note.kind, note.html]),
+      ),
+      stale: false,
+    };
+    ids.push(id);
+  }
+  const enriched = {
+    ...tree,
+    slots: tree.slots.map((slot) =>
+      slot.slotId !== "user-annotations"
+        ? slot
+        : {
+            ...slot,
+            blockIds: [...ids, ...slot.blockIds],
+            rendered: [
+              ...ids.map(
+                (id) =>
+                  `#### ${blocks[id].noteKind === "analysis" ? "LLM 分析" : "普通笔记"} · ${blocks[id].label}\n\n${blocks[id].md}`,
+              ),
+              slot.rendered,
+            ]
+              .filter(Boolean)
+              .join("\n\n"),
+          },
+    ),
+  };
+  const slots = await Promise.all(
+    enriched.slots.map(async (slot) => {
+      const { digest: _digest, ...content } = slot;
+      return { ...content, digest: await hashPkoText(JSON.stringify(content)) };
+    }),
+  );
+  const withNotes = {
+    ...enriched,
+    slots,
+    payloadDigest: await hashPkoText(
+      JSON.stringify([
+        enriched.pkoId,
+        enriched.specId,
+        slots.map((slot) => slot.digest),
+      ]),
+    ),
+  };
+  const reading = await collectLayoutAnnotations(
+    withNotes,
+    { ...pko, blocks },
+    extractAnnotations(item),
+    getColorSemanticMap(),
+  );
+  return { tree: reading.tree, pko: reading.pko };
+}
+
 async function composeAnalysisDraft(
   item: Zotero.Item,
   prepared: PaperKnowledgeObject,
@@ -174,13 +264,23 @@ export async function prepareAnalysisDistribution(
   ...[item, prepared, outcome]: Parameters<typeof composeAnalysisDraft>
 ) {
   const { tree, draft } = await composeAnalysisDraft(item, prepared, outcome);
-  const reading = await collectLayoutAnnotations(
-    tree,
-    draft,
-    extractAnnotations(item),
-    getColorSemanticMap(),
-  );
-  return { tree, plan: layout(reading.tree, reading.pko) };
+  const reading = await enrichExistingNotes(item, draft, tree);
+  return {
+    tree: reading.tree,
+    pko: reading.pko,
+    plan: layout(reading.tree, reading.pko),
+  };
+}
+
+export async function prepareExistingNotesDistribution(item: Zotero.Item) {
+  const { pko } = await prepareReadOnlyPaperKnowledge(item);
+  const tree = await composePaper(pko, "reading-ledger");
+  const reading = await enrichExistingNotes(item, pko, tree);
+  return {
+    tree: reading.tree,
+    pko: reading.pko,
+    plan: layout(reading.tree, reading.pko),
+  };
 }
 
 function assertAnalysisTarget(

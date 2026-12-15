@@ -292,6 +292,8 @@ describe("craftSync approved readback envelope", function () {
     expect(result.success).to.equal(false);
     expect(creates).to.equal(1);
     expect(blockWrites).to.equal(0);
+    expect(getAllMappings()["1:CRAFTENV1"]?.craftDocId).to.equal("new-doc");
+    expect(getAllMappings()["1:CRAFTENV1"]?.lastSuccess).to.equal(false);
   });
 
   it("does not bind an envelope when the strict readback mismatches", async function () {

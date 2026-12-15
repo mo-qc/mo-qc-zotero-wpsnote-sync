@@ -249,6 +249,7 @@ export type FluentMessageId =
   | 'menu-link-unavailable'
   | 'menu-more'
   | 'menu-open-in'
+  | 'menu-preview-annotations'
   | 'menu-preview-note'
   | 'menu-pull-remote'
   | 'menu-review-candidates'

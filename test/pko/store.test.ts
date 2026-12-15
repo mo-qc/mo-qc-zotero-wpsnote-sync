@@ -81,6 +81,24 @@ describe("PKO storage", function () {
     expect(disk.get("1-TESTITEM.json.corrupt")).to.equal("broken JSON");
   });
 
+  it("keeps the previous committed version in backup after updating", async function () {
+    const disk = new Map<string, string>();
+    const store = new PkoStore({
+      read: async (name) => disk.get(name),
+      writeAtomic: async (name, text) => {
+        disk.set(name, text);
+      },
+    });
+    const original = await paper("Before update");
+    await store.save(original);
+    await store.save(await paper("After update"));
+    disk.set("1-TESTITEM.json", "broken JSON");
+    const recovered = await store.load(original.pkoId);
+    expect(recovered?.blocks[recovered.blockOrder[0]].text).to.equal(
+      "Before update",
+    );
+  });
+
   it("preserves a concurrently indexed finding and rejects an obsolete section binding", async function () {
     const disk = new Map<string, string>();
     const store = new PkoStore({

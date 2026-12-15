@@ -94,18 +94,7 @@ export async function mapAnalysisOutcome(
     quoteIds: [...quoteIds],
     quoteCitations,
     citeState,
-    webAnchorIds: [
-      ...new Set(
-        (outcome.webSourceAnchors ?? []).flatMap((anchor) => {
-          if (!anchor || typeof anchor !== "object" || !("id" in anchor))
-            return [];
-          return typeof anchor.id === "string" && anchor.id ? [anchor.id] : [];
-        }),
-      ),
-    ],
-    ...(outcome.webSourceAnchors
-      ? { webSourceAnchors: outcome.webSourceAnchors }
-      : {}),
+    webAnchorIds: [],
     ...(outcome.sources ? { sources: outcome.sources } : {}),
     ...(binding.skillId ? { skillId: binding.skillId } : {}),
     ...(binding.skillVersion ? { skillVersion: binding.skillVersion } : {}),

@@ -94,9 +94,9 @@ function harness(overrides: Partial<ReadingPreviewDependencies> = {}) {
     ...overrides,
   };
   const prepare = dependencies.prepare;
-  dependencies.prepare = async (target) => {
+  dependencies.prepare = (...args) => {
     calls.prepare++;
-    return prepare(target);
+    return prepare(...args);
   };
   return {
     calls,
@@ -138,6 +138,55 @@ describe("reading preview controller", function () {
     expect(shown).to.equal("## Evidence\n\nFinding");
     expect(h.calls).to.include({ assert: 0, approve: 0, write: 0, consume: 0 });
     expect(full.slots).to.have.length(2);
+  });
+
+  it("keeps annotation-first preview read-only even when saving is requested", async function () {
+    const full = { ...tree("annotations"), unprocessed: true };
+    full.slots = [
+      {
+        ...full.slots[0],
+        slotId: "user-annotations",
+        heading: "Annotations",
+        rendered: "Quoted",
+      },
+      {
+        ...full.slots[0],
+        slotId: "evidence-ledger",
+        heading: "Evidence",
+        rendered: "Unprocessed",
+      },
+    ];
+    const h = harness({
+      prepare: async (target, skeleton, annotationFirst) => {
+        expect(target).to.equal(item);
+        expect(skeleton).to.equal(false);
+        expect(annotationFirst).to.equal(true);
+        return full;
+      },
+      sectionDefault: () => "evidence-only",
+      savePreview: async () => {
+        throw new Error("unexpected credential");
+      },
+    });
+    let shown = false;
+    h.dependencies.openDialog = async (input) => {
+      shown = true;
+      expect(input.rendered).to.equal(
+        "## Annotations\n\nQuoted\n\n## Evidence\n\nUnprocessed",
+      );
+      expect(input.unprocessed).to.equal(true);
+      expect(input.allowSave).to.equal(false);
+      expect(input.approval).to.equal(undefined);
+      return { window: {} as Window, closed: Promise.resolve("save") };
+    };
+    await createReadingPreviewController(h.dependencies).open(
+      item,
+      true,
+      false,
+      true,
+    );
+    expect(shown).to.equal(true);
+    expect(h.calls).to.include({ assert: 0, approve: 0, write: 0, consume: 0 });
   });
 
   it("passes the exact prepared tree into native layout", async function () {

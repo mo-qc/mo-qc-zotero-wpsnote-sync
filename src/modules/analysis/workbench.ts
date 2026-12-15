@@ -1,8 +1,7 @@
 import { showResults } from "../ui/dialogs";
 import { showOperationStatus } from "../ui/operationNotice";
-import { trackQuietPreview } from "../ui/quietMode";
+import { openFinalSyncReview } from "../ui/finalSyncReview";
 import {
-  persistApprovedComposeTree,
   prepareAnalysisDistribution,
   prepareReadOnlyPaperKnowledge,
   recordPaperAnalysis,
@@ -22,11 +21,7 @@ import {
   dispatchAction,
   type UiOperation,
 } from "../ui/dispatcher";
-import {
-  approvalMetadataCell,
-  bindPreviewEscape,
-  openReadingPreview,
-} from "../ui/previewWindow";
+import { openReadingPreview } from "../ui/previewWindow";
 import { prepareRemoteLayoutPayload } from "../pko/layout/payload";
 import { getSyncTargets, getSyncTargetsLabel } from "../../utils/prefs";
 /**
@@ -1080,7 +1075,6 @@ async function approveAnalysis(
   );
   if (signal?.aborted) return null;
   const target = getSyncTargetsLabel();
-  let exportFile = false;
   let directory: string | undefined;
   let imagesFolder = "";
   let exportError = "";
@@ -1141,143 +1135,33 @@ async function approveAnalysis(
     }
   }
   if (signal.aborted) return null;
-  let remoteMounted = false;
-  const data = {
-    beforeUnloadCallback: () => {
-      const checkbox = dialog.window?.document.getElementById(
-        "zws-analysis-export-file",
-      ) as HTMLInputElement | null;
-      exportFile = Boolean(checkbox?.checked);
-      const doc = dialog.window?.document;
-      remoteMounted = remote.every(({ surface, body }) => {
-        const node = doc?.getElementById(`zws-analysis-review-${surface}`);
-        return node?.isConnected && node.textContent === body;
-      });
-    },
-  };
-  const dialog = new (ztoolkit as any).Dialog(1, 1)
-    .addCell(0, 0, {
-      tag: "div",
-      namespace: "html",
-      children: [
-        {
-          tag: "p",
-          namespace: "html",
-          properties: { textContent: String(item.getField("title") || "") },
-        },
-        ...(approval
-          ? [approvalMetadataCell(approval, baseline, findingStates)]
-          : []),
-        {
-          tag: "p",
-          namespace: "html",
-          id: "zws-analysis-craft-target",
-          properties: { textContent: `Craft 目标 · ${craftTargetLabel}` },
-        },
-        {
-          tag: "pre",
-          namespace: "html",
-          styles: {
-            whiteSpace: "pre-wrap",
-            overflowWrap: "anywhere",
-            overflow: "auto",
-            maxHeight: approval ? "min(250px, 42vh)" : "min(380px, 65vh)",
-            backgroundColor: "Canvas",
-            color: "CanvasText",
-            border: "1px solid GrayText",
-            padding: "0.75em",
-          },
-          properties: { textContent: rendered, tabIndex: 0 },
-        },
-        ...remote.map(({ surface, body }) => ({
-          tag: "details",
-          namespace: "html",
-          attributes: { open: "" },
-          children: [
-            {
-              tag: "summary",
-              namespace: "html",
-              properties: {
-                textContent:
-                  surface === "craft"
-                    ? "Craft (Markdown draft)"
-                    : "WPS (XML draft)",
-              },
-            },
-            {
-              tag: "pre",
-              namespace: "html",
-              attributes: { id: `zws-analysis-review-${surface}` },
-              styles: {
-                whiteSpace: "pre-wrap",
-                overflow: "auto",
-                maxHeight: "30vh",
-              },
-              properties: { textContent: body },
-            },
-          ],
-        })),
-        {
-          tag: "label",
-          namespace: "html",
-          children: [
-            {
-              tag: "input",
-              namespace: "html",
-              attributes: { id: "zws-analysis-export-file", type: "checkbox" },
-              properties: { disabled: !directory },
-            },
-            {
-              tag: "span",
-              namespace: "html",
-              properties: {
-                textContent: directory
-                  ? getString("analysis-file-option", { args: { directory } })
-                  : `${getString("analysis-file-unavailable")} ${exportError}`,
-              },
-            },
-          ],
-        },
-      ],
-    })
-    .addButton(getString("analysis-preview-save"), "save");
-  if (validateTarget)
-    dialog.addButton(
-      `${getString("analysis-preview-sync")} (${target})`,
-      "sync",
-    );
-  dialog
-    .addButton(getString("analysis-preview-cancel"), "cancel")
-    .setDialogData(data);
-  dialog.open(getString("analysis-preview-title"), {
-    width: 690,
-    height: 530,
-    centerscreen: true,
-    resizable: true,
+  const { action, exportFile } = await openFinalSyncReview({
+    item,
+    rendered,
+    approval,
+    baseline,
+    findingStates,
+    remote,
+    signal,
+    target,
+    allowSync: Boolean(validateTarget),
+    allowSave: true,
+    craftTargetLabel,
+    directory,
+    exportError,
   });
-  if (dialog.window) {
-    trackQuietPreview(dialog.window);
-    bindPreviewEscape(dialog.window);
-  }
-  const cancelPreview = () => {
-    const dialogWindow = (dialog as any).window as Window | undefined;
-    dialogWindow?.close();
-  };
-  signal?.addEventListener("abort", cancelPreview, { once: true });
-  try {
-    if (signal?.aborted) cancelPreview();
-    await dialog.dialogData.unloadLock.promise;
-  } finally {
-    signal?.removeEventListener("abort", cancelPreview);
-  }
   if (signal?.aborted) return null;
-  const action = dialog.dialogData._lastButtonId;
-  if (action === "sync" && !remoteMounted) return null;
   const approved =
     action === "save" || action === "sync"
       ? await validateApproval()
       : undefined;
   if (!approved) return null;
+  if (action === "sync") {
+    if (!validateTarget)
+      throw new Error("Remote sync destination is unavailable");
+    await validateTarget();
+    assertActiveApproval(approved);
+  }
   const remoteReview =
     action === "sync"
       ? authorizeRemoteReview(
@@ -1471,16 +1355,6 @@ export async function analyzeItemsQuick(
         if (signal.aborted) break;
         await indexApprovedAnalysis(item, prepared, outcome);
         if (signal.aborted) break;
-        if (action.kind === "sync") {
-          const approvedTree = await prepareAnalysisDistribution(
-            item,
-            prepared.pko,
-            outcome,
-          );
-          if (approvedTree.tree.payloadDigest !== tree.payloadDigest)
-            throw new Error("Approved ComposeTree changed; review again");
-          await persistApprovedComposeTree(tree.pkoId, approvedTree.tree);
-        }
         if (action.directory) {
           try {
             await exportWrittenAnalysis(

@@ -281,22 +281,11 @@ export async function assemblePaper(
     });
     if (!previous) continue;
     const oldSignatures: string[] = [];
-    const matched = new Map<string, boolean[]>();
     for (const id of before?.blockIds ?? []) {
       const old = previous.blocks[id];
-      if (!old) continue;
-      const signature = blockSignature(old);
-      oldSignatures.push(signature);
-      const flags = matched.get(signature) ?? [];
-      flags.push(old.stale);
-      matched.set(signature, flags);
+      if (old) oldSignatures.push(blockSignature(old));
     }
-    const signatures = blockIds.map((id) => {
-      const block = blocks[id];
-      const signature = blockSignature(block);
-      block.stale = matched.get(signature)?.shift() ?? true;
-      return signature;
-    });
+    const signatures = blockIds.map((id) => blockSignature(blocks[id]));
     if (
       before &&
       before.blockIds.length === oldSignatures.length &&
@@ -317,13 +306,11 @@ export async function assemblePaper(
   const findings = Object.fromEntries(
     Object.entries(previous?.findings ?? {}).map(([id, finding]) => [
       id,
-      (
-        finding.sectionId
-          ? unchanged.has(finding.sectionId)
-          : previous?.sourceFingerprint === input.sourceFingerprint &&
-            previous.sections.length === sections.length &&
-            unchanged.size === sections.length
-      )
+      previous?.sourceFingerprint === input.sourceFingerprint &&
+      (finding.sectionId
+        ? unchanged.has(finding.sectionId)
+        : previous.sections.length === sections.length &&
+          unchanged.size === sections.length)
         ? finding
         : { ...finding, stale: true },
     ]),
@@ -349,8 +336,10 @@ export async function assemblePaper(
     figures,
     tables,
     findings,
-    coveredSectionIds: (previous?.coveredSectionIds ?? []).filter((id) =>
-      unchanged.has(id),
+    coveredSectionIds: (previous?.coveredSectionIds ?? []).filter(
+      (id) =>
+        previous?.sourceFingerprint === input.sourceFingerprint &&
+        unchanged.has(id),
     ),
     views: previous?.views ?? {},
     candidates: previous?.candidates ?? [],

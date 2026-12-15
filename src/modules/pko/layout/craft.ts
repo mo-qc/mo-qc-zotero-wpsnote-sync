@@ -21,7 +21,13 @@ import { defaultPresentationProfile } from "./profile";
 
 type CraftLayoutSource = Pick<
   PaperKnowledgeObject,
-  "pkoId" | "title" | "blocks" | "sections" | "findings" | "userZoneBlockIds"
+  | "pkoId"
+  | "title"
+  | "blocks"
+  | "sections"
+  | "findings"
+  | "userZoneBlockIds"
+  | "reauthoringOverrides"
 >;
 
 /** Read-only draft. The writer supplies the envelope only after binding actual IDs. */
@@ -116,38 +122,10 @@ export function buildCraftLayout(
       [...groups].map(([group, ids]) => [ids[0], { group, count: ids.length }]),
     );
     const groupedIds = new Set([...groups.values()].flat());
-    const ordered =
-      slot.slotId === "web-sources"
-        ? []
-        : slot.blockIds.flatMap((id) => {
-            const start = groupStarts.get(id);
-            return start
-              ? groups.get(start.group)!
-              : groupedIds.has(id)
-                ? []
-                : [id];
-          });
-    if (slot.slotId === "web-sources") {
-      const unavailable =
-        slot.rendered.trim() === "宿主未提供网页来源" ||
-        slot.rendered.trim() === "未加工：宿主未提供网页来源";
-      if (unavailable) {
-        diagnostics.push("web-sources-unavailable");
-        push("paragraph", slot.rendered.trim(), "@web-sources-unavailable");
-      } else if (!slot.rendered.trim()) {
-        diagnostics.push("web-sources-unavailable");
-      } else {
-        for (const [index, entry] of slot.rendered.split("\n\n").entries()) {
-          const safe = entry
-            .split("\n")
-            .map((line) => escapeCraftLayoutText(line))
-            .filter(Boolean)
-            .join(" · ");
-          const findingId = slot.blockIds[index] ?? `web-source-${index + 1}`;
-          push("web_source", safe, `web-source:${findingId}:${index + 1}`);
-        }
-      }
-    }
+    const ordered = slot.blockIds.flatMap((id) => {
+      const start = groupStarts.get(id);
+      return start ? groups.get(start.group)! : groupedIds.has(id) ? [] : [id];
+    });
     for (const id of ordered) {
       if (protectedIds.has(id) || emitted.has(id)) continue;
       emitted.add(id);
@@ -182,6 +160,17 @@ export function buildCraftLayout(
             if (block) block.paletteRole = paletteRole;
           }
         } else diagnostics.push("missing-source-block");
+        continue;
+      }
+      if (source.noteKind) {
+        const label = source.noteKind === "analysis" ? "LLM 分析" : "普通笔记";
+        push(
+          "heading",
+          `#### ${label}${source.label ? ` · ${escapeCraftLayoutText(source.label)}` : ""}`,
+          `${id}:head`,
+          source,
+        );
+        push("note", source.md ?? "", id, source);
         continue;
       }
       if (source.kind === "annotation") {
@@ -400,8 +389,12 @@ export function buildCraftLayout(
         }
         continue;
       }
+      const override = pko.reauthoringOverrides?.find(
+        (entry) =>
+          entry.blockId === source.blockId && entry.slotId === slot.slotId,
+      );
       if (source.kind === "paragraph" || source.kind === "quote") {
-        const parts = splitLayoutSentences(source.text);
+        const parts = splitLayoutSentences(override?.text ?? source.text);
         parts.forEach((part, index) => {
           const value = escapeCraftLayoutText(part);
           if (!value) return;
@@ -421,8 +414,8 @@ export function buildCraftLayout(
       }
       const text = escapeCraftLayoutText(
         source.kind === "heading"
-          ? source.text.replace(/^#{1,6}\s+/, "")
-          : source.text,
+          ? (override?.text ?? source.text).replace(/^#{1,6}\s+/, "")
+          : (override?.text ?? source.text),
       );
       if (source.kind === "separator") push("separator", "***", id, source);
       else if (!text) continue;
@@ -475,7 +468,6 @@ export function buildCraftLayout(
     "figure-upload-required": "本地图像未上传，仅展示图注",
     "figure-unavailable": "图像不可用，仅展示图注",
     "unsafe-link-target": "链接目标不符合安全规则，仅展示文字",
-    "web-sources-unavailable": "宿主未提供网页来源；没有生成或验证网页补注",
   };
   if (diagnostics.length) {
     const heading = push(

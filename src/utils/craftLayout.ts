@@ -188,12 +188,17 @@ export function renderCraftLayout(
   );
   for (const attachment of compact ? [] : data.attachments) {
     const label = text(attachment.title) || text(attachment.key);
-    const route = /^zotero:\/\/select\/(library|groups\/\d+)\/items\//.exec(
-      data.zoteroLink || "",
-    )?.[1];
+    const route =
+      /^zotero:\/\/(?:select|open-pdf)\/(library|groups\/\d+)\/items\//.exec(
+        data.zoteroLink || "",
+      )?.[1];
     const path =
       route ||
-      (data.libraryID === 1 || data.libraryID === undefined ? "library" : "");
+      (data.groupID
+        ? `groups/${data.groupID}`
+        : data.libraryID === 1 || data.libraryID === undefined
+          ? "library"
+          : "");
     const url =
       attachment.isPDF && path && /^[A-Z0-9]{8}$/i.test(attachment.key)
         ? `zotero://open-pdf/${path}/items/${attachment.key}`

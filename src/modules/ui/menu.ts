@@ -29,6 +29,12 @@ import { openCandidateWindow } from "./candidateWindow";
 export type MenuRegistration = { win: Window; id: string };
 export const menuRegistrations: MenuRegistration[] = [];
 
+export function getMenuZoteroPane(
+  win: Window,
+): ReturnType<typeof Zotero.getActiveZoteroPane> | null {
+  return (win as any).ZoteroPane;
+}
+
 export function appendMenuItem(
   win: Window,
   popupId: string,
@@ -177,15 +183,18 @@ export function registerMenus(win: Window) {
       ? items[0]
       : undefined;
   };
-  const preview = (skeleton = false) => {
+  const preview = (skeleton = false, annotationFirst = false) => {
     const item = selected();
     if (!item) return;
-    void openReadingPreview(item, false, skeleton).catch(() => {
-      if (addon.data.alive && !win.closed) showOperationStatus(win, "failed");
-    });
+    void openReadingPreview(item, false, skeleton, annotationFirst).catch(
+      () => {
+        if (addon.data.alive && !win.closed) showOperationStatus(win, "failed");
+      },
+    );
   };
   const generateId = "zws-generate-note";
   const previewId = "zws-preview-note";
+  const annotationsId = "zws-preview-annotations";
   const candidatesId = "zws-review-candidates";
   appendMenuItem(
     win,
@@ -262,6 +271,14 @@ export function registerMenus(win: Window) {
     "",
   );
   if (!openPopup || !morePopup) return;
+  appendMenuItem(
+    win,
+    morePopup,
+    annotationsId,
+    getString("menu-preview-annotations"),
+    "",
+    bindUiAction("preview", () => preview(false, true)),
+  );
   const links = (item: Zotero.Item) => {
     const key = `${item.libraryID}:${item.key}`;
     const craft = getCraftMappedEntry(key);
@@ -299,6 +316,7 @@ export function registerMenus(win: Window) {
     for (const [id, action] of [
       [generateId, "generate"],
       [previewId, "preview"],
+      [annotationsId, "preview"],
     ] as const) {
       const node = win.document.getElementById(id);
       node?.toggleAttribute("disabled", !item);
@@ -396,7 +414,7 @@ export function registerMenus(win: Window) {
     "zotero-wpsnote-sync-menuitem",
     getString("menu-sync-to", { args: { target: targetLabel } }),
     menuIcon,
-    bindUiAction("sync", () => runSync()),
+    bindUiAction("sync", () => runSync(false, getMenuZoteroPane(win))),
   );
   appendMenuItem(
     win,
@@ -404,7 +422,7 @@ export function registerMenus(win: Window) {
     "zotero-wpsnote-sync-force-menuitem",
     getString("menu-force-sync-to-wpsnote", { args: { target: targetLabel } }),
     menuIcon,
-    bindUiAction("force-sync", () => runSync(true)),
+    bindUiAction("force-sync", () => runSync(true, getMenuZoteroPane(win))),
   );
   // ── 成稿 · AI 分析：单篇快捷 + 工作台（批量 / 换指令）──
   const aiPopup =
@@ -533,7 +551,7 @@ export function registerMenus(win: Window) {
       args: { target: targetLabel },
     }),
     menuIcon,
-    bindUiAction("sync", () => runSync()),
+    bindUiAction("sync", () => runSync(false, getMenuZoteroPane(win))),
   );
   appendMenuItem(
     win,
@@ -543,7 +561,7 @@ export function registerMenus(win: Window) {
       args: { target: targetLabel },
     }),
     menuIcon,
-    bindUiAction("force-sync", () => runSync(true)),
+    bindUiAction("force-sync", () => runSync(true, getMenuZoteroPane(win))),
   );
   appendMenuItem(
     win,

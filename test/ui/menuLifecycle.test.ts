@@ -1,5 +1,6 @@
 import { expect } from "chai";
 import {
+  getMenuZoteroPane,
   menuRegistrations,
   registerMenus,
   unregisterMenus,
@@ -196,13 +197,13 @@ describe("menu lifecycle", function () {
     )!;
     const contains = (node: FakeElement, id: string): boolean =>
       node.id === id || node.children.some((child) => contains(child, id));
+    expect(contains(more, "zws-preview-annotations")).to.equal(true);
     const legacyIds = [
       "zws-craft-target-menuitem",
       "zws-capability-report",
       "zotero-wpsnote-sync-menuitem",
       "zotero-wpsnote-sync-force-menuitem",
       "zotero-wpsnote-sync-analysis-menuitem",
-      "zotero-wpsnote-sync-analysis-workbench-menuitem",
       "zotero-wpsnote-sync-pull-menuitem",
       "zotero-wpsnote-sync-archive-menuitem",
       "zotero-wpsnote-sync-export-markdown-menuitem",
@@ -210,6 +211,15 @@ describe("menu lifecycle", function () {
     for (const id of legacyIds) {
       expect(contains(more, id), id).to.equal(true);
     }
+  });
+
+  it("resolves the pane from the menu's own window", function () {
+    const pane = { getSelectedItems: () => [] } as ReturnType<
+      typeof Zotero.getActiveZoteroPane
+    >;
+    (win as any).ZoteroPane = pane;
+    expect(getMenuZoteroPane(win)).to.equal(pane);
+    expect(getMenuZoteroPane({} as Window)).to.equal(undefined);
   });
 
   it("shows the candidate badge only for a positive pending count", async function () {

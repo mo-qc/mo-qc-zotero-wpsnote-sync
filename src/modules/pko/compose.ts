@@ -1,63 +1,6 @@
 import type { ComposeTree, PaperKnowledgeObject } from "../../types/pko";
 import { hashPkoText } from "./ingest";
 
-function formatWebSourceAnchor(
-  value: unknown,
-  findingId: string,
-  anchorIndex: number,
-): string {
-  if (!value || typeof value !== "object" || Array.isArray(value))
-    return `网页来源 ${anchorIndex} · 结论 ${findingId}\n来源结构不可识别`;
-  const anchor = value as Record<string, unknown>;
-  const id =
-    typeof anchor.id === "string" && /^[A-Za-z0-9_-]{1,128}$/.test(anchor.id)
-      ? anchor.id
-      : undefined;
-  const placement =
-    anchor.placement === "inline" || anchor.placement === "end"
-      ? anchor.placement
-      : undefined;
-  const phrases = Array.isArray(anchor.phrases)
-    ? anchor.phrases
-        .filter(
-          (phrase): phrase is string =>
-            typeof phrase === "string" && phrase.trim().length > 0,
-        )
-        .slice(0, 20)
-    : [];
-  const sources = Array.isArray(anchor.sources) ? anchor.sources : [];
-  const urls = sources.flatMap((source) => {
-    if (!source || typeof source !== "object" || Array.isArray(source))
-      return [];
-    const raw = (source as Record<string, unknown>).url;
-    if (typeof raw !== "string" || raw.length > 2048) return [];
-    try {
-      const parsed = new URL(raw);
-      if (
-        (parsed.protocol !== "https:" && parsed.protocol !== "http:") ||
-        !parsed.hostname ||
-        parsed.username ||
-        parsed.password
-      )
-        return [];
-      return [parsed.toString()];
-    } catch {
-      return [];
-    }
-  });
-  const label = id
-    ? `网页来源 ${id}`
-    : `网页来源 ${anchorIndex}（宿主未提供标识）`;
-  const lines = [
-    `${label} · 结论 ${findingId}${placement ? ` · ${placement}` : ""}`,
-  ];
-  if (phrases.length) lines.push(...phrases.map((phrase) => `摘录：${phrase}`));
-  if (urls.length)
-    lines.push(...[...new Set(urls)].map((url) => `来源：${url}`));
-  else lines.push("来源 URL 未提供或不符合安全格式");
-  return lines.join("\n");
-}
-
 const presets = {
   "reading-ledger": [
     "extract",
@@ -193,33 +136,6 @@ export async function composePaper(
     };
     slots.push({ ...slot, digest: await hashPkoText(JSON.stringify(slot)) });
   }
-  const webAnchors = validFindings.flatMap((finding) =>
-    (finding.webSourceAnchors ?? []).map((anchor, index) => ({
-      finding,
-      anchor,
-      index: index + 1,
-    })),
-  );
-  const webSlot = {
-    slotId: "web-sources",
-    heading: "网页来源",
-    owner: "ai" as const,
-    blockIds: webAnchors.map(({ finding }) => finding.id),
-    evidenceRefs: webAnchors.map(({ finding }) => finding.id),
-    rendered: webAnchors.length
-      ? webAnchors
-          .map(({ finding, anchor, index }) =>
-            formatWebSourceAnchor(anchor, finding.id, index),
-          )
-          .join("\n\n")
-      : unprocessed
-        ? "未加工：宿主未提供网页来源"
-        : "宿主未提供网页来源",
-  };
-  slots.push({
-    ...webSlot,
-    digest: await hashPkoText(JSON.stringify(webSlot)),
-  });
   return {
     pkoId: pko.pkoId,
     specId,

@@ -467,7 +467,16 @@ export function renderItemTemplate(
       ...a,
       isPDF: a.isPDF || a.contentType === "application/pdf",
       zoteroOpenLink: link(
-        `zotero://open-pdf/library/items/${a.key}`,
+        item.zoteroLink &&
+          /^zotero:\/\/open-pdf\/(?:library|groups\/\d+)\/items\//.test(
+            item.zoteroLink,
+          )
+          ? item.zoteroLink.replace(/items\/[^/?]+/, `items/${a.key}`)
+          : item.groupID
+            ? `zotero://open-pdf/groups/${item.groupID}/items/${a.key}`
+            : item.libraryID === 1 || item.libraryID === undefined
+              ? `zotero://open-pdf/library/items/${a.key}`
+              : "",
         a.isPDF ? "在 Zotero 中打开 PDF" : "在 Zotero 中打开",
       ),
     })),

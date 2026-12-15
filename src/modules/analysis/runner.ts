@@ -1,14 +1,4 @@
 import { readAttachmentFingerprint } from "./evidenceFingerprint";
-import type { WebSourceAnchor } from "../../types/pko";
-/**
- * 单篇论文分析执行。
- *
- * 流程：取正文（MinerU Markdown 优先）→ 套用用户配置的分析指令 → 交给
- * 模型（单轮直调或 Agent runTurn）→ 拿回 Markdown。
- *
- * 不负责写笔记：写笔记是 notes.ts 的事，这样分析结果可以先预览再落盘。
- */
-
 import {
   findPdfAttachment,
   mineruMarkdownPath,
@@ -59,7 +49,6 @@ export interface AnalysisOutcome {
   /** 模型回退到非 lastUsed 条目时的模型名 */
   modelFallback?: string;
   quotes?: unknown[];
-  webSourceAnchors?: WebSourceAnchor[];
   usage?: AnalysisUsage;
   sources?: AnalysisSources;
 }
@@ -160,7 +149,6 @@ async function runAgent(
 ): Promise<{
   markdown: string;
   quotes: unknown[];
-  webSourceAnchors?: WebSourceAnchor[];
   usage?: AnalysisUsage;
   sources: AnalysisSources;
 }> {
@@ -221,7 +209,6 @@ async function runAgent(
   let collected = "";
   let finalized = false;
   let quotes: unknown[] = [];
-  let webSourceAnchors: WebSourceAnchor[] | undefined;
   let usage: AnalysisUsage | undefined;
   const sources: AnalysisSources = {};
   const artifacts = new Map<string, boolean>();
@@ -284,53 +271,6 @@ async function runAgent(
             sources.artifacts = artifacts.size;
           }
           if (event?.type === "final") {
-            webSourceAnchors = Array.isArray(event.webSourceAnchors)
-              ? event.webSourceAnchors.map((anchor: unknown) => {
-                  if (
-                    !anchor ||
-                    typeof anchor !== "object" ||
-                    Array.isArray(anchor)
-                  )
-                    return {
-                      offset: undefined,
-                      sources: [],
-                    } as WebSourceAnchor;
-                  const value = anchor as Record<string, unknown>;
-                  return {
-                    ...(Object.hasOwn(value, "offset")
-                      ? { offset: value.offset }
-                      : {}),
-                    sources: Array.isArray(value.sources) ? value.sources : [],
-                    ...(value.placement === "end" ||
-                    value.placement === "inline"
-                      ? { placement: value.placement }
-                      : {}),
-                    ...(Array.isArray(value.phrases)
-                      ? {
-                          phrases: value.phrases.filter(
-                            (phrase): phrase is string =>
-                              typeof phrase === "string",
-                          ),
-                        }
-                      : {}),
-                    ...(typeof value.id === "string" ? { id: value.id } : {}),
-                  };
-                })
-              : undefined;
-            if (Array.isArray(event.webSourceAnchors)) {
-              const urls = new Set<string>();
-              for (const anchor of event.webSourceAnchors) {
-                if (!Array.isArray(anchor?.sources)) continue;
-                for (const source of anchor.sources) {
-                  if (
-                    typeof source?.url === "string" &&
-                    /^https?:\/\//i.test(source.url)
-                  )
-                    urls.add(source.url);
-                }
-              }
-              sources.webPages = urls.size;
-            }
             if (typeof event.text === "string" && event.text.trim())
               collected = event.text;
             quotes = Array.isArray(event.quoteCitations)
@@ -399,7 +339,6 @@ async function runAgent(
     markdown: text,
     quotes,
     sources,
-    ...(webSourceAnchors ? { webSourceAnchors } : {}),
     ...(usage ? { usage } : {}),
   };
 }

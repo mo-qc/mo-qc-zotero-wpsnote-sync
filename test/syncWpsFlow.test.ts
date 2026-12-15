@@ -201,6 +201,35 @@ describe("syncItem WPS state safety", function () {
     expect(entry.noteModified).to.equal("300");
   });
 
+  it("marks marker insertion failure incomplete and preserves the previous content baseline", async function () {
+    seedMappedEntry();
+    (WpsMcpClient.prototype as any).listNotes = async () => [{ note_id: "N1" }];
+    (WpsMcpClient.prototype as any).getNoteInfo = async () => ({
+      updateTime: "100",
+    });
+    (WpsMcpClient.prototype as any).appendMarkerBlock = async () => undefined;
+    (WpsMcpClient.prototype as any).replaceZoteroRegion = async (
+      _noteId: string,
+      _xml: string,
+      _phrase: string,
+      _markerXml: string,
+      _outline: unknown,
+      _requireMarker: boolean,
+      beforeFirstWrite: () => Promise<void>,
+    ) => {
+      await beforeFirstWrite();
+      throw new Error("marker insertion failed");
+    };
+    const result = await syncItem(makeItem("ITEMKEY1"), {
+      include: NO_CONTENT,
+    });
+    expect(result.success).to.equal(false);
+    expect(result.error).to.include("SYNC_INCOMPLETE");
+    const entry = getMappedEntry("ITEMKEY1")!;
+    expect(entry.wpsContentHash).to.equal("oldhash");
+    expect(entry.lastSuccess).to.equal(false);
+  });
+
   it("registers a freshly created note id even if the sync later fails", async function () {
     (WpsMcpClient.prototype as any).getNoteOutline = async () => {
       throw new Error("outline unavailable");
@@ -351,6 +380,8 @@ describe("syncItem WPS state safety", function () {
       expect(calls.createNote).to.equal(1);
       expect(calls.editBlock).to.equal(undefined);
       expect(calls.appendMarkerBlock).to.equal(undefined);
+      expect(getMappedEntry("1:LASTMILE3")?.noteId).to.equal("N9");
+      expect(getMappedEntry("1:LASTMILE3")?.lastSuccess).to.equal(false);
     });
 
     it("覆盖路径在 replaceZoteroRegion 前重验目标，失效则零写退出", async function () {

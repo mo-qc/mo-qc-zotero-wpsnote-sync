@@ -82,14 +82,31 @@ describe("PKO ingestion", function () {
         .map((id) => after.blocks[id])
         .filter((block) => block.stale)
         .map((block) => block.text),
-    ).to.deep.equal(["更新结果"]);
+    ).to.be.empty;
     expect(after.findings.paper.stale).to.be.true;
     expect(after.findings.syn0.stale).to.be.true;
-    expect(after.findings.syn1).to.equal(before.findings.syn1);
-    expect(after.coveredSectionIds).to.deep.equal(["syn1"]);
+    expect(after.findings.syn1.stale).to.be.true;
+    expect(after.coveredSectionIds).to.be.empty;
+
+    const changedSourceSameBody = await assemblePaper(
+      item,
+      input("# 方法\n旧结果\n# 讨论\n稳定结论", 9),
+      before,
+    );
+    expect(
+      changedSourceSameBody.blockOrder.every(
+        (id) => !changedSourceSameBody.blocks[id].stale,
+      ),
+    ).to.be.true;
+    expect(
+      Object.values(changedSourceSameBody.findings).every(
+        (finding) => finding.stale,
+      ),
+    ).to.be.true;
+    expect(changedSourceSameBody.coveredSectionIds).to.be.empty;
   });
 
-  it("marks only inserted blocks and preserves stale flags across ingestion", async function () {
+  it("keeps newly ingested text available after repeated refreshes", async function () {
     const item = {
       id: 1,
       libraryID: 1,
@@ -118,9 +135,9 @@ describe("PKO ingestion", function () {
     for (const result of [after, repeated]) {
       expect(
         result.blockOrder
-          .filter((id) => result.blocks[id].stale)
+          .filter((id) => !result.blocks[id].stale)
           .map((id) => result.blocks[id].text),
-      ).to.deep.equal(["新段"]);
+      ).to.include("新段");
       expect(result.coveredSectionIds).to.be.empty;
     }
   });
