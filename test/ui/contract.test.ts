@@ -160,7 +160,7 @@ describe("UI contract gate", function () {
 
       const markup = read(settings);
       const diagnostics = markup.match(
-        /        <html:details[^>]+data-zws-disclosure="connection-capabilities">[\s\S]*?<\/html:details>/,
+        /<html:details\b[^>]+data-zws-disclosure="connection-capabilities"\s*>[\s\S]*?<\/html:details>/,
       )?.[0];
       expect(diagnostics).to.be.a("string");
       writeFileSync(
