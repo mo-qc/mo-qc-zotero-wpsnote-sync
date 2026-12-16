@@ -1,11 +1,12 @@
-import { bindUiAction, dispatchUiAction } from "./ui/dispatcher";
+import { dispatchUiAction } from "./ui/dispatcher";
 import { config } from "../../package.json";
 import { getString } from "../utils/locale";
-import { openAnalysisWorkbench } from "./analysis/workbench";
 import { getBetterNotesEditorApi } from "./bnBridge";
+import { analyzeSelection } from "./ui/menu";
 
 const paneID = "wpsnote-sync-links";
 const commandID = "wpsnote-sync-quick";
+const analysisLabel = "menu-analysis-item";
 const icon = `chrome://${config.addonRef}/content/icons/favicon.png`;
 type EditorContext = { _item?: Zotero.Item };
 let retry: ReturnType<typeof setTimeout> | undefined;
@@ -16,15 +17,17 @@ function paperFor(note?: Zotero.Item): Zotero.Item | undefined {
   return item?.isRegularItem() && !item.deleted ? item : undefined;
 }
 
+function analyzePaper(paper: Zotero.Item) {
+  return dispatchUiAction("generate", () => analyzeSelection([paper]));
+}
+
 function renderEntry({ body, item }: { body: Element; item?: Zotero.Item }) {
   const button = body.querySelector<HTMLButtonElement>("button");
   if (!button) return;
   const paper = paperFor(item);
-  button.textContent = getString("analysis-workbench-title");
+  button.textContent = getString(analysisLabel);
   button.disabled = !paper;
-  button.onclick = paper
-    ? bindUiAction("workbench", () => void openAnalysisWorkbench(paper))
-    : null;
+  button.onclick = paper ? () => analyzePaper(paper) : null;
 }
 
 export function registerBnEntry(attempt = 0): void {
@@ -50,7 +53,7 @@ export function registerBnEntry(attempt = 0): void {
       editor.registerSection({
         paneID,
         pluginID: config.addonID,
-        header: { icon, darkIcon: icon, l10nID: "analysis-workbench-title" },
+        header: { icon, darkIcon: icon, l10nID: analysisLabel },
         bodyXHTML:
           '<button xmlns="http://www.w3.org/1999/xhtml" type="button"></button>',
         shouldMount: (context: EditorContext, host: Element) =>
@@ -66,15 +69,12 @@ export function registerBnEntry(attempt = 0): void {
     registration.command =
       editor.registerMagicKeyCommand({
         id: commandID,
-        title: getString("analysis-workbench-title"),
+        title: getString(analysisLabel),
         icon,
         enabled: (context: EditorContext) => Boolean(paperFor(context._item)),
         handler: async (context: EditorContext) => {
           const paper = paperFor(context._item);
-          if (paper)
-            await dispatchUiAction("workbench", () =>
-              openAnalysisWorkbench(paper),
-            );
+          if (paper) await analyzePaper(paper);
         },
       }) === commandID;
   }

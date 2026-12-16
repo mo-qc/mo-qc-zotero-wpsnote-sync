@@ -182,35 +182,65 @@ describe("menu lifecycle", function () {
 
   it("keeps five primary entries and moves legacy actions into More", function () {
     registerMenus(win);
-    const popup = (win.document as unknown as FakeDocument).getElementById(
-      "zotero-wpsnote-sync-submenu-popup",
-    )!;
+    const document = win.document as unknown as FakeDocument;
+    const popup = document.getElementById("zotero-wpsnote-sync-submenu-popup")!;
     expect(popup.children.map((child) => child.id)).to.deep.equal([
       "zws-generate-note",
       "zws-preview-note",
+      "zws-preview-annotations",
       "zws-review-candidates",
-      "zws-open-in",
-      "zws-more",
+      "zotero-wpsnote-sync-menuitem",
+      "zotero-wpsnote-sync-force-menuitem",
+      "zotero-wpsnote-sync-analysis-menuitem",
+      "zotero-wpsnote-sync-menu-sep-pull",
+      "zotero-wpsnote-sync-pull-menuitem",
+      "zws-export-copy",
     ]);
-    const more = (win.document as unknown as FakeDocument).getElementById(
-      "zws-more-popup",
-    )!;
     const contains = (node: FakeElement, id: string): boolean =>
       node.id === id || node.children.some((child) => contains(child, id));
-    expect(contains(more, "zws-preview-annotations")).to.equal(true);
-    const legacyIds = [
-      "zws-craft-target-menuitem",
-      "zws-capability-report",
+    const quick = document.getElementById(
+      "zotero-wpsnote-sync-analysis-menuitem",
+    )!;
+    expect(quick.parent?.id).to.equal(popup.id);
+    expect(quick.tag).to.equal("menuitem");
+    expect(
+      popup.children
+        .filter((child) => child.tag === "menu")
+        .map((child) => child.id),
+    ).to.deep.equal(["zws-export-copy"]);
+    const exportPopup = document.getElementById("zws-export-copy-popup")!;
+    expect(exportPopup.children.map((child) => child.id)).to.deep.equal([
+      "zotero-wpsnote-sync-export-markdown-menuitem",
+      "zws-export-docx",
+      "zws-export-mm",
+      "zws-export-tex",
+    ]);
+    const workflowIds = [
       "zotero-wpsnote-sync-menuitem",
       "zotero-wpsnote-sync-force-menuitem",
       "zotero-wpsnote-sync-analysis-menuitem",
       "zotero-wpsnote-sync-pull-menuitem",
-      "zotero-wpsnote-sync-archive-menuitem",
       "zotero-wpsnote-sync-export-markdown-menuitem",
     ];
-    for (const id of legacyIds) {
-      expect(contains(more, id), id).to.equal(true);
+    for (const id of workflowIds) {
+      expect(contains(popup, id), id).to.equal(true);
     }
+    for (const id of ["zws-open-in", "zws-more", "zws-craft-target-menuitem", "zws-capability-report"]) {
+      expect(contains(popup, id), id).to.equal(false);
+    }
+    expect(
+      document.getElementById(
+        "zotero-wpsnote-sync-analysis-workbench-menuitem",
+      ),
+    ).to.equal(null);
+    const itemMenu = document.getElementById("zotero-itemmenu")!;
+    const tools = document.getElementById("menu_ToolsPopup")!;
+    expect(contains(itemMenu, "zotero-wpsnote-sync-archive-menuitem")).to.equal(
+      false,
+    );
+    expect(contains(tools, "zotero-wpsnote-sync-history-menuitem")).to.equal(
+      true,
+    );
   });
 
   it("resolves the pane from the menu's own window", function () {

@@ -163,34 +163,9 @@ err-craft-partition-unverified = 此 Craft 文档没有已验证的同步区记�
 history-btn-retry = 重试
 history-btn-clear-mapping = 清除映射
 
-menu-analysis-item = 用默认指令分析所选文献并同步
-menu-analysis-workbench = AI 分析工作台…
-menu-analysis-group = AI 分析
-analysis-workbench-title = AI 论文分析
+menu-analysis-item = 分析并写入笔记
 analysis-local-note = 预览本地研读笔记
-analysis-local-note-select-one = 请选择一篇论文预览本地研读笔记。
-analysis-local-note-created = 已保存 Zotero 研读笔记。
-analysis-workbench-help = 勾选要分析的论文，挑一条分析指令，点「开始分析」。正文优先取 llm-for-zotero 的 MinerU Markdown，取不到再退回 PDF 文本；结果写成子笔记并推送 WPS / Craft。
-analysis-workbench-empty = 主窗口里没有选中的论文。先在条目列表里选中若干条，再点「刷新选择」。
-analysis-refresh-selection = 刷新选择
-analysis-prompt-label = 分析指令
-analysis-run = 开始分析
-analysis-stop = 停止
-analysis-stop-requested = 已请求停止，当前一篇跑完即停
-analysis-no-prompt = 请先选择一条分析指令
-analysis-nothing-selected = 没有勾选中的论文（或都已完成）
 analysis-batch-start = 开始分析 { $n } 篇（指令：{ $name }）
-analysis-batch-finished = 批量分析结束
-analysis-item-start = ▶ { $title }
-analysis-item-done = ✓ { $title }（{ $kind }，{ $seconds }s，笔记 { $note }）
-analysis-item-failed = ✗ { $title }：{ $error }
-analysis-item-synced = → 已推送同步：{ $title }
-analysis-item-sync-failed = → 同步失败：{ $title }（{ $error }）
-analysis-state-queued = 排队
-analysis-state-running = 分析中…
-analysis-state-done = 完成
-analysis-state-failed = 失败
-analysis-state-skipped = 已跳过
 analysis-no-default-prompt = 设置里没有可用的分析指令，请先添加
 analysis-body-unknown = 未知来源
 analysis-done = 《{ $title }》分析完成，已写入子笔记
@@ -209,10 +184,8 @@ analysis-preview-cancel = 取消
 menu-export-copy = 导出副本
 menu-export-markdown = 导出 Markdown 副本
 
-analysis-evidence-expired = 证据过期：{ $count } 个来源附件已变更，请重新研读以核对引文。
 analysis-file-option = 同时写入 Markdown 文件笔记（{ $directory }）
 analysis-file-unavailable = 在 Archive 设置有效的 Markdown 目录后可同时写入文件笔记。
-analysis-file-saved = 已写入 Markdown 文件 { $name }
 analysis-file-failed = 子笔记已保存，Markdown 文件写入失败：{ $error }
 
 menu-generate-note = 生成 / 更新笔记
@@ -230,8 +203,6 @@ menu-action-rebuild = 重建笔记
 menu-action-rebuild-disabled = 当前条件下不可用
 menu-action-preview = 预览笔记
 menu-action-preview-disabled = 请选择一条文献
-menu-action-workbench = 分析工作台
-menu-action-workbench-disabled = 当前条件下不可用
 menu-action-followup = 继续追问
 menu-action-followup-disabled = 当前条件下不可用
 menu-action-freshness = 检查更新
@@ -292,24 +263,7 @@ analysis-operation-done = 文献笔记操作已完成。
 
 sync-status-target = { $target }：{ $ok } 成功，{ $fail } 失败，{ $partial } 部分完成
 
-analysis-phase-number = 当前阶段：{ $stage } / 8 · { $name }
-analysis-phase-failed = 阶段 { $stage } 未完成
-
-analysis-stage-read = 读取
-analysis-stage-structure = 结构化
-analysis-stage-evidence = 取证
-analysis-stage-compose = 成稿
-analysis-stage-preview = 预览与批准
-analysis-stage-distribute = 分发
-analysis-stage-readback = 回读
-analysis-stage-review = 审阅
-
-analysis-distribution-partial = 部分完成
-
 analysis-preview-unprocessed = 未加工 · 此预览为只读，不生成新结论，不保存或同步。
-
-analysis-artifact-mineru = 来源：MinerU 解析产物
-analysis-artifact-synthetic = 来源：合成论文结构
 
 sync-status-no-writes = 远端写请求 0
 

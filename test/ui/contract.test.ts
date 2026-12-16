@@ -100,28 +100,22 @@ describe("UI contract gate", function () {
     }
   });
 
-  it("binds workbench and quick Generate review to Compose before granting writer approval", function () {
-    const workbench = read("src/modules/analysis/workbench.ts");
-    const queue = workbench.slice(
-      workbench.indexOf("async function runQueue"),
-      workbench.indexOf("async function exportWrittenAnalysis"),
-    );
-    const helper = workbench.slice(
-      workbench.indexOf("async function createApprovalPreview"),
-      workbench.indexOf("export async function analyzeItemsQuick"),
+  it("binds quick Generate review to Compose before granting writer approval", function () {
+    const source = read("src/modules/analysis/workbench.ts");
+    const helper = source.slice(
+      source.indexOf("async function createApprovalPreview"),
+      source.indexOf("export async function analyzeItemsQuick"),
     );
     expect(helper).to.match(/prepareDistributionReview[\s\S]*savePreview/);
-    const quick = workbench.slice(
-      workbench.indexOf("export async function analyzeItemsQuick"),
+    const quick = source.slice(
+      source.indexOf("export async function analyzeItemsQuick"),
     );
-    for (const entry of [queue, quick]) {
-      expect(entry).to.match(
-        /createApprovalPreview[\s\S]*approveAnalysis[\s\S]*assertCommit[\s\S]*writeAnalysisNote[\s\S]*consumePreview/,
-      );
-    }
-    const approval = workbench.slice(
-      workbench.indexOf("async function approveAnalysis("),
-      workbench.indexOf("async function indexApprovedAnalysis("),
+    expect(quick).to.match(
+      /createApprovalPreview[\s\S]*approveAnalysis[\s\S]*assertCommit[\s\S]*writeAnalysisNote[\s\S]*consumePreview/,
+    );
+    const approval = source.slice(
+      source.indexOf("async function approveAnalysis("),
+      source.indexOf("async function indexApprovedAnalysis("),
     );
     expect(approval).to.match(
       /await validateApproval\(\)[\s\S]*authorizeRemoteReview[\s\S]*approveAnalysisWrite/,
@@ -137,7 +131,7 @@ describe("UI contract gate", function () {
     expect(result.status, result.stderr || result.stdout).to.equal(0);
   });
 
-  it("rejects an eighth visible control in the Process tab", function () {
+  it("rejects excessive density and misplaced connection diagnostics", function () {
     const fixture = mkdtempSync(join(tmpdir(), "density-contract-"));
     try {
       for (const directory of ["addon", "scripts", "src", "typings"]) {
@@ -149,8 +143,8 @@ describe("UI contract gate", function () {
       writeFileSync(
         join(fixture, settings),
         read(settings).replace(
-          'data-panel="process">',
-          'data-panel="process"><html:button type="button" />',
+          'data-panel="connection">',
+          'data-panel="connection"><html:button type="button" />',
         ),
       );
       const result = spawnSync(
@@ -162,7 +156,31 @@ describe("UI contract gate", function () {
         },
       );
       expect(result.status, result.stderr).to.equal(1);
-      expect(result.stderr).to.include("process: 8 visible controls");
+      expect(result.stderr).to.include("connection: 8 visible controls");
+
+      const markup = read(settings);
+      const diagnostics = markup.match(
+        /        <html:details[^>]+data-zws-disclosure="connection-capabilities">[\s\S]*?<\/html:details>/,
+      )?.[0];
+      expect(diagnostics).to.be.a("string");
+      writeFileSync(
+        join(fixture, settings),
+        markup
+          .replace(diagnostics!, "")
+          .replace(
+            'data-panel="export-notify">',
+            `data-panel="export-notify">\n${diagnostics}`,
+          ),
+      );
+      const misplaced = spawnSync(
+        "python3",
+        ["scripts/check-preference-density.py"],
+        { cwd: fixture, encoding: "utf8" },
+      );
+      expect(misplaced.status, misplaced.stderr).to.equal(1);
+      expect(misplaced.stderr).to.include(
+        "connection: missing connection-capabilities disclosure",
+      );
     } finally {
       rmSync(fixture, { recursive: true });
     }

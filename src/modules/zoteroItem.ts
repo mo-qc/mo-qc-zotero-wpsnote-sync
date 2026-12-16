@@ -169,18 +169,6 @@ function extractNoteImages(html: string): ZoteroNoteImage[] {
   return images;
 }
 
-function getAnnotationTypeLabel(type: string): string {
-  const labels: Record<string, string> = {
-    highlight: "高亮",
-    note: "批注",
-    underline: "下划线",
-    text: "文本",
-    image: "截图",
-    ink: "墨迹",
-  };
-  return labels[type] || type;
-}
-
 function extractAnnotationTags(raw: any): string[] {
   // Zotero 7 返回的 annotation 可能是普通对象（带 tags 数组）
   // 也可能是完整的 Zotero.Item（带 getTags() 方法）

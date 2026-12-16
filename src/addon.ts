@@ -24,7 +24,6 @@ class Addon {
     ui: {
       operations: UiOperationRegistry;
       readingPreview?: ReadingPreviewState;
-      analysisWorkbench?: Window;
       syncHistory?: Window;
     };
   };

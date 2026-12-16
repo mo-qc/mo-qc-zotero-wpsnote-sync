@@ -78,13 +78,4 @@ describe("UI 原生化回归", function () {
     expect(source).to.include('getAttribute("data-libraryid")');
     expect(source).to.include("synctopreference");
   });
-
-  it("分析工作台使用 XUL menulist，且专用样式挂到 documentElement", function () {
-    const source = readSource("src/modules/analysis/workbench.ts");
-    expect(source).to.include('createXULElement("menulist")');
-    expect(source).not.to.match(/makeHtml\(\s*doc,\s*"select"/);
-    expect(source).to.include(
-      "(win.document.documentElement || win.document).appendChild(style)",
-    );
-  });
 });

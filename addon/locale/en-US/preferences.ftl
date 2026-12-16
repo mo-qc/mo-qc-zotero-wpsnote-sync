@@ -1,4 +1,4 @@
-pref-subtitle = One paper, one living note: draft → process → align → archive
+pref-subtitle = Set up WPS and Craft connections, note content, sync rules, and local exports.
 pref-mcpInterfaceType = Interface
 pref-mcpInterfaceType-cloud =
     .label = Cloud MCP
@@ -8,7 +8,7 @@ pref-mcpAuth = API Key / Authorization
 pref-mcpAuth-help = Use the X-API-Key value for cloud, or the Authorization Bearer / API_KEY value for local. Saving here takes over the JSON config below.
 pref-mcpConfigJson = Advanced: Full MCP JSON (optional)
 pref-mcpConfigJson-help = Optional: paste a full MCP JSON config; it takes priority over the simple settings above. Supports cloud (X-API-Key) and local (Authorization Bearer / API_KEY) formats. Leave empty to use the settings above.
-pref-mcpTest = Test Config
+pref-mcpTest = Test WPS Connection
 pref-previewRender = Rendered
 pref-previewSource = Source
 pref-defaultTags = Default Tags
@@ -51,14 +51,14 @@ pref-mcpServer-help = The plugin serves an MCP endpoint at 127.0.0.1:23119/wpsno
 pref-syncTarget = Sync Target
 pref-syncTarget-wps = WPS Notes
 pref-syncTarget-craft = Craft Documents
-pref-syncTarget-help = Select one or both targets. Each sync writes to every selected target in turn, with independent mappings and incremental baselines. Keep at least one selected; if both are cleared, sync falls back to WPS only.
+pref-syncTarget-help = Select either or both targets. If neither is selected, sync defaults to WPS.
 pref-craftApiLink = API Link
 pref-craftApiLink-help = Link generated under Craft desktop "Settings → API links", e.g. https://connect.craft.do/links/{linkId}/api/v1
 pref-craftApiToken = Bearer Token
 pref-craftApiToken-help = Access token shown on the same API link page; stored locally only (obfuscated)
 pref-craftFolderId = Target Folder ID (optional)
 pref-craftFolderId-help = New documents are created inside this folder; leave blank to create in Unsorted. Get the id from the folders list returned by the API
-pref-craftTest = Test Connection
+pref-craftTest = Test Craft Connection
 
 # Reading experience
 pref-readingPreset = Reading Preset
@@ -76,24 +76,23 @@ pref-craftArchiveByTag-help = When enabled, newly created Craft documents are pl
 
 # Preference cards & tabs
 # Card & tab titles (organized by note lifecycle)
-pref-card-syncOptions = Write Options
-pref-card-increment = Incremental & Conflicts
+pref-card-syncOptions = Target Write Options
+pref-card-increment = Writing and Conflicts
 pref-card-autoSync = Auto Sync
-pref-card-changePoll = Remote Change Alerts
+pref-card-changePoll = Pull and Remote Change Alerts
 pref-card-mcpConnection = WPS Connection (MCP)
 pref-card-craftConnection = Craft Connection
 pref-card-mcpServer = MCP Server (External Access)
 pref-card-reading = Annotations & Reading Rules
 pref-card-template = Template & Preview
-pref-tab-draft = Draft
-pref-tab-process = Process
-pref-tab-align = Align
-pref-tab-export = Archive
+pref-tab-draft = Content
+pref-tab-process = Connections
+pref-tab-align = Sync
+pref-tab-export = Export & Notifications
 pref-card-analysis = AI Analysis
 pref-analysis-help = Maintain "analysis prompts" here — prompt or skill text that tells the AI how to handle a paper. At run time the MinerU Markdown (PDF text as a fallback) is sent to the model configured in llm-for-zotero together with the prompt; the Markdown result is written as a child note and flows into WPS / Craft through the existing sync chain.
 pref-analysisPromptAdd = Add analysis prompt
-pref-analysisOpenWorkbench = Open analysis workbench
-pref-analysis-shortcut = Right-click an item → "AI Analyze This Paper" runs it with the ★ default prompt. Use the workbench for batches or a one-off prompt.
+pref-analysis-shortcut = Select a paper and choose Literature Note → Generate / Update Note from the context menu.
 pref-prompt-edit = Edit
 pref-prompt-delete = Delete
 pref-prompt-set-default = Make default
@@ -135,7 +134,7 @@ pref-pko-finalize-requires-confirm = Confirm before finalizing
     .tooltiptext = Require an additional confirmation when finalizing.
 pref-pko-candidate-retention-days = Candidate retention in days (0 keeps indefinitely)
 
-pref-cap-host-heading = Sync and host capabilities
+pref-cap-host-heading = Connection and host diagnostics
 pref-cap-agent-ready = 🟢 llm-for-zotero: Agent interface detected
 pref-cap-agent-degraded = 🟡 llm-for-zotero: Agent interface unavailable. The scaffold is unprocessed and adds no findings; existing notes can still be formatted.
 pref-cap-bn-ready = 🟢 Better Notes: editor interface available
@@ -153,7 +152,7 @@ pref-cap-directory-failed = Directory write test failed; Zotero notes and synchr
 pref-cap-mineru-unknown = 🟡 MinerU: no verified PKO cache for the selected item.
 pref-cap-mineru-cached = 🟢 MinerU cache: { $sections } sections, { $figures } figures.
 pref-cap-mineru-synthetic = 🟡 MinerU: cached structure is synthetic; high-fidelity figures, tables and equations are unavailable.
-pref-cap-zotero-note = 🟢 Zotero child notes: local saves support self-save event markers.
+pref-cap-zotero-note = Use these checks to troubleshoot connection or host issues. Zotero child notes support self-save event markers.
 pref-cap-runtime = 🟡 Runtime: host permissions and context window are unreported. Plugin distribution requires approval.
 
 pref-ui-notifications = Notifications
@@ -234,7 +233,11 @@ pref-setting-help-poll =
 
 pref-setting-help-adopt-text = Review imported changes before accepting them.
 
-pref-ui-advanced-controls = Advanced settings
+pref-ui-draft-options = Note Content, Templates & Prompts
+pref-ui-sync-options = Advanced WPS MCP Connection
+pref-ui-align-options = WPS and Craft Layout
+pref-ui-export-options = MCP Server (External Access)
+pref-ui-save-scope = Apply and Discard affect pending reading settings. Other settings, such as credentials, sync targets, and export paths, save automatically.
 
 pref-craft-palette = Presentation palette (JSON)
 pref-craft-palette-help = Leave blank for defaults. Each entry must provide both color and colorDark as six-digit hex colors. Invalid input is not saved.

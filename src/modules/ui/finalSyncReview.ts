@@ -60,18 +60,16 @@ export async function openFinalSyncReview(input: {
     (count, note) => count + note.images.length,
     0,
   );
-  const data = {
-    beforeUnloadCallback: () => {
-      const checkbox = dialog.window?.document.getElementById(
-        "zws-analysis-export-file",
-      ) as HTMLInputElement | null;
-      exportFile = allowExport && Boolean(checkbox?.checked);
-      const doc = dialog.window?.document;
-      remoteMounted = remote.every(({ surface, body }) => {
-        const node = doc?.getElementById(`zws-analysis-review-${surface}`);
-        return node?.isConnected && node.textContent === body;
-      });
-    },
+  const captureReview = () => {
+    const doc = dialog.window?.document;
+    const checkbox = doc?.getElementById(
+      "zws-analysis-export-file",
+    ) as HTMLInputElement | null;
+    exportFile = allowExport && Boolean(checkbox?.checked);
+    remoteMounted = remote.every(({ surface, body }) => {
+      const node = doc?.getElementById(`zws-analysis-review-${surface}`);
+      return node?.isConnected && node.textContent === body;
+    });
   };
   const dialog = new (ztoolkit as any).Dialog(1, 1).addCell(0, 0, {
     tag: "div",
@@ -188,15 +186,18 @@ export async function openFinalSyncReview(input: {
         : []),
     ],
   });
-  if (allowSave) dialog.addButton(getString("analysis-preview-save"), "save");
+  const confirm = { callback: captureReview };
+  if (allowSave)
+    dialog.addButton(getString("analysis-preview-save"), "save", confirm);
   if (allowSync)
     dialog.addButton(
       `${getString("analysis-preview-sync")} (${target})`,
       "sync",
+      confirm,
     );
   dialog
     .addButton(getString("analysis-preview-cancel"), "cancel")
-    .setDialogData(data);
+    .setDialogData({});
   dialog.open(title ?? getString("analysis-preview-title"), {
     width: 690,
     height: 530,

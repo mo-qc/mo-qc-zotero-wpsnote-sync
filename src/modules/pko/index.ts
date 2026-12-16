@@ -254,12 +254,6 @@ async function composeAnalysisDraft(
   return { tree: await composePaper(draft, "reading-ledger"), draft };
 }
 
-export async function composeAnalysisPreview(
-  ...args: Parameters<typeof composeAnalysisDraft>
-) {
-  return (await composeAnalysisDraft(...args)).tree;
-}
-
 export async function prepareAnalysisDistribution(
   ...[item, prepared, outcome]: Parameters<typeof composeAnalysisDraft>
 ) {
