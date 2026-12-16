@@ -1,4 +1,5 @@
 import { strict as assert } from "node:assert";
+import { composePaper } from "../../src/modules/pko/compose";
 import { buildCraftLayout } from "../../src/modules/pko/layout/craft";
 import { defaultPresentationProfile } from "../../src/modules/pko/layout/profile";
 import type {
@@ -249,6 +250,27 @@ describe("Craft layout plan", function () {
     assert.ok(!blocks.some((b) => b.markdown.includes("/private/local")));
   });
 
+  it("renders adopted slot text for Craft layouts", function () {
+    const { pko, tree } = fixture();
+    tree.slots[0].slotId = "extract";
+    tree.slots[0].blockIds = ["body"];
+    pko.reauthoringOverrides = [
+      {
+        candidateId: "candidate",
+        blockId: "body",
+        slotId: "extract",
+        origin: "craft",
+        text: "Rewritten text",
+        digest: "digest",
+      },
+    ];
+    const { blocks } = buildCraftLayout(tree, pko, defaultPresentationProfile);
+    assert.equal(
+      blocks.find((block) => block.pkoBlockId === "body")?.markdown,
+      "Rewritten text",
+    );
+  });
+
   it("binds the slot heading to its live palette role", function () {
     const { pko, tree } = fixture();
     tree.slots[0].slotId = "user-annotations";
@@ -285,76 +307,6 @@ describe("Craft layout plan", function () {
     );
     assert.ok(!item?.markdown.includes("zotero://"));
     assert.equal(item?.paletteRole, "difference");
-  });
-
-  it("renders web source cards under their own slot heading", function () {
-    const { pko, tree } = fixture();
-    tree.slots.push({
-      slotId: "web-sources",
-      heading: "网页来源",
-      owner: "ai",
-      digest: "web",
-      evidenceRefs: ["finding-web"],
-      blockIds: ["finding-web"],
-      rendered:
-        "网页来源 W_1 · 结论 finding-web\n摘录：supporting phrase\n来源：https://example.org/paper",
-    });
-    const findings = {
-      ...pko.findings,
-      "finding-web": {
-        id: "finding-web",
-        sectionId: "intro",
-        claim: "Host claim",
-        quoteIds: [],
-        citeState: "conservative" as const,
-        webAnchorIds: [],
-        sourceHash: "source",
-        createdAt: 1,
-        stale: false,
-      },
-    };
-    const { blocks } = buildCraftLayout(
-      tree,
-      { ...pko, findings },
-      defaultPresentationProfile,
-    );
-    assert.ok(
-      blocks.some(
-        (block) =>
-          block.role === "web_source" &&
-          block.markdown.includes("https://example.org/paper"),
-      ),
-    );
-    assert.ok(
-      blocks.some(
-        (block) =>
-          block.role === "section" && block.markdown.includes("网页来源"),
-      ),
-    );
-  });
-
-  it("shows explicit web-source fallback without treating it as a source card", function () {
-    const { pko, tree } = fixture();
-    tree.slots.push({
-      slotId: "web-sources",
-      heading: "网页来源",
-      owner: "ai",
-      digest: "web-empty",
-      evidenceRefs: [],
-      blockIds: [],
-      rendered: "宿主未提供网页来源",
-    });
-    const result = buildCraftLayout(tree, pko, defaultPresentationProfile);
-    assert.ok(
-      result.blocks.some((block) => block.markdown === "宿主未提供网页来源"),
-    );
-    assert.ok(!result.blocks.some((block) => block.role === "web_source"));
-    assert.ok(result.diagnostics.includes("web-sources-unavailable"));
-    assert.ok(
-      result.blocks.some((block) =>
-        block.markdown.includes("宿主未提供网页来源；没有生成或验证网页补注"),
-      ),
-    );
   });
 
   it("retains the unprocessed evidence state in native preview", function () {
@@ -626,6 +578,55 @@ describe("Craft layout plan", function () {
     assert.notEqual(draft.tree.payloadDigest, tree.payloadDigest);
     assert.equal(tree.commitDigest, "approved");
     assert.ok(!tree.slots[0].blockIds.includes("1:TEST:annotation:ABCDEFGH"));
+    const repeated = await collectLayoutAnnotations(draft.tree, draft.pko, [
+      {
+        key: "ABCDEFGH",
+        type: "highlight",
+        text: "Quoted",
+        comment: "Comment",
+        pageLabel: "4",
+        sortIndex: "",
+        authorName: "",
+        dateAdded: "",
+        dateModified: "",
+        tags: [],
+      },
+    ]);
+    assert.deepEqual(repeated.tree, draft.tree);
+
+    const annotation = {
+      key: "ABCDEFGH",
+      type: "highlight",
+      text: "Quoted",
+      comment: "Comment",
+      pageLabel: "4",
+      sortIndex: "",
+      authorName: "",
+      dateAdded: "",
+      dateModified: "",
+      tags: [],
+      pdfAnchor: { attachmentKey: "PDFKEY01", pageIndex: 3 },
+    };
+    const anchored = await collectLayoutAnnotations(draft.tree, draft.pko, [
+      annotation,
+    ]);
+    const moved = await collectLayoutAnnotations(anchored.tree, anchored.pko, [
+      { ...annotation, pdfAnchor: { ...annotation.pdfAnchor, pageIndex: 4 } },
+    ]);
+    assert.equal(moved.tree.slots[0].rendered, anchored.tree.slots[0].rendered);
+    assert.notEqual(moved.tree.slots[0].digest, anchored.tree.slots[0].digest);
+    assert.notEqual(moved.tree.payloadDigest, anchored.tree.payloadDigest);
+
+    const annotationId = draft.tree.slots[0].blockIds.find((id) =>
+      id.endsWith(":annotation:ABCDEFGH"),
+    );
+    assert.ok(annotationId);
+    const protectedDraft = await collectLayoutAnnotations(
+      draft.tree,
+      { ...draft.pko, userZoneBlockIds: [annotationId] },
+      [],
+    );
+    assert.deepEqual(protectedDraft.tree, draft.tree);
     const refreshed = draft.tree.slots[0];
     assert.ok(refreshed.rendered.includes("Quoted"));
     assert.ok(refreshed.rendered.includes("💬 Comment"));

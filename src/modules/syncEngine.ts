@@ -686,6 +686,7 @@ async function syncItemWps(
   const itemModified = getItemModifiedTime(item);
   // 在 try 外声明：末尾的 recordSyncResult 位于 try/catch 之后，仍需读它
   let contentHash = "";
+  let writeStarted = false;
 
   try {
     const titleTemplate =
@@ -963,34 +964,21 @@ async function syncItemWps(
       }
     }
 
-    // 新建成功立刻登记 noteId（标记为未完成同步）：之后无论是大纲读取、
-    // 正文写入还是图片推送失败，下次同步都能沿用这条笔记继续，
-    // 而不是因为映射里没有记录再建一篇孤儿笔记。
-    const registerCreatedNote = () => {
-      if (!noteId) return;
-      recordSyncResult(mappingKeyFor(item), {
-        success: false,
-        title: data.title,
-        noteId,
-        noteUrl,
-        itemModified,
-        error: "SYNC_INCOMPLETE",
-      });
-    };
-
     // 3. 仍无匹配则新建笔记
     if (!noteId) {
       // 首写前最后复核：目标快照或审批在此刻失效则零写退出
       await validateAtWrite?.();
       checkCancelled(options?.signal);
       const created = await client.createNote(title);
+      writeStarted = true;
       noteId = created.noteId;
       noteUrl = created.noteUrl;
       wasCreated = true;
-      // 创建空笔记后再次核验审批/目标，失效时不继续写正文块。
+      result.noteId = noteId;
+      result.noteUrl = noteUrl;
+      // 保留已创建的目标供失败后重试，同时让首写复核仍看到审批时的映射。
       await validateAtWrite?.();
       checkCancelled(options?.signal);
-      registerCreatedNote();
     }
 
     // 获取笔记大纲；若本地映射失效（笔记被删除/不存在），自动重建
@@ -1003,10 +991,12 @@ async function syncItemWps(
         // 只清 WPS 目标字段：Craft 侧的 docId / 基准不能跟着丢
         clearTargetMapping(mappingKeyFor(item), "wps");
         const created = await client.createNote(title);
+        writeStarted = true;
         noteId = created.noteId;
         noteUrl = created.noteUrl;
         wasCreated = true;
-        registerCreatedNote();
+        result.noteId = noteId;
+        result.noteUrl = noteUrl;
         outline = await client.getNoteOutline(noteId);
       } else {
         throw err;
@@ -1029,6 +1019,7 @@ async function syncItemWps(
     if (wasCreated) {
       await validateAtWrite?.();
       checkCancelled(options?.signal);
+      writeStarted = true;
       await client.editBlock(noteId, "replace", {
         block_id: firstBlockId,
         content: xml,
@@ -1040,19 +1031,22 @@ async function syncItemWps(
           WPS_MARKER_XML,
           PARTITION_PHRASE,
         );
-        if (markerId) {
-          result.wpsMarkerBlockId = markerId;
-          imageAnchorId = markerId;
-          imageAnchorPosition = "before";
-        }
+        if (!markerId)
+          throw new Error("WPS marker was not confirmed after insertion");
+        result.wpsMarkerBlockId = markerId;
+        imageAnchorId = markerId;
+        imageAnchorPosition = "before";
       } catch (e) {
-        // 写入失败不阻断：下次同步走回退路径重建分区
-        ztoolkit.log("Append WPS marker failed (non-fatal)", e);
+        ztoolkit.log("Append WPS marker failed", e);
+        throw new Error(
+          "WPS content was written but its protected-region marker could not be verified; synchronization is incomplete",
+        );
       }
     } else {
       // 覆盖既有笔记的首写前最后复核（新建路径已在 createNote 前复核）
       await validateAtWrite?.();
       checkCancelled(options?.signal);
+      writeStarted = true;
       const region = await client.replaceZoteroRegion(
         noteId,
         xml,
@@ -1125,6 +1119,7 @@ async function syncItemWps(
     await writeNoteIdToExtra(item, noteId);
   } catch (err: any) {
     result.error = err?.message || String(err);
+    if (writeStarted) result.error = `SYNC_INCOMPLETE: ${result.error}`;
     result.errorType = classifyError(err);
     result.errorCode = (err as any)?.code;
     ztoolkit.log(
@@ -1265,12 +1260,12 @@ export async function syncSelectedItems(
 async function syncSelectedItemsLocked(
   options?: SyncOptions,
 ): Promise<SyncResult[]> {
-  let items = getSelectedItems().filter(
+  let items = getSelectedItems(options?.pane).filter(
     (item) => item.isRegularItem && item.isRegularItem(),
   );
   // 未选中条目时，尝试同步当前选中的集合/文件夹
   if (!items.length) {
-    items = getSelectedCollectionItems();
+    items = getSelectedCollectionItems(options?.pane);
   }
   if (!items.length) {
     throw new Error(getString("err-no-selection"));
@@ -1286,9 +1281,34 @@ async function syncSelectedItemsLocked(
 
   return runWithConcurrency<Zotero.Item, SyncResult>(
     items,
-    (item) => syncItem(item, options),
+    async (item) => {
+      const review = await options?.reviewItem?.(item);
+      if (options?.reviewItem && (!review || options.signal?.aborted)) {
+        review?.dispose();
+        return {
+          itemKey: item.key,
+          title: String(item.getField("title") || ""),
+          success: false,
+          error: "同步已取消",
+        };
+      }
+      try {
+        return await syncItem(
+          item,
+          review
+            ? {
+                ...options,
+                remoteReview: review.remoteReview,
+                incrementalSync: false,
+              }
+            : options,
+        );
+      } finally {
+        review?.dispose();
+      }
+    },
     {
-      concurrency,
+      concurrency: options?.reviewItem ? 1 : concurrency,
       signal: options?.signal,
       onAborted: () => ztoolkit.log("Sync cancelled by user"),
       onProgress: (completed, total, _result, _index, item) => {

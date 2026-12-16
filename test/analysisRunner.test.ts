@@ -31,7 +31,6 @@ describe("analysis Agent contract", function () {
                 type: "final",
                 text: " \n",
                 quoteCitations: [{ id: "Q_1" }],
-                webSourceAnchors: [{ id: "W_1", sources: [] }],
               });
               return { text: "duplicate" };
             },
@@ -59,9 +58,6 @@ describe("analysis Agent contract", function () {
       expect(result.markdown).to.equal("draft!");
       expect(result.usage).to.deep.equal({ inputTokens: 25 });
       expect(result.quotes).to.deep.equal([{ id: "Q_1" }]);
-      expect(result.webSourceAnchors).to.deep.equal([
-        { id: "W_1", sources: [] },
-      ]);
       expect(decisions).to.deep.equal([[7, false]]);
     } finally {
       globals.Zotero = previous;

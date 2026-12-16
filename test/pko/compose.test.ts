@@ -78,47 +78,6 @@ describe("PKO compose", function () {
     expect(tree.slots[0].blockIds).to.include(blockId);
   });
 
-  it("renders host web anchors in a separate traceable source slot", async function () {
-    const pko = await paper();
-    const finding: PkoFinding = {
-      id: "finding-web",
-      sectionId: "syn0",
-      claim: "Host claim",
-      quoteIds: [],
-      citeState: "conservative",
-      webAnchorIds: ["W-1"],
-      sourceHash: "source",
-      createdAt: 1,
-      stale: false,
-      webSourceAnchors: [
-        {
-          offset: 22,
-          placement: "inline",
-          phrases: ["supporting phrase"],
-          sources: [
-            { url: "https://example.org/paper" },
-            { url: "javascript:alert(1)" },
-          ],
-        },
-        { sources: [{ url: "https://user:secret@example.org/private" }] },
-      ],
-    };
-    pko.findings = { [finding.id]: finding };
-    const tree = await composePaper(pko, "reading-ledger");
-    const web = tree.slots.find((slot) => slot.slotId === "web-sources");
-    const academic = tree.slots.find(
-      (slot) => slot.slotId === "evidence-ledger",
-    );
-    expect(web?.rendered).to.include("supporting phrase");
-    expect(web?.rendered).to.include("https://example.org/paper");
-    expect(web?.rendered).not.to.include("javascript:");
-    expect(web?.rendered).to.include("未提供标识");
-    expect(web?.rendered).to.include("来源 URL 未提供或不符合安全格式");
-    expect(web?.blockIds).to.deep.equal(["finding-web", "finding-web"]);
-    expect(academic?.rendered).not.to.include("https://example.org/paper");
-    expect(tree.payloadDigest).to.be.a("string");
-  });
-
   it("leaves an unprocessed PKO unchanged and invents no evidence", async function () {
     const pko = await paper();
     const before = JSON.stringify(pko);

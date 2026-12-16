@@ -103,8 +103,6 @@ export function renderWpsLayout(
         if (match)
           return `<p listType="bullet" listLevel="0"><span fontColor="${shade(match[dark ? 2 : 1])}">${escapeXml(decodeLayoutText(match[3]))}</span> · ${escapeXml(decodeLayoutText(match[4]))}</p>`;
       }
-      if (role === "web_source")
-        return `<p>${escapeXml(decodeLayoutText(markdown.replace(/<br\/>/g, "\n")))}</p>`;
       if (role === "separator") return "<hr/>";
       if (["paragraph", "finding"].includes(role))
         return `<p>${escapeXml(decodeLayoutText(markdown))}</p>`;

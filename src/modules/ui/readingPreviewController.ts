@@ -32,7 +32,11 @@ export interface ReadingPreviewDependencies {
   focus(state: ReadingPreviewState): void;
   closeWindow(window: Window | undefined): void;
   createController(): AbortController;
-  prepare(item: Zotero.Item, skeleton?: boolean): Promise<ComposeTree>;
+  prepare(
+    item: Zotero.Item,
+    skeleton?: boolean,
+    annotationFirst?: boolean,
+  ): Promise<ComposeTree>;
   savePreview(
     input: AnalysisPreviewInput,
   ): Promise<PreviewCredential & { commitDigest: string }>;
@@ -108,7 +112,12 @@ export function composeBinding(tree: ComposeTree) {
 export function createReadingPreviewController(
   dependencies: ReadingPreviewDependencies,
 ) {
-  async function open(item: Zotero.Item, allowSave = true, skeleton = false) {
+  async function open(
+    item: Zotero.Item,
+    allowSave = true,
+    skeleton = false,
+    annotationFirst = false,
+  ) {
     if (!dependencies.isAlive()) return;
     const existing = dependencies.getActive();
     if (existing) {
@@ -122,13 +131,15 @@ export function createReadingPreviewController(
     let previewId: string | undefined;
     try {
       dispatchAction(state, { to: "ingesting" });
-      const tree = await dependencies.prepare(item, skeleton);
+      const tree = await dependencies.prepare(item, skeleton, annotationFirst);
       if (controller.signal.aborted || item.deleted) return;
       dispatchAction(state, { to: "structuring" });
       dispatchAction(state, { to: "composing" });
-      const canSave = allowSave && !skeleton && !tree.unprocessed;
+      const canSave =
+        allowSave && !skeleton && !annotationFirst && !tree.unprocessed;
       const slots =
         !canSave &&
+        !annotationFirst &&
         !skeleton &&
         !tree.unprocessed &&
         dependencies.sectionDefault?.() === "evidence-only"

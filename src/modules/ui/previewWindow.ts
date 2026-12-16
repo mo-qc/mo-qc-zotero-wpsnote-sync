@@ -126,7 +126,6 @@ function approvalBindingDetails(binding: ComposePreviewBinding) {
     properties: {
       tabIndex: 0,
       textContent: [
-        getString("analysis-approval-binding"),
         `PKO ID: ${binding.pkoId}`,
         `payloadDigest: ${binding.payloadDigest}`,
         ...binding.slots.map(
@@ -346,6 +345,7 @@ export function openReadingPreview(
   item: Zotero.Item,
   allowSave = true,
   skeleton = false,
+  annotationFirst = false,
 ) {
-  return controller.open(item, allowSave, skeleton);
+  return controller.open(item, allowSave, skeleton, annotationFirst);
 }

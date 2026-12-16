@@ -116,7 +116,7 @@ export class PkoStore {
       if (draft.pkoId !== id) throw new Error("PKO identity cannot change");
       draft.revision = (current.revision ?? 0) + 1;
       draft.updatedAt = Date.now();
-      await this.writeEnvelope(name, JSON.stringify(draft), raw);
+      await this.writeEnvelope(name, JSON.stringify(draft), raw, id);
       return draft;
     });
   }
@@ -285,7 +285,12 @@ export class PkoStore {
         }
         draft.revision = revision + 1;
         draft.updatedAt = Date.now();
-        await this.writeEnvelope(name, JSON.stringify(draft), previous, id);
+        await this.writeEnvelope(
+          name,
+          JSON.stringify(draft),
+          previous,
+          incoming.pkoId,
+        );
         return;
       }
       incoming.revision = 1;

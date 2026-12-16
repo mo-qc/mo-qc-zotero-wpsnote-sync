@@ -61,6 +61,32 @@ describe("PKO ingestion cache", function () {
       source: { kind: "abstract", attachmentId: 0 },
     } as unknown as PaperKnowledgeObject;
 
+    it("refreshes the abstract PKO when a MinerU cache appears", async function () {
+      let ingests = 0;
+      const prepare = createPaperKnowledgePreparer({
+        load: async () => abstractPko,
+        fingerprint: async () => "new-mineru-cache",
+        sourceFingerprint: async () => "abstract-fingerprint",
+        ingest: async () => {
+          ingests++;
+          return {} as never;
+        },
+        assemble: async () => abstractPko,
+        compose: async () => ({
+          pkoId: abstractPko.pkoId,
+          specId: "reading-ledger",
+          slots: [],
+          payloadDigest: "refreshed-abstract",
+        }),
+      });
+      await prepare({
+        libraryID: 1,
+        key: "ABSTRACT",
+        getField: () => "Abstract paper",
+      } as Zotero.Item);
+      expect(ingests).to.equal(1);
+    });
+
     it("returns an unchanged abstract PKO without ingesting or saving it again", async function () {
       let ingests = 0;
       let saves = 0;

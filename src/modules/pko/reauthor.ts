@@ -318,22 +318,3 @@ export function restoreDraftVersion(
     revision,
   );
 }
-
-export function startNewVersion(
-  id: string,
-  revision: number,
-  store: PkoStore = pkoStore,
-) {
-  return store.update(
-    id,
-    (pko) => {
-      archiveVersion(pko, "new-version");
-      delete pko.final;
-      if (pko.composeTree) {
-        delete pko.composeTree.commitDigest;
-        delete pko.composeTree.approvedAt;
-      }
-    },
-    revision,
-  );
-}

@@ -47,8 +47,6 @@ import {
   type AnalysisPrompt,
   type AnalysisPromptMode,
 } from "./analysis/prompts";
-import { bindUiAction } from "./ui/dispatcher";
-import { openAnalysisWorkbench } from "./analysis/workbench";
 import { getString } from "../utils/locale";
 import { injectNativeStyles } from "../utils/nativeStyles";
 import { generateAccessToken } from "../utils/secret";
@@ -95,9 +93,6 @@ function bindAnalysisTab(): void {
   );
   const addBtn = getElement<HTMLButtonElement>(
     `zotero-prefpane-${config.addonRef}-analysisPromptAdd`,
-  );
-  const workbenchBtn = getElement<HTMLButtonElement>(
-    `zotero-prefpane-${config.addonRef}-analysisOpenWorkbench`,
   );
   const doc = listEl?.ownerDocument;
   if (!listEl || !doc) return;
@@ -276,10 +271,6 @@ function bindAnalysisTab(): void {
     editingId = "";
     render();
   });
-  workbenchBtn?.addEventListener(
-    "command",
-    bindUiAction("workbench", () => void openAnalysisWorkbench()),
-  );
   render();
 }
 

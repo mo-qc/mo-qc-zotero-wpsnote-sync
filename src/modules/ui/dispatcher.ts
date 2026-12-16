@@ -5,7 +5,6 @@ export const UI_ACTION_IDS = [
   "history",
   "rebuild",
   "preview",
-  "workbench",
   "followup",
   "freshness",
   "open-craft",

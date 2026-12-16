@@ -778,20 +778,12 @@ export async function syncItemCraft(
         throw new CraftError(getString("err-craft-no-doc-id"), 0, "NO_DOC_ID");
       }
       docId = doc.id;
+      result.noteId = docId;
       checkCancelled(options?.signal);
       if (recreateDeleted) clearTargetMapping(mappingKeyFor(item), "craft");
       wasCreated = true;
       ztoolkit.log("Created craft document", item.key, docId, title);
-      // 正文写入可能失败（如 Craft 拒绝解析 markdown）：先持久化 docId，
-      // 下次同步复用该文档而不是再新建一个空标题文档（否则每次失败堆一个）
-      recordSyncResult(mappingKeyFor(item), {
-        success: false,
-        title: data.title,
-        craftDocId: docId,
-        error: getString("err-craft-body-pending"),
-        errorType: "mcp",
-      });
-      await writeCraftDocIdToExtra(item, docId);
+      // 审批复核仍以新建前的映射为基准，成功或失败后再记录目标。
     }
 
     // 写入。映射文档在回收站时可读不可写（存在性校验的 fetchBlocks 照常 200，
@@ -1006,6 +998,7 @@ export async function syncItemCraft(
     recordSyncResult(mappingKeyFor(item), {
       success: false,
       title: result.title,
+      craftDocId: result.noteId,
       error: msg,
       errorType: result.errorType,
       errorCode: result.errorCode,

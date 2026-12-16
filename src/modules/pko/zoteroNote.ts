@@ -14,11 +14,16 @@ const preparedSources = new WeakMap<
 export async function preparePaperKnowledgePreview(
   item: Zotero.Item,
   skeleton = false,
+  annotationFirst = false,
 ) {
   const { pko, preview } = await prepareReadOnlyPaperKnowledge(item);
-  const tree = skeleton
-    ? await composePaper({ ...pko, findings: {} }, "reading-ledger")
-    : preview;
+  const tree =
+    skeleton || annotationFirst
+      ? await composePaper(
+          skeleton ? { ...pko, findings: {} } : pko,
+          annotationFirst ? "annotation-first" : "reading-ledger",
+        )
+      : preview;
   const annotations = await collectLayoutAnnotations(
     tree,
     pko,

@@ -59,6 +59,7 @@ export interface ZoteroAnnotation {
 export interface ZoteroItemData {
   key: string;
   libraryID?: number;
+  groupID?: number;
   title: string;
   itemType: string;
   creators: string[];

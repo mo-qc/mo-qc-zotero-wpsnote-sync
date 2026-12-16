@@ -17,6 +17,35 @@ const item: ZoteroItemData = {
 };
 
 describe("Craft default layout v3", function () {
+  it("preserves group routes from Zotero links or legacy groupID data", function () {
+    const attachment = {
+      key: "PDFKEY01",
+      title: "Group PDF",
+      isPDF: true,
+    };
+    expect(
+      renderCraftLayout({
+        ...item,
+        zoteroLink: "zotero://open-pdf/groups/23/items/OLDPDF01",
+        attachments: [attachment],
+      }),
+    ).to.include("zotero://open-pdf/groups/23/items/PDFKEY01");
+    expect(
+      renderCraftLayout({
+        ...item,
+        libraryID: 101,
+        groupID: 23,
+        attachments: [attachment],
+      }),
+    ).to.include("zotero://open-pdf/groups/23/items/PDFKEY01");
+    expect(
+      renderCraftLayout({
+        ...item,
+        libraryID: 101,
+        attachments: [attachment],
+      }),
+    ).not.to.include("zotero://open-pdf");
+  });
   it("keeps one title and emits normalized tags and ordered sections", function () {
     const md = renderCraftLayout(item);
     expect(md.match(/^# /gm)).to.have.length(1);

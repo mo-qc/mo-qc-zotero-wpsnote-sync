@@ -53,28 +53,40 @@ describe("reading settings binding", function () {
       },
     };
     try {
-      const [apply, discard, reset, mode, sections, threshold] = Array.from(
-        { length: 6 },
+      const [apply, discard, reset, mode, sections, threshold, poll, quiet] =
+        Array.from({ length: 8 }, () => new Control());
+      const [contentMarker, syncMarker, exportMarker] = Array.from(
+        { length: 3 },
         () => new Control(),
       );
+      const resetLayout = new Control();
+      const resetNotifications = new Control();
+      Object.assign(quiet, { checked: false });
       const ids = new Map([
         ["zws-pref-apply", apply],
         ["key_close", command],
         ["zws-pref-preview-body", body],
         ["zws-pref-discard", discard],
-        ["zws-reset-draft-group", reset],
+        ["zws-reset-content-group", reset],
+        ["zws-reset-sync-layout", resetLayout],
+        ["zws-reset-notifications", resetNotifications],
       ]);
       const selectors = new Map(
         [
           ["pkoDraftMode", mode],
           ["pkoSectionDefault", sections],
           ["craftSubpageThreshold", threshold],
+          ["reauthorPollSeconds", poll],
+          ["quietMode", quiet],
         ].map(([key, control]) => [`[data-zws-pref="${key}"]`, control]),
       );
+      selectors.set('[data-zws-dirty="content"]', contentMarker);
+      selectors.set('[data-zws-dirty="sync"]', syncMarker);
+      selectors.set('[data-zws-dirty="export-notify"]', exportMarker);
       const doc = {
         getElementById: (id: string) => ids.get(id),
         querySelector: (selector: string) => selectors.get(selector),
-        querySelectorAll: () => [],
+        querySelectorAll: () => [contentMarker, syncMarker, exportMarker],
         defaultView: win,
       } as unknown as Document;
       bindReadingSettings(doc);
@@ -130,6 +142,30 @@ describe("reading settings binding", function () {
       choice = 1;
       win.dispatchEvent(new Event("close", { cancelable: true }));
       expect([promptCount, closeCount, writes.length]).to.deep.equal([4, 3, 2]);
+
+      const visibleMarkers = () =>
+        [contentMarker, syncMarker, exportMarker].map(
+          (marker) => !marker.attributes.has("hidden"),
+        );
+      mode.value = "direct";
+      mode.fire("input");
+      expect(visibleMarkers()).to.deep.equal([true, false, false]);
+      poll.value = "45";
+      poll.fire("input");
+      threshold.value = "49";
+      threshold.fire("input");
+      expect(visibleMarkers()).to.deep.equal([true, true, false]);
+      resetLayout.fire("click");
+      expect([threshold.value, poll.value]).to.deep.equal(["200", "45"]);
+      expect(visibleMarkers()).to.deep.equal([true, true, false]);
+      Object.assign(quiet, { checked: false });
+      quiet.fire("command");
+      expect(visibleMarkers()).to.deep.equal([true, true, true]);
+      resetNotifications.fire("click");
+      expect(visibleMarkers()).to.deep.equal([true, true, false]);
+      discard.fire("click");
+      expect(visibleMarkers()).to.deep.equal([false, false, false]);
+      expect(writes).to.have.length(2);
     } finally {
       Object.assign(globals, previous);
     }

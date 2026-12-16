@@ -14,7 +14,11 @@ export type ConflictResolution = "overwrite" | "skip" | "create-copy";
 export type ConflictKind = "item" | "wps" | "craft" | "both";
 
 export interface SyncOptions {
+  pane?: ReturnType<typeof Zotero.getActiveZoteroPane> | null;
   remoteReview?: object;
+  reviewItem?: (
+    item: Zotero.Item,
+  ) => Promise<{ remoteReview: object; dispose(): void } | undefined>;
   interfaceType?: McpInterfaceType;
   endpoint?: string;
   apiKey?: string;

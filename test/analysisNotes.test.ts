@@ -130,6 +130,10 @@ describe("analysis/notes", function () {
           id === 6 ? { ...pdf, id: 6, key: "FIRSTPDF" } : pdf,
       },
       Libraries: { userLibraryID: 1 },
+      Groups: {
+        getGroupIDFromLibraryID: (libraryID: number) =>
+          libraryID === 101 ? 23 : undefined,
+      },
     };
     globals.IOUtils = { stat: async () => ({ size: 20, lastModified }) };
     try {
@@ -156,6 +160,16 @@ describe("analysis/notes", function () {
       );
       expect(ledger).to.include(
         "[Q_1](zotero://open-pdf/library/items/ABCDEFGH?page=3) · verified ·",
+      );
+      const groupItem = { ...item, libraryID: 101 } as Zotero.Item;
+      expect(
+        await renderCitations(
+          groupItem,
+          "[[cite:Q_1]]",
+          quotes.map((quote) => ({ ...quote, attachmentFingerprint: "20:40" })),
+        ),
+      ).to.equal(
+        "[第 3 页](zotero://open-pdf/groups/23/items/ABCDEFGH?page=3)",
       );
       expect(ledger).to.include("Q_2 · conservative · [保守引用]");
       expect(ledger).to.include("Q_3 · passage · [段落证据]");

@@ -8,10 +8,7 @@ import {
   prepareReadOnlyPaperKnowledge,
 } from "./modules/pko";
 import { pkoStore } from "./modules/pko/store";
-import {
-  analyzeItemsQuick,
-  openAnalysisWorkbench,
-} from "./modules/analysis/workbench";
+import { analyzeItemsQuick } from "./modules/analysis/workbench";
 import { exportMarkdown } from "./modules/exportSuite";
 import { loadAnalysisPrompts } from "./modules/analysis/prompts";
 import {
@@ -39,7 +36,6 @@ import {
   closeReadingPreview,
   openReadingPreview,
 } from "./modules/ui/previewWindow";
-import { closeAnalysisWorkbench } from "./modules/analysis/workbench";
 import {
   startChangePoller,
   stopChangePoller,
@@ -132,7 +128,6 @@ async function onStartup() {
   (addon.api as any).syncItem = syncItemWithLock;
   (addon.api as any).analyzeItems = (items?: Zotero.Item[]) =>
     analyzeItemsQuick(items || []);
-  (addon.api as any).openAnalysisWorkbench = openAnalysisWorkbench;
   (addon.api as any).preparePaperKnowledge = preparePaperKnowledge;
   (addon.api as any).inspectPaperAnalysis = async (item: Zotero.Item) => {
     const { pko, preview } = await prepareReadOnlyPaperKnowledge(item);
@@ -264,11 +259,10 @@ async function onShutdown(): Promise<void> {
   unregisterAgentTools();
   unregisterMcpServer();
 
-  // 关闭分析工作台与同步历史窗口，避免插件更新/禁用后残留孤儿窗口
+  // 终止活动操作并关闭窗口，避免插件更新/禁用后残留孤儿窗口
   addon.data.ui.operations.close();
   closeOnboarding();
   closeReadingPreview();
-  closeAnalysisWorkbench();
   closeSyncHistoryWindow();
   const { closeCandidateWindows } =
     await import("./modules/ui/candidateWindow");

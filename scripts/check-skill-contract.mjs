@@ -263,7 +263,6 @@ if (process.argv.includes("--ui")) {
   for (const cleanup of [
     "closeOnboarding",
     "closeReadingPreview",
-    "closeAnalysisWorkbench",
     "closeSyncHistoryWindow",
     "unregisterMenus",
   ]) {
@@ -274,12 +273,30 @@ if (process.argv.includes("--ui")) {
   for (const entry of [
     "zws-generate-note",
     "zws-preview-note",
+    "zws-preview-annotations",
     "zws-review-candidates",
-    "zws-open-in",
-    "zws-more",
+    "zotero-wpsnote-sync-menuitem",
+    "zotero-wpsnote-sync-analysis-menuitem",
+    "zotero-wpsnote-sync-pull-menuitem",
+    "zws-export-copy",
   ]) {
     if (!menu.includes(`"${entry}"`))
-      errors.push(`missing primary menu entry: ${entry}`);
+      errors.push(`missing workflow menu entry: ${entry}`);
+  }
+  for (const entry of [
+    "zws-open-in",
+    "zws-craft-target-menuitem",
+    "zws-capability-report",
+    "zws-more",
+  ]) {
+    if (menu.includes(`"${entry}"`))
+      errors.push(`removed menu entry is still registered: ${entry}`);
+  }
+  if (!menu.includes('"zotero-wpsnote-sync-analysis-menuitem"')) {
+    errors.push("missing quick analysis menu entry");
+  }
+  if (menu.includes('"zotero-wpsnote-sync-analysis-workbench-menuitem"')) {
+    errors.push("batch analysis workbench menu entry must not be registered");
   }
 }
 
@@ -336,11 +353,11 @@ for (const entry of readdirSync(join(root, "addon/content"), {
     }
   }
   const menuSource = read("src/modules/ui/menu.ts");
-  const workbenchSource = read("src/modules/analysis/workbench.ts");
+  const quickAnalysisSource = read("src/modules/analysis/workbench.ts");
   const bnSource = read("src/modules/betterNotesEntry.ts");
   for (const source of [
     menuSource,
-    workbenchSource,
+    quickAnalysisSource,
     bnSource,
     read("src/modules/changePoller.ts"),
     read("src/modules/ui/onboarding.ts"),
@@ -353,12 +370,7 @@ for (const entry of readdirSync(join(root, "addon/content"), {
         errors.push(`unregistered menu action: ${id}`);
     }
   }
-  for (const id of ["generate", "preview"]) {
-    if (!new RegExp(`\\bbindUiAction\\(\\s*"${id}"`).test(workbenchSource)) {
-      errors.push(`missing workbench action binding: ${id}`);
-    }
-  }
-  for (const id of ["generate", "preview", "workbench", "pull", "export"]) {
+  for (const id of ["generate", "preview", "pull", "export"]) {
     if (!new RegExp(`\\bbindUiAction\\(\\s*"${id}"`).test(menuSource)) {
       errors.push(`missing menu action binding: ${id}`);
     }

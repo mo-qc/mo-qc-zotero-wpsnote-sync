@@ -68,18 +68,6 @@ describe("WPS layout mappings", function () {
     assert.deepEqual(output.diagnostics, ["wps-zotero-link-text-only"]);
   });
 
-  it("renders the unavailable web-source state as native text", function () {
-    const { xml } = renderWpsLayout([
-      {
-        role: "paragraph",
-        markdown: "宿主未提供网页来源",
-        layer: "L2",
-        idempotencyKey: "web-empty",
-      },
-    ]);
-    assert.equal(xml, "<p>宿主未提供网页来源</p>");
-  });
-
   it("preserves standalone caption text without Craft markup", function () {
     const { xml } = renderWpsLayout([
       {

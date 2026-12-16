@@ -16,19 +16,24 @@ const defaults = {
 };
 type Key = keyof typeof defaults;
 const groups = {
-  "draft-group": ["pkoDraftMode", "pkoSectionDefault", "showChangeSummary"],
-  "process-group": [
-    "craftLayoutEnabled",
-    "craftSubpageThreshold",
-    "wpsLayoutEnabled",
-  ],
-  "align-group": [
-    "reauthorPollSeconds",
-    "finalizeRequiresConfirm",
-    "candidateRetentionDays",
-  ],
-  notifications: ["quietMode"],
-} satisfies Record<string, Key[]>;
+  "content-group": {
+    tab: "content",
+    keys: ["pkoDraftMode", "pkoSectionDefault", "showChangeSummary"],
+  },
+  "sync-layout": {
+    tab: "sync",
+    keys: ["craftLayoutEnabled", "craftSubpageThreshold", "wpsLayoutEnabled"],
+  },
+  "sync-review": {
+    tab: "sync",
+    keys: [
+      "reauthorPollSeconds",
+      "finalizeRequiresConfirm",
+      "candidateRetentionDays",
+    ],
+  },
+  notifications: { tab: "export-notify", keys: ["quietMode"] },
+} satisfies Record<string, { tab: string; keys: Key[] }>;
 
 const boundApply = new WeakSet<Element>();
 const selectValues = {
@@ -54,8 +59,7 @@ export function bindReadingSettings(doc: Document) {
   const refresh = () => {
     for (const marker of doc.querySelectorAll("[data-zws-dirty]"))
       marker.setAttribute("hidden", "");
-    for (const [group, keys] of Object.entries(groups)) {
-      const tab = group === "notifications" ? "align" : group.split("-")[0];
+    for (const { tab, keys } of Object.values(groups)) {
       const marker = doc.querySelector(`[data-zws-dirty="${tab}"]`);
       if (marker && keys.some((key) => dirty.has(key) || invalid.has(key)))
         marker.removeAttribute("hidden");
@@ -156,7 +160,7 @@ export function bindReadingSettings(doc: Document) {
     reload();
   };
   apply.addEventListener("click", save);
-  for (const [group, keys] of Object.entries(groups))
+  for (const [group, { keys }] of Object.entries(groups))
     doc.getElementById(`zws-reset-${group}`)?.addEventListener("click", () => {
       for (const key of keys) {
         if (!controls.has(key)) continue;

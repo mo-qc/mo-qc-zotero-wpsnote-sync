@@ -4,12 +4,12 @@ target-both = WPS Notes + Craft Documents
 sync-begin = Syncing to { $target }…
 prefs-title = Zotero → WPS/Craft Notes Sync
 menu-submenu-title = Literature Note
-menu-sync-to = Generate / update note ({ $target })
-menu-force-sync-to-wpsnote = Rebuild note ({ $target })
-menu-pull-remote = Pull back changes ({ $target })
+menu-sync-to = Sync existing notes/annotations ({ $target })
+menu-force-sync-to-wpsnote = Re-sync, ignoring incremental mode ({ $target })
+menu-pull-remote = Save remote changes as a Zotero child note ({ $target })
 pull-remote-unconfigured = WPS or Craft is not configured yet — set up a connection in Preferences first
 menu-sync-collection-to-wpsnote = Generate / update collection notes ({ $target })
-menu-force-sync-collection-to-wpsnote = Rebuild collection notes ({ $target })
+menu-force-sync-collection-to-wpsnote = Re-sync collection, ignoring incremental mode ({ $target })
 menu-sync-history = Note Archive
 autosync-remote-conflict = Manual { $target } changes detected; auto-sync skipped (sync or pull manually): { $title }
 autosync-both-conflict = Both Zotero and the remote note changed; auto-sync skipped to avoid overwriting. Sync or pull manually: { $title }
@@ -163,34 +163,9 @@ err-craft-partition-unverified = This Craft document has no verified sync-region
 history-btn-retry = Retry
 history-btn-clear-mapping = Clear mapping
 
-menu-analysis-item = AI Analyze This Paper
-menu-analysis-workbench = AI Analysis Workbench…
-menu-analysis-group = AI Analysis
-analysis-workbench-title = AI Paper Analysis
+menu-analysis-item = Analyze and Save Note
 analysis-local-note = Preview local reading note
-analysis-local-note-select-one = Select one paper to create a local reading note.
-analysis-local-note-created = Saved the Zotero reading note.
-analysis-workbench-help = Tick the papers to process, pick an analysis prompt, then hit "Run". Body text comes from llm-for-zotero's MinerU Markdown first and falls back to PDF text; the result is written as a child note and pushed to WPS / Craft.
-analysis-workbench-empty = Nothing is selected in the main window. Select items in the item list, then hit "Refresh selection".
-analysis-refresh-selection = Refresh selection
-analysis-prompt-label = Analysis prompt
-analysis-run = Run
-analysis-stop = Stop
-analysis-stop-requested = Stop requested — the current paper will finish first
-analysis-no-prompt = Please pick an analysis prompt first
-analysis-nothing-selected = No papers are ticked (or all are already done)
 analysis-batch-start = Analysing { $n } papers (prompt: { $name })
-analysis-batch-finished = Batch finished
-analysis-item-start = ▶ { $title }
-analysis-item-done = ✓ { $title } ({ $kind }, { $seconds }s, note { $note })
-analysis-item-failed = ✗ { $title }: { $error }
-analysis-item-synced = → Synced: { $title }
-analysis-item-sync-failed = → Sync failed: { $title } ({ $error })
-analysis-state-queued = Queued
-analysis-state-running = Analysing…
-analysis-state-done = Done
-analysis-state-failed = Failed
-analysis-state-skipped = Skipped
 analysis-no-default-prompt = No analysis prompt available — add one in Preferences first
 analysis-body-unknown = Unknown source
 analysis-done = Analysis of "{ $title }" written to the child note
@@ -209,14 +184,13 @@ analysis-preview-cancel = Cancel
 menu-export-copy = Export copy
 menu-export-markdown = Export Markdown copy
 
-analysis-evidence-expired = Evidence expired: { $count } source attachment(s) changed. Run the analysis again to verify citations.
 analysis-file-option = Also save a Markdown file ({ $directory })
 analysis-file-unavailable = Set a valid Markdown directory in Archive to save a file copy.
-analysis-file-saved = Saved Markdown file { $name }
 analysis-file-failed = The child note was saved. The Markdown file could not be written: { $error }
 
 menu-generate-note = Generate / Update Note
 menu-preview-note = Preview Before Write…
+menu-preview-annotations = Preview Annotations…
 menu-review-candidates = Review Candidates ({ $n })
 menu-open-in = Open in…
 menu-more = More
@@ -229,8 +203,6 @@ menu-action-rebuild = Rebuild note
 menu-action-rebuild-disabled = Unavailable in the current context
 menu-action-preview = Preview note
 menu-action-preview-disabled = Select one library item
-menu-action-workbench = Analysis workbench
-menu-action-workbench-disabled = Unavailable in the current context
 menu-action-followup = Ask a follow-up
 menu-action-followup-disabled = Unavailable in the current context
 menu-action-freshness = Check freshness
@@ -291,24 +263,7 @@ analysis-operation-done = The literature note operation completed.
 
 sync-status-target = { $target }: { $ok } succeeded, { $fail } failed, { $partial } partial
 
-analysis-phase-number = Current stage: { $stage } / 8 · { $name }
-analysis-phase-failed = Stage { $stage } did not complete
-
-analysis-stage-read = Read
-analysis-stage-structure = Structure
-analysis-stage-evidence = Gather evidence
-analysis-stage-compose = Compose
-analysis-stage-preview = Preview and approve
-analysis-stage-distribute = Distribute
-analysis-stage-readback = Read back
-analysis-stage-review = Review
-
-analysis-distribution-partial = Partially completed
-
 analysis-preview-unprocessed = Unprocessed · This preview is read-only. It adds no findings and does not save or sync.
-
-analysis-artifact-mineru = Source: MinerU extraction
-analysis-artifact-synthetic = Source: synthetic paper structure
 
 sync-status-no-writes = Remote write requests: 0
 
