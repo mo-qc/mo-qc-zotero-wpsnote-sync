@@ -46,7 +46,10 @@
           data-tab="export-notify"
           data-l10n-id="pref-tab-export"
         ></html:button
-        ><html:span data-zws-dirty="export-notify" hidden="hidden" aria-hidden="true"
+        ><html:span
+          data-zws-dirty="export-notify"
+          hidden="hidden"
+          aria-hidden="true"
           >•</html:span
         >
       </html:div>
@@ -192,7 +195,10 @@
             ></html:span>
           </html:div>
         </html:div>
-        <html:details class="zws-card" data-zws-disclosure="connection-settings">
+        <html:details
+          class="zws-card"
+          data-zws-disclosure="connection-settings"
+        >
           <html:summary data-l10n-id="pref-ui-sync-options" />
           <html:div class="zws-card">
             <html:div class="zws-form-row">
@@ -243,7 +249,10 @@
             </html:div>
           </html:div>
         </html:details>
-        <html:details class="zws-card" data-zws-disclosure="connection-capabilities">
+        <html:details
+          class="zws-card"
+          data-zws-disclosure="connection-capabilities"
+        >
           <html:summary data-l10n-id="pref-cap-host-heading" />
           <html:p class="zws-help-text" data-l10n-id="pref-cap-zotero-note" />
           <html:p id="zws-operation-error" role="status" />
@@ -251,9 +260,21 @@
           <html:p id="zws-bn-capability" />
           <html:p id="zws-mineru-capability" role="status" />
           <html:p data-l10n-id="pref-cap-runtime" />
-          <html:p><html:span data-l10n-id="pref-cap-directory-label" /><html:span id="zws-directory-capability" role="status" /></html:p>
-          <html:p><html:span data-l10n-id="pref-cap-wps-label" /><html:span id="zws-wps-capability" role="status" /></html:p>
-          <html:p><html:span data-l10n-id="pref-cap-craft-label" /><html:span id="zws-craft-capability" role="status" /></html:p>
+          <html:p
+            ><html:span data-l10n-id="pref-cap-directory-label" /><html:span
+              id="zws-directory-capability"
+              role="status"
+          /></html:p>
+          <html:p
+            ><html:span data-l10n-id="pref-cap-wps-label" /><html:span
+              id="zws-wps-capability"
+              role="status"
+          /></html:p>
+          <html:p
+            ><html:span data-l10n-id="pref-cap-craft-label" /><html:span
+              id="zws-craft-capability"
+              role="status"
+          /></html:p>
           <html:label>
             <html:span data-l10n-id="pref-craft-probe-document"></html:span>
             <html:input
@@ -298,8 +319,11 @@
           />
         </html:div>
         <html:div class="zws-card" data-zws-content-defaults="true">
-          <html:h3 class="zws-card-title" data-l10n-id="pref-syncInclude-title" />
-        <html:div class="zws-checkbox-grid">
+          <html:h3
+            class="zws-card-title"
+            data-l10n-id="pref-syncInclude-title"
+          />
+          <html:div class="zws-checkbox-grid">
             <checkbox
               native="true"
               id="zotero-prefpane-__addonRef__-syncIncludeAbstract"
@@ -334,7 +358,11 @@
         </html:div>
         <html:details class="zws-card" data-zws-disclosure="content-settings">
           <html:summary data-l10n-id="pref-ui-draft-options" />
-          <html:button type="button" id="zws-reset-content-group" data-l10n-id="pref-ui-reset-pko-group" />
+          <html:button
+            type="button"
+            id="zws-reset-content-group"
+            data-l10n-id="pref-ui-reset-pko-group"
+          />
           <html:details>
             <html:summary data-l10n-id="pref-ui-sample-title" />
             <html:pre id="zws-pref-preview-body" />
@@ -675,23 +703,26 @@
               data-l10n-id="pref-promptOnConflict"
             />
           </html:div>
-        <html:div class="zws-field">
-          <checkbox
-            native="true"
-            id="zws-finalizeRequiresConfirm"
-            data-zws-pref="finalizeRequiresConfirm"
-            aria-describedby="zws-help-finalize"
-            data-l10n-id="pref-pko-finalize-requires-confirm"
-            data-l10n-attrs="tooltiptext"
-          />
-          <html:small
-            id="zws-help-finalize"
-            class="zws-help-text"
-            data-l10n-id="pref-setting-help-finalize-text"
-          />
+          <html:div class="zws-field">
+            <checkbox
+              native="true"
+              id="zws-finalizeRequiresConfirm"
+              data-zws-pref="finalizeRequiresConfirm"
+              aria-describedby="zws-help-finalize"
+              data-l10n-id="pref-pko-finalize-requires-confirm"
+              data-l10n-attrs="tooltiptext"
+            />
+            <html:small
+              id="zws-help-finalize"
+              class="zws-help-text"
+              data-l10n-id="pref-setting-help-finalize-text"
+            />
+          </html:div>
         </html:div>
-        </html:div>
-        <html:details class="zws-card" data-zws-disclosure="sync-target-settings">
+        <html:details
+          class="zws-card"
+          data-zws-disclosure="sync-target-settings"
+        >
           <html:summary data-l10n-id="pref-card-syncOptions" />
           <html:div class="zws-form-row">
             <html:label
@@ -758,7 +789,6 @@
             class="zws-help-text"
             data-l10n-id="pref-syncConcurrency-help"
           ></html:p>
-
         </html:details>
         <html:details class="zws-card" data-zws-disclosure="sync-layout">
           <html:summary data-l10n-id="pref-ui-align-options" />
@@ -1032,7 +1062,10 @@
             aria-live="polite"
           ></html:p>
         </html:div>
-        <html:details class="zws-card" data-zws-disclosure="export-notify-settings">
+        <html:details
+          class="zws-card"
+          data-zws-disclosure="export-notify-settings"
+        >
           <html:summary data-l10n-id="pref-ui-export-options" />
           <html:div class="zws-check-group">
             <checkbox

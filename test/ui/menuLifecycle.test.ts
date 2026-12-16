@@ -225,7 +225,12 @@ describe("menu lifecycle", function () {
     for (const id of workflowIds) {
       expect(contains(popup, id), id).to.equal(true);
     }
-    for (const id of ["zws-open-in", "zws-more", "zws-craft-target-menuitem", "zws-capability-report"]) {
+    for (const id of [
+      "zws-open-in",
+      "zws-more",
+      "zws-craft-target-menuitem",
+      "zws-capability-report",
+    ]) {
       expect(contains(popup, id), id).to.equal(false);
     }
     expect(
