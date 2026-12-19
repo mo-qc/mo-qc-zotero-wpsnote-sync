@@ -46,6 +46,8 @@ export interface SyncMappingEntry {
   lastErrorCode?: number | string;
   /** 上次回流拉取写入的 Zotero 子笔记 id（重复拉取时更新该子笔记而非新建） */
   pullNoteId?: string;
+  craftPullNoteId?: string;
+  craftPullHash?: string;
   /** Zotero 区渲染内容指纹（不含同步脚注）：相同则零请求跳过写入 */
   /** @deprecated 早期 WPS/Craft 共用一个字段，双目标会互相覆盖；勿再写入 */
   contentHash?: string;
@@ -195,6 +197,19 @@ function persistToPref(mapping: SyncMapping): void {
   } catch (e) {
     ztoolkit.log("Failed to save sync mapping pref", e);
   }
+}
+
+export function checkpointMapping(): void {
+  if (setPref(PREF_KEY, JSON.stringify(loadMapping())) === false) {
+    throw new Error("Craft 同步映射保存失败。");
+  }
+  if (storageMode === "file") {
+    mappingMeta = { v: MAPPING_META_VERSION, prefSavedAt: Date.now() + 1 };
+    if (setPref(META_PREF_KEY, serializeMappingMeta(mappingMeta)) === false) {
+      throw new Error("Craft 同步映射保存失败。");
+    }
+  }
+  if (typeof Services !== "undefined") Services.prefs.savePrefFile(null);
 }
 
 function saveMapping(mapping: SyncMapping): void {
@@ -458,12 +473,21 @@ export function updateNoteModified(
 }
 
 /** 记录回流写入的子笔记 id，重复拉取时复用（防止子笔记无限堆积） */
-export function recordPullNoteId(itemKey: string, pullNoteId: string): void {
+export function recordPullNoteId(
+  itemKey: string,
+  pullNoteId: string,
+  craftHash?: string,
+): void {
   itemKey = normalizeMappingKey(itemKey);
   const mapping = loadMapping();
   const entry = mapping[itemKey];
   if (!entry?.noteId && !entry?.craftDocId) return;
-  entry.pullNoteId = pullNoteId;
+  if (craftHash !== undefined) {
+    entry.craftPullNoteId = pullNoteId;
+    entry.craftPullHash = craftHash;
+  } else {
+    entry.pullNoteId = pullNoteId;
+  }
   mapping[itemKey] = entry;
   saveMapping(mapping);
 }

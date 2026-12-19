@@ -41,15 +41,152 @@ export function normalizeCraftLayoutTag(raw: string): string {
   return tag && /^[\p{L}\p{N}_-]+$/u.test(tag) ? `#${tag}` : "";
 }
 
+export const CRAFT_TEMPLATE_MODULES = [
+  { id: "title", label: "文献标题" },
+  { id: "metadata", label: "作者与来源" },
+  { id: "tags", label: "标签" },
+  { id: "abstract", label: "摘要" },
+  { id: "notes", label: "我的笔记" },
+  { id: "annotations", label: "文献批注" },
+  { id: "details", label: "文献详情" },
+  { id: "attachments", label: "附件入口" },
+] as const;
+export type CraftModuleId = (typeof CRAFT_TEMPLATE_MODULES)[number]["id"];
+export type CraftTemplate = {
+  id: string;
+  name: string;
+  accent: "ocean" | "forest" | "plum" | "neutral";
+  abstractStyle: "callout" | "quote" | "plain";
+  detailsStyle: "table" | "list";
+  separator: "subtle" | "strong" | "none";
+  modules: { id: CraftModuleId; enabled: boolean; heading: string }[];
+};
+export type CraftTemplates = {
+  version: 1;
+  enabled: boolean;
+  activeId: string;
+  templates: CraftTemplate[];
+};
+
+export function createCraftTemplate(
+  preset: "full" | "quick" | "evidence",
+): CraftTemplate {
+  const template: CraftTemplate = {
+    id: preset,
+    name: { full: "完整研读", quick: "速览卡片", evidence: "证据摘录" }[preset],
+    accent: preset === "evidence" ? "plum" : "ocean",
+    abstractStyle: "callout",
+    detailsStyle: preset === "quick" ? "list" : "table",
+    separator: "subtle",
+    modules: CRAFT_TEMPLATE_MODULES.map(({ id, label }) => ({
+      id,
+      enabled:
+        preset !== "quick" ||
+        ["title", "metadata", "tags", "abstract"].includes(id),
+      heading: ["title", "metadata", "tags"].includes(id) ? "" : label,
+    })),
+  };
+  if (preset === "evidence") {
+    const order: CraftModuleId[] = [
+      "title",
+      "metadata",
+      "tags",
+      "annotations",
+      "notes",
+      "abstract",
+      "details",
+      "attachments",
+    ];
+    template.modules.sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id));
+  }
+  return template;
+}
+
+export function parseCraftTemplates(raw: string): CraftTemplates {
+  if (!raw.trim())
+    return {
+      version: 1,
+      enabled: false,
+      activeId: "full",
+      templates: [
+        createCraftTemplate("full"),
+        createCraftTemplate("quick"),
+        createCraftTemplate("evidence"),
+      ],
+    };
+  const value = JSON.parse(raw);
+  const fail = () => {
+    throw new Error("Craft 模板配置无效，请在同步设置中重新保存模板");
+  };
+  if (
+    !value ||
+    value.version !== 1 ||
+    typeof value.enabled !== "boolean" ||
+    !Array.isArray(value.templates) ||
+    !value.templates.length ||
+    value.templates.length > 50
+  )
+    return fail();
+  const ids = new Set<string>();
+  for (const t of value.templates) {
+    if (
+      !t ||
+      typeof t.id !== "string" ||
+      !t.id ||
+      ids.has(t.id) ||
+      typeof t.name !== "string" ||
+      !t.name.trim() ||
+      t.name.length > 100 ||
+      !["ocean", "forest", "plum", "neutral"].includes(t.accent) ||
+      !["callout", "quote", "plain"].includes(t.abstractStyle) ||
+      !["table", "list"].includes(t.detailsStyle) ||
+      !["subtle", "strong", "none"].includes(t.separator) ||
+      !Array.isArray(t.modules) ||
+      t.modules.length !== CRAFT_TEMPLATE_MODULES.length ||
+      !t.modules.some((m: { enabled?: boolean }) => m?.enabled === true)
+    )
+      return fail();
+    ids.add(t.id);
+    const modules = new Set<string>();
+    for (const m of t.modules) {
+      if (
+        !m ||
+        !CRAFT_TEMPLATE_MODULES.some(({ id }) => id === m.id) ||
+        modules.has(m.id) ||
+        typeof m.enabled !== "boolean" ||
+        typeof m.heading !== "string" ||
+        m.heading.length > 120
+      )
+        return fail();
+      modules.add(m.id);
+    }
+  }
+  if (!ids.has(value.activeId)) return fail();
+  return value as CraftTemplates;
+}
+
 /** Shared by settings and sync. The legacy reading modes and user XML remain compatible. */
 export function renderCraftBody(
   data: ZoteroItemData,
   body: string,
   readingPreset: string,
+  templatesJson = "",
 ) {
   const preset =
     identifyBuiltInBody(body) ??
-    (!body.trim() && readingPreset === "full" ? "full" : undefined);
+    (!body.trim() && ["quick", "full", "archive"].includes(readingPreset)
+      ? readingPreset
+      : undefined);
+  const templates = parseCraftTemplates(templatesJson);
+  if (templates.enabled)
+    return {
+      markdown: renderCraftLayout(
+        data,
+        "full",
+        templates.templates.find((t) => t.id === templates.activeId)!,
+      ),
+      native: true,
+    };
   return preset
     ? { markdown: renderCraftLayout(data, preset), native: true }
     : {
@@ -61,9 +198,21 @@ export function renderCraftBody(
 export function renderCraftLayout(
   data: ZoteroItemData,
   preset = "full",
+  template?: CraftTemplate,
 ): string {
   const compact = preset === "minimal";
-  const blocks = [`# ${highlight(text(data.title), "#1e3a5f", "#bfdbfe")}`];
+  const palette: Record<CraftTemplate["accent"], [string, string]> = {
+    ocean: ["#bfdbfe", "#1e3a5f"],
+    forest: ["#d6f5f0", "#134e4a"],
+    plum: ["#ede9fe", "#4c1d95"],
+    neutral: ["#e2e8f0", "#334155"],
+  };
+  const accent = template ? palette[template.accent] : undefined;
+  const blocks = [
+    `# ${highlight(text(data.title), ...(accent ?? (["#1e3a5f", "#bfdbfe"] as [string, string])))}`,
+  ];
+  const modules = new Map<CraftModuleId, string[]>();
+  modules.set("title", [...blocks]);
   const quote = (lines: string[]) =>
     lines
       .filter(Boolean)
@@ -74,12 +223,23 @@ export function renderCraftLayout(
     light: string,
     dark: string,
     content: string[],
+    id: CraftModuleId,
   ) => {
-    blocks.push(
-      "***",
-      `## ${highlight(title, light, dark)}`,
+    const custom = template?.modules.find((m) => m.id === id);
+    const heading = custom ? text(custom.heading) : title;
+    const sectionBlocks = [
+      ...(template?.separator === "none"
+        ? []
+        : [template?.separator === "strong" ? "******" : "***"]),
+      ...(heading
+        ? [
+            `## ${highlight(heading, ...(accent ?? ([light, dark] as [string, string])))}`,
+          ]
+        : []),
       ...content.filter(Boolean),
-    );
+    ];
+    modules.set(id, sectionBlocks);
+    blocks.push(...sectionBlocks);
   };
   blocks.push(
     quote([
@@ -93,18 +253,28 @@ export function renderCraftLayout(
         : `📝 ${data.annotations.length} 条标注 · 📄 ${data.notes.length} 篇笔记`,
     ]),
   );
+  modules.set("metadata", blocks.slice(1));
   const tags = [
     ...new Set(data.tags.map(normalizeCraftLayoutTag).filter(Boolean)),
   ].join(" ");
   if (tags) blocks.push(tags);
-  if (data.abstract?.trim())
+  modules.set("tags", tags ? [tags] : []);
+  if (preset !== "quick" && data.abstract?.trim())
     section(
       preset === "papernote" ? "📋 研究摘要" : "📋 摘要",
       "#d6f5f0",
       "#134e4a",
-      [`<callout>${text(data.abstract)}</callout>`],
+      [
+        template?.abstractStyle === "quote"
+          ? quote([text(data.abstract)])
+          : template?.abstractStyle === "plain"
+            ? text(data.abstract)
+            : `<callout>${text(data.abstract)}</callout>`,
+      ],
+      "abstract",
     );
-  if (!compact && data.notes.length) {
+  const appendNotes = () => {
+    if (compact || !data.notes.length) return;
     const notes = wpsXmlToCraftMarkdown(
       buildNoteXml(
         data,
@@ -117,8 +287,11 @@ export function renderCraftLayout(
       "#fef3c7",
       "#78350f",
       [notes],
+      "notes",
     );
-  }
+  };
+  const annotationsFirst = preset === "archive" || preset === "annotation";
+  if (!annotationsFirst) appendNotes();
   if (!compact && data.annotations.length) {
     const groups = new Map<string, typeof data.annotations>();
     const sorted = [...data.annotations].sort((a, b) =>
@@ -170,22 +343,41 @@ export function renderCraftLayout(
       "#ede9fe",
       "#4c1d95",
       content,
+      "annotations",
     );
   }
+  if (annotationsFirst) appendNotes();
+  if (preset === "quick") return blocks.join("\n\n");
+  const details = [
+    ["类型", data.itemType],
+    ["DOI", data.DOI],
+    ["链接", data.url],
+    ["引用键", data.citeKey],
+    ["Zotero", data.key],
+  ].filter((row): row is [string, string] => Boolean(row[1]?.trim()));
+  const cell = (value: string) => text(value).replace(/\|/g, "&#124;");
+  const bibliography =
+    template?.detailsStyle === "list"
+      ? details
+          .map(([label, value]) => `- **${label}** ${text(value)}`)
+          .join("\n")
+      : compact
+        ? quote(details.map(([label, value]) => `**${label}** ${text(value)}`))
+        : [
+            "| 字段 | 内容 |",
+            "| --- | --- |",
+            ...details.map(
+              ([label, value]) => `| **${label}** | ${cell(value)} |`,
+            ),
+          ].join("\n");
   section(
     preset === "papernote" ? "📚 引用与来源" : "📚 文献详情",
     "#e2e8f0",
     "#334155",
-    [
-      quote([
-        data.itemType ? `**类型** ${text(data.itemType)}` : "",
-        data.DOI ? `**DOI** ${text(data.DOI)}` : "",
-        data.url ? `**链接** ${text(data.url)}` : "",
-        data.citeKey ? `**引用键** ${text(data.citeKey)}` : "",
-        `**Zotero** ${text(data.key)}`,
-      ]),
-    ],
+    [bibliography],
+    "details",
   );
+  const attachmentBlocks: string[] = [];
   for (const attachment of compact ? [] : data.attachments) {
     const label = text(attachment.title) || text(attachment.key);
     const route =
@@ -203,7 +395,25 @@ export function renderCraftLayout(
       attachment.isPDF && path && /^[A-Z0-9]{8}$/i.test(attachment.key)
         ? `zotero://open-pdf/${path}/items/${attachment.key}`
         : "";
-    if (label) blocks.push(`- 📎 ${url ? `[${label}](${url})` : label}`);
+    if (label)
+      attachmentBlocks.push(`- 📎 ${url ? `[${label}](${url})` : label}`);
   }
+  if (template) {
+    if (attachmentBlocks.length)
+      section(
+        "附件入口",
+        "#e2e8f0",
+        "#334155",
+        attachmentBlocks,
+        "attachments",
+      );
+    const output = template.modules
+      .filter((m) => m.enabled)
+      .flatMap((m) => modules.get(m.id) ?? [])
+      .filter(Boolean);
+    if (output[0] === "***" || output[0] === "******") output.shift();
+    return output.join("\n\n");
+  }
+  blocks.push(...attachmentBlocks);
   return blocks.join("\n\n");
 }

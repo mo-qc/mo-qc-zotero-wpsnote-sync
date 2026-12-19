@@ -148,6 +148,20 @@ if (process.argv.includes("--ui")) {
   )) {
     const key = tag.match(/data-zws-pref="([^"]+)"/)[1];
     const helpId = tag.match(/aria-describedby="([a-z0-9-]+)"/)?.[1];
+    if (/^<menulist\s/.test(tag) && tag.includes('native="true"')) {
+      const help =
+        helpId &&
+        preferences.match(
+          new RegExp(`<html:small\\b[^>]*\\bid="${helpId}"[^>]*>`),
+        )?.[0];
+      if (!help || !/\bdata-l10n-id="[^"]+"/.test(help)) {
+        errors.push(`missing accessible settings help: ${key}`);
+      }
+      if (/\bdata-l10n-(?:id|attrs)=/.test(tag)) {
+        errors.push(`localization may overwrite the native menu label: ${key}`);
+      }
+      continue;
+    }
     const tooltip = tag.startsWith("<checkbox") ? "tooltiptext" : "title";
     if (
       !helpId ||

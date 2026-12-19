@@ -59,6 +59,7 @@ describe("reading settings binding", function () {
         { length: 3 },
         () => new Control(),
       );
+      const layout = Object.assign(new Control(), { checked: true });
       const resetLayout = new Control();
       const resetNotifications = new Control();
       Object.assign(quiet, { checked: false });
@@ -76,6 +77,7 @@ describe("reading settings binding", function () {
           ["pkoDraftMode", mode],
           ["pkoSectionDefault", sections],
           ["craftSubpageThreshold", threshold],
+          ["wpsLayoutEnabled", layout],
           ["reauthorPollSeconds", poll],
           ["quietMode", quiet],
         ].map(([key, control]) => [`[data-zws-pref="${key}"]`, control]),
@@ -166,6 +168,129 @@ describe("reading settings binding", function () {
       discard.fire("click");
       expect(visibleMarkers()).to.deep.equal([false, false, false]);
       expect(writes).to.have.length(2);
+
+      threshold.value = "350";
+      threshold.fire("input");
+      expect(visibleMarkers()).to.deep.equal([true, false, false]);
+      discard.fire("click");
+      layout.checked = false;
+      layout.fire("command");
+      expect(visibleMarkers()).to.deep.equal([true, false, false]);
+      threshold.value = "350";
+      threshold.fire("input");
+      expect(writes).to.have.length(2);
+      apply.fire("click");
+      expect(stored.get("craftSubpageThreshold")).to.equal(350);
+      expect(stored.get("wpsLayoutEnabled")).to.equal(false);
+      expect(writes).to.have.length(4);
+      resetLayout.fire("click");
+      expect([threshold.value, layout.checked]).to.deep.equal(["200", true]);
+      expect(visibleMarkers()).to.deep.equal([true, false, false]);
+      expect(stored.get("craftSubpageThreshold")).to.equal(350);
+      expect(stored.get("wpsLayoutEnabled")).to.equal(false);
+      expect(writes).to.have.length(4);
+      discard.fire("click");
+      expect([threshold.value, layout.checked]).to.deep.equal(["350", false]);
+      expect(visibleMarkers()).to.deep.equal([false, false, false]);
+      resetLayout.fire("click");
+      apply.fire("click");
+      expect(writes.slice(4)).to.deep.equal([
+        ["craftSubpageThreshold", 200],
+        ["wpsLayoutEnabled", true],
+      ]);
+      expect(visibleMarkers()).to.deep.equal([false, false, false]);
+    } finally {
+      Object.assign(globals, previous);
+    }
+  });
+
+  it("stages menu commands for Discard/Apply and preserves a missing threshold on reset", function () {
+    const globals = globalThis as any;
+    const previous = { Zotero: globals.Zotero, addon: globals.addon };
+    const stored = new Map<string, unknown>([
+      ["pkoDraftMode", "direct"],
+      ["pkoSectionDefault", "all"],
+      ["craftSubpageThreshold", 775],
+      ["wpsLayoutEnabled", false],
+    ]);
+    const writes: [string, unknown][] = [];
+    const name = (key: string) => key.split(".").pop()!;
+    globals.Zotero = {
+      Prefs: {
+        get: (key: string) => stored.get(name(key)),
+        set: (key: string, value: unknown) => {
+          writes.push([name(key), value]);
+          stored.set(name(key), value);
+        },
+      },
+    };
+    globals.addon = { data: {} };
+    try {
+      const [apply, discard, mode, sections, resetLayout, marker] = Array.from(
+        { length: 6 },
+        () => new Control(),
+      );
+      const layout = Object.assign(new Control(), { checked: false });
+      const ids = new Map([
+        ["zws-pref-apply", apply],
+        ["zws-pref-discard", discard],
+        ["zws-reset-sync-layout", resetLayout],
+      ]);
+      const selectors = new Map([
+        ['[data-zws-pref="pkoDraftMode"]', mode],
+        ['[data-zws-pref="pkoSectionDefault"]', sections],
+        ['[data-zws-pref="wpsLayoutEnabled"]', layout],
+        ['[data-zws-dirty="content"]', marker],
+      ]);
+      const doc = {
+        getElementById: (id: string) => ids.get(id),
+        querySelector: (selector: string) => selectors.get(selector),
+        querySelectorAll: () => [marker],
+        defaultView: null,
+      } as unknown as Document;
+      bindReadingSettings(doc);
+      expect([mode.value, sections.value]).to.deep.equal(["direct", "all"]);
+      mode.value = "skeleton";
+      mode.fire("command");
+      sections.value = "evidence-only";
+      sections.fire("command");
+      expect(writes).to.deep.equal([]);
+      expect([
+        stored.get("pkoDraftMode"),
+        stored.get("pkoSectionDefault"),
+      ]).to.deep.equal(["direct", "all"]);
+      expect(apply.disabled).to.equal(false);
+      expect(marker.attributes.has("hidden")).to.equal(false);
+      discard.fire("click");
+      expect([mode.value, sections.value]).to.deep.equal(["direct", "all"]);
+      expect(writes).to.deep.equal([]);
+      expect(apply.disabled).to.equal(true);
+      expect(marker.attributes.has("hidden")).to.equal(true);
+
+      mode.value = "enhanced";
+      mode.fire("command");
+      sections.value = "evidence-only";
+      sections.fire("command");
+      expect(writes).to.deep.equal([]);
+      apply.fire("click");
+      expect(writes).to.deep.equal([
+        ["pkoDraftMode", "enhanced"],
+        ["pkoSectionDefault", "evidence-only"],
+      ]);
+      expect([
+        stored.get("pkoDraftMode"),
+        stored.get("pkoSectionDefault"),
+      ]).to.deep.equal(["enhanced", "evidence-only"]);
+      expect(apply.disabled).to.equal(true);
+      expect(marker.attributes.has("hidden")).to.equal(true);
+
+      resetLayout.fire("click");
+      expect(layout.checked).to.equal(true);
+      expect(writes).to.have.length(2);
+      expect(stored.get("craftSubpageThreshold")).to.equal(775);
+      apply.fire("click");
+      expect(writes.slice(2)).to.deep.equal([["wpsLayoutEnabled", true]]);
+      expect(stored.get("craftSubpageThreshold")).to.equal(775);
     } finally {
       Object.assign(globals, previous);
     }

@@ -6,7 +6,6 @@ const defaults = {
   pkoDraftMode: "enhanced",
   pkoSectionDefault: "all",
   showChangeSummary: true,
-  craftLayoutEnabled: true,
   craftSubpageThreshold: 200,
   wpsLayoutEnabled: true,
   reauthorPollSeconds: 120,
@@ -21,8 +20,8 @@ const groups = {
     keys: ["pkoDraftMode", "pkoSectionDefault", "showChangeSummary"],
   },
   "sync-layout": {
-    tab: "sync",
-    keys: ["craftLayoutEnabled", "craftSubpageThreshold", "wpsLayoutEnabled"],
+    tab: "content",
+    keys: ["craftSubpageThreshold", "wpsLayoutEnabled"],
   },
   "sync-review": {
     tab: "sync",
@@ -53,7 +52,7 @@ export function bindReadingSettings(doc: Document) {
   const preview = doc.getElementById("zws-pref-draft-preview");
   const dirty = new Map<Key, string | number | boolean>();
   const invalid = new Set<Key>();
-  const controls = new Map<Key, HTMLInputElement | HTMLSelectElement>();
+  const controls = new Map<Key, HTMLInputElement | XUL.MenuList>();
   const win = doc.defaultView;
   const body = doc.getElementById("zws-pref-preview-body");
   const refresh = () => {
@@ -98,13 +97,7 @@ export function bindReadingSettings(doc: Document) {
                   ? "pref-pko-section-default-evidence-only"
                   : "pref-pko-section-default-all",
               ),
-              layout:
-                [
-                  value("craftLayoutEnabled") ? "Craft" : "",
-                  value("wpsLayoutEnabled") ? "WPS" : "",
-                ]
-                  .filter(Boolean)
-                  .join(" / ") || "—",
+              layout: value("wpsLayoutEnabled") ? "WPS" : "—",
             },
           });
   };
@@ -117,7 +110,7 @@ export function bindReadingSettings(doc: Document) {
     el.removeAttribute("aria-invalid");
   };
   for (const key of Object.keys(defaults) as Key[]) {
-    const el = doc.querySelector<HTMLInputElement | HTMLSelectElement>(
+    const el = doc.querySelector<HTMLInputElement | XUL.MenuList>(
       `[data-zws-pref="${key}"]`,
     );
     if (!el) continue;

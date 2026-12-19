@@ -27,31 +27,35 @@ function makeClient(opts: {
 }) {
   let fetchCount = 0;
   let deleteCount = 0;
+  let blocks = [...opts.snapshots[0]];
   const deleteCalls: string[][] = [];
   const client = {
     initial: opts.snapshots[0],
     fetchBlocks: async (_docId: string, _o?: any) => {
-      const snap =
-        opts.snapshots[Math.min(fetchCount, opts.snapshots.length - 1)];
       fetchCount += 1;
       return {
         content: [
-          ...snap.map((b) => ({ id: b.id })),
+          ...blocks.map((b) => ({ id: b.id })),
           ...(opts.initialize
             ? []
             : [{ id: "marker", markdown: "以下为我的笔记" }]),
         ],
       };
     },
-    insertBlocks: async (_docId: string, _md: string) => ({
-      items: [{ id: "inserted" }],
-    }),
+    fetchCompleteBlocks: async (docId: string) => client.fetchBlocks(docId),
+    insertBlocks: async () => {
+      const block = { id: "new1" };
+      blocks.push(block);
+      return { items: [block] };
+    },
     deleteBlocks: async (ids: string[]) => {
       deleteCalls.push(ids);
       deleteCount += 1;
       if (deleteCount <= (opts.deleteFailTimes ?? 0)) {
+        blocks = opts.snapshots[1] || blocks;
         throw new Error("network down");
       }
+      blocks = blocks.filter((block) => !ids.includes(block.id));
       return { ok: true };
     },
     getFetchCount: () => fetchCount,
@@ -118,13 +122,13 @@ describe("craftSync replaceDocumentContent / DELETE_LEFTOVER", function () {
     );
     // 只尝试删了一轮，复核后无滞留不再重删
     expect(client.getDeleteCalls().length).to.equal(1);
-    expect(client.getFetchCount()).to.equal(2);
+    expect(client.getFetchCount()).to.equal(5);
   });
 
   it("删除失败且复核有滞留：同轮重删成功，不抛错", async function () {
     const client = makeClient({
       // 复核时旧块仍在（+ 新块插入），交集 = old1
-      snapshots: [[{ id: "old1" }], [{ id: "new1" }, { id: "old1" }]],
+      snapshots: [[{ id: "old1" }], [{ id: "old1" }, { id: "new1" }]],
       deleteFailTimes: 1,
     });
     await replaceDocumentContent(
@@ -141,7 +145,7 @@ describe("craftSync replaceDocumentContent / DELETE_LEFTOVER", function () {
 
   it("重删仍失败：抛 DELETE_LEFTOVER，本轮判失败", async function () {
     const client = makeClient({
-      snapshots: [[{ id: "old1" }], [{ id: "new1" }, { id: "old1" }]],
+      snapshots: [[{ id: "old1" }], [{ id: "old1" }, { id: "new1" }]],
       deleteFailTimes: 2, // 首删 + 重删都失败
     });
     try {

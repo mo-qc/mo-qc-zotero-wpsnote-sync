@@ -519,8 +519,19 @@ export function renderItemTemplate(
       })),
     })),
   );
+  const wpsAnnotationPalette = new Map([
+    ["#ffd400", ["#FAF1E6", "#FEC794", "#FBF5B3"]],
+    ["#f19837", ["#FAF1E6", "#FEC794", "#F8D7B7"]],
+    ["#ff6666", ["#FAE6E6", "#F2A7A7", "#F7C7D3"]],
+    ["#e56eee", ["#FAE6E6", "#F2A7A7", "#F7C7D3"]],
+    ["#5fb236", ["#E6FAEB", "#AFE3BB", "#DFF0C4"]],
+    ["#2ea8e5", ["#E6EEFA", "#98C1FF", "#D9EEFB"]],
+    ["#a28ae5", ["#F5EBFA", "#E5B5FD", "#E6D6F0"]],
+  ]);
   defineLazy(enriched, "annotationGroupsByColor", () =>
     groupAnnotationsByColor(item.annotations).map((g) => ({
+      wpsGroupColor:
+        wpsAnnotationPalette.get(g.color.toLowerCase())?.[2] ?? "#E6E6E6",
       color: g.color,
       colorName: g.colorName,
       count: g.items.length,
@@ -530,10 +541,19 @@ export function renderItemTemplate(
         // 相邻批注交替色：批注正文色底 + 无批注卡元信息条同色轮换，
         // Craft callout 不可调色，用行内 highlight 色块切分长串
         const altColor = seq % 2 === 1 ? "mint" : "yellow";
+        const [wpsCardBackground, wpsCardBorder, wpsCardHighlight] =
+          wpsAnnotationPalette.get(a.color?.toLowerCase() || "") ?? [
+            "#EBEBEB",
+            "#C5C5C5",
+            "#E6E6E6",
+          ];
         return {
           ...ea,
           seq,
           altColor,
+          wpsCardBackground,
+          wpsCardBorder,
+          wpsCardHighlight,
           bgAlpha: seq % 2 === 1 ? "1F" : "33",
           commentBeforeTableXml: ea.commentBeforeTableXml
             ? // 段内已有 fontHighlightColor 时跳过包色底（highlight 不能嵌套，
@@ -573,11 +593,14 @@ export function renderItemTemplate(
 const DEFAULT_TITLE_TEMPLATE = "[Zotero] {{title}}";
 
 // —— 阅读预设共享片段（EN）——
-const META_HEAD_EN = `<h1><span fontColor="#1E3A5F">{{title}}</span></h1>
-<blockquote>{{#if authors}}<span fontColor="#2563EB"><strong>Authors</strong></span> {{authors}}
-{{/if}}{{#if publicationTitle}}<span fontColor="#2563EB"><strong>Journal</strong></span> {{publicationTitle}}{{#if yearOrDate}} · {{yearOrDate}}{{/if}}
-{{/if}}{{#if yearOrDate}}{{#unless publicationTitle}}<span fontColor="#2563EB"><strong>Date</strong></span> {{yearOrDate}}
-{{/unless}}{{/if}}<span fontColor="#64748B">📝 {{annotationCount}} annotations · 📄 {{noteCount}} notes</span></blockquote>
+const META_HEAD_EN = `<h1><span fontColor="#0E52D4">{{title}}</span></h1>
+<columns><column columnBackgroundColor="#EBF2FF"><p><strong>Publication</strong></p>
+{{#if authors}}<p><strong>Authors</strong> {{authors}}</p>{{/if}}
+{{#if publicationTitle}}<p><strong>Journal</strong> {{publicationTitle}}</p>{{/if}}
+{{#if yearOrDate}}<p><strong>Date</strong> {{yearOrDate}}</p>{{/if}}
+</column><column columnBackgroundColor="#F2F2F2"><p><strong>Reading materials</strong></p>
+<p>{{annotationCount}} annotations · {{noteCount}} notes</p>
+</column></columns>
 {{#if hasTags}}<p>{{{tagsXmlDoc}}}</p>{{/if}}`;
 
 const NOTES_EN = `{{#if hasNotes}}
@@ -592,14 +615,14 @@ const NOTES_EN = `{{#if hasNotes}}
 const ANNOTATIONS_EN = `{{#if hasAnnotations}}
 <h2><span fontHighlightColor="#EDE9FE">💡 Annotations · {{annotationCount}}</span></h2>
 {{#each annotationGroupsByColor}}
-{{#if colorName}}<h3><span fontHighlightColor="{{color}}">{{colorName}} · {{count}}</span></h3>{{/if}}
+{{#if colorName}}<h3><span fontHighlightColor="{{wpsGroupColor}}">{{colorName}} · {{count}}</span></h3>{{/if}}
 {{#each items}}
-<highlightBlock emoji="{{#if comment}}💡{{else}}📝{{/if}}" highlightBlockBackgroundColor="{{color}}{{bgAlpha}}" highlightBlockBorderColor="{{color}}">
+<highlightBlock emoji="{{#if comment}}💡{{else}}📝{{/if}}" highlightBlockBackgroundColor="{{wpsCardBackground}}" highlightBlockBorderColor="{{wpsCardBorder}}">
 {{#if comment}}{{{commentBeforeTableXml}}}{{{commentAfterTableXml}}}
-<p><span fontHighlightColor="#F0F0F0">📎 Source · {{typeLabel}}{{#if pageIndex}} · P.{{pageIndex}}{{/if}}</span>{{#if hasText}} <em>{{textMd}}</em>{{/if}}</p>
+<p><span fontHighlightColor="#E6E6E6">📎 Source · {{typeLabel}}{{#if pageIndex}} · P.{{pageIndex}}{{/if}}</span>{{#if hasText}} <em>{{textMd}}</em>{{/if}}</p>
 {{else}}
 {{#if hasText}}{{{textParagraph}}}{{/if}}
-<p><span fontHighlightColor="{{altColor}}">📎 {{typeLabel}}{{#if pageIndex}} · P.{{pageIndex}}{{/if}}</span></p>
+<p><span fontHighlightColor="{{wpsCardHighlight}}">📎 {{typeLabel}}{{#if pageIndex}} · P.{{pageIndex}}{{/if}}</span></p>
 {{/if}}
 {{#if tags}}<p>{{{tagsXml}}}</p>{{/if}}
 </highlightBlock>
@@ -610,7 +633,7 @@ const ANNOTATIONS_EN = `{{#if hasAnnotations}}
 
 const ABSTRACT_EN = `{{#if hasAbstract}}
 <h2><span fontHighlightColor="#D6F5F0">📋 Abstract</span></h2>
-<highlightBlock emoji="📋" highlightBlockBackgroundColor="#EAF7F5" highlightBlockBorderColor="#5EC5C5">
+<highlightBlock emoji="📋" highlightBlockBackgroundColor="#E6EEFA" highlightBlockBorderColor="#98C1FF">
 {{{abstractParagraph}}}
 </highlightBlock>
 {{/if}}`;
@@ -650,11 +673,14 @@ ${ATTACHMENTS_EN}
 ${BIB_EN}`;
 
 // —— 阅读预设共享片段（ZH）——
-const META_HEAD_ZH = `<h1><span fontColor="#1E3A5F">{{title}}</span></h1>
-<blockquote>{{#if authors}}<span fontColor="#2563EB"><strong>作者</strong></span> {{authors}}
-{{/if}}{{#if publicationTitle}}<span fontColor="#2563EB"><strong>期刊</strong></span> {{publicationTitle}}{{#if yearOrDate}} · {{yearOrDate}}{{/if}}
-{{/if}}{{#if yearOrDate}}{{#unless publicationTitle}}<span fontColor="#2563EB"><strong>发表时间</strong></span> {{yearOrDate}}
-{{/unless}}{{/if}}<span fontColor="#64748B">📝 {{annotationCount}} 条标注 · 📄 {{noteCount}} 篇笔记</span></blockquote>
+const META_HEAD_ZH = `<h1><span fontColor="#0E52D4">{{title}}</span></h1>
+<columns><column columnBackgroundColor="#EBF2FF"><p><strong>出版信息</strong></p>
+{{#if authors}}<p><strong>作者</strong> {{authors}}</p>{{/if}}
+{{#if publicationTitle}}<p><strong>期刊</strong> {{publicationTitle}}</p>{{/if}}
+{{#if yearOrDate}}<p><strong>发表时间</strong> {{yearOrDate}}</p>{{/if}}
+</column><column columnBackgroundColor="#F2F2F2"><p><strong>研读材料</strong></p>
+<p>{{annotationCount}} 条标注 · {{noteCount}} 篇笔记</p>
+</column></columns>
 {{#if hasTags}}<p>{{{tagsXmlDoc}}}</p>{{/if}}`;
 
 const NOTES_ZH = `{{#if hasNotes}}
@@ -669,14 +695,14 @@ const NOTES_ZH = `{{#if hasNotes}}
 const ANNOTATIONS_ZH = `{{#if hasAnnotations}}
 <h2><span fontHighlightColor="#EDE9FE">💡 文献批注 · {{annotationCount}} 条</span></h2>
 {{#each annotationGroupsByColor}}
-{{#if colorName}}<h3><span fontHighlightColor="{{color}}">{{colorName}} · {{count}} 条</span></h3>{{/if}}
+{{#if colorName}}<h3><span fontHighlightColor="{{wpsGroupColor}}">{{colorName}} · {{count}} 条</span></h3>{{/if}}
 {{#each items}}
-<highlightBlock emoji="{{#if comment}}💡{{else}}📝{{/if}}" highlightBlockBackgroundColor="{{color}}{{bgAlpha}}" highlightBlockBorderColor="{{color}}">
+<highlightBlock emoji="{{#if comment}}💡{{else}}📝{{/if}}" highlightBlockBackgroundColor="{{wpsCardBackground}}" highlightBlockBorderColor="{{wpsCardBorder}}">
 {{#if comment}}{{{commentBeforeTableXml}}}{{{commentAfterTableXml}}}
-<p><span fontHighlightColor="#F0F0F0">📎 原文 · {{typeLabel}}{{#if pageIndex}} · P.{{pageIndex}}{{/if}}</span>{{#if hasText}} <em>{{textMd}}</em>{{/if}}</p>
+<p><span fontHighlightColor="#E6E6E6">📎 原文 · {{typeLabel}}{{#if pageIndex}} · P.{{pageIndex}}{{/if}}</span>{{#if hasText}} <em>{{textMd}}</em>{{/if}}</p>
 {{else}}
 {{#if hasText}}{{{textParagraph}}}{{/if}}
-<p><span fontHighlightColor="{{altColor}}">📎 {{typeLabel}}{{#if pageIndex}} · P.{{pageIndex}}{{/if}}</span></p>
+<p><span fontHighlightColor="{{wpsCardHighlight}}">📎 {{typeLabel}}{{#if pageIndex}} · P.{{pageIndex}}{{/if}}</span></p>
 {{/if}}
 {{#if tags}}<p>{{{tagsXml}}}</p>{{/if}}
 </highlightBlock>
@@ -687,7 +713,7 @@ const ANNOTATIONS_ZH = `{{#if hasAnnotations}}
 
 const ABSTRACT_ZH = `{{#if hasAbstract}}
 <h2><span fontHighlightColor="#D6F5F0">📋 摘要</span></h2>
-<highlightBlock emoji="📋" highlightBlockBackgroundColor="#EAF7F5" highlightBlockBorderColor="#5EC5C5">
+<highlightBlock emoji="📋" highlightBlockBackgroundColor="#E6EEFA" highlightBlockBorderColor="#98C1FF">
 {{{abstractParagraph}}}
 </highlightBlock>
 {{/if}}`;
@@ -802,7 +828,7 @@ export const TEMPLATE_PRESETS: TemplatePreset[] = [
 {{#each annotationGroupsByColor}}
 {{#if colorName}}<h3>{{colorName}}</h3>{{/if}}
 {{#each items}}
-<highlightBlock emoji="📝" highlightBlockBackgroundColor="{{color}}26" highlightBlockBorderColor="{{color}}">
+<highlightBlock emoji="📝" highlightBlockBackgroundColor="{{wpsCardBackground}}" highlightBlockBorderColor="{{wpsCardBorder}}">
 <p><strong>[{{typeLabel}}]</strong></p>
 {{{textParagraph}}}
 {{#if comment}}<p><strong>我的批注</strong></p>{{{commentBeforeTableXml}}}{{{commentAfterTableXml}}}{{/if}}
@@ -903,6 +929,18 @@ export function identifyBuiltInBody(body: string): string | undefined {
     )
   )
     return "full";
+  if (
+    [QUICK_BODY_TEMPLATE_EN, QUICK_BODY_TEMPLATE_ZH].some(
+      (template) => template.trim() === normalized,
+    )
+  )
+    return "quick";
+  if (
+    [ARCHIVE_BODY_TEMPLATE_EN, ARCHIVE_BODY_TEMPLATE_ZH].some(
+      (template) => template.trim() === normalized,
+    )
+  )
+    return "archive";
   return TEMPLATE_PRESETS.find(
     (preset) => preset.bodyTemplate.trim() === normalized,
   )?.id;

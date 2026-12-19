@@ -1,5 +1,10 @@
 import { getCraftClient } from "../craftClient";
-import { setCraftTarget, getCraftMappedEntry } from "../syncMapping";
+import {
+  setCraftTarget,
+  getCraftMappedEntry,
+  mappingKeyFor,
+} from "../syncMapping";
+import { discardPendingCraftWrite } from "../craftSync";
 import { getCraftConfig } from "../../utils/prefs";
 import { getString } from "../../utils/locale";
 import { showOperationStatus } from "./operationNotice";
@@ -79,10 +84,15 @@ export async function openCraftTargetDialog(item: Zotero.Item): Promise<void> {
   const action = dialog.dialogData._lastButtonId;
   if (action === "cancel" || !action) return;
   if (action === "clear") {
-    setCraftTarget(`${item.libraryID}:${item.key}`, undefined);
-    showOperationStatus(Zotero.getMainWindow(), "done", [
-      getString("menu-action-craft-target-cleared"),
-    ]);
+    try {
+      discardPendingCraftWrite(mappingKeyFor(item));
+      setCraftTarget(mappingKeyFor(item), undefined);
+      showOperationStatus(Zotero.getMainWindow(), "done", [
+        getString("menu-action-craft-target-cleared"),
+      ]);
+    } catch (error) {
+      showOperationStatus(Zotero.getMainWindow(), "failed", [String(error)]);
+    }
     return;
   }
   if (action !== "verify") return;
@@ -148,7 +158,8 @@ export async function openCraftTargetDialog(item: Zotero.Item): Promise<void> {
     );
     if (verified.length !== 1 || verified[0].title !== doc.title)
       throw new Error(getString("menu-action-craft-target-changed"));
-    setCraftTarget(`${item.libraryID}:${item.key}`, doc.id);
+    discardPendingCraftWrite(mappingKeyFor(item));
+    setCraftTarget(mappingKeyFor(item), doc.id);
     showOperationStatus(Zotero.getMainWindow(), "done", [
       getString("menu-action-craft-target-bound", {
         args: { target: `${doc.title || doc.id} · ${doc.id}` },

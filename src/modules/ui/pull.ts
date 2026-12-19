@@ -19,6 +19,7 @@ import {
 import { beginOperation, endOperation, getClient } from "../syncEngine";
 import { semanticXmlToZoteroHtml } from "../../utils/semanticRender";
 import { craftMarkdownToZoteroHtml } from "../../utils/craftMarkdown";
+import { computeContentHash } from "../../utils/contentHash";
 import {
   getCraftClient,
   extractLastModified,
@@ -316,41 +317,48 @@ export async function pullFromCraft(itemsArg?: Zotero.Item[]) {
       }
       try {
         // fetchMetadata 一并带回根块元数据，省掉一次单独的 metadata 请求
-        const root = await client.fetchBlocks(mapped.craftDocId, {
-          maxDepth: 50,
-          fetchMetadata: true,
-        });
+        const root = await client.fetchCompleteBlocks(mapped.craftDocId, true);
         const markdown = collectCraftBlockMarkdown(root);
         if (!markdown.trim()) throw new Error(getString("pull-empty-craft"));
         const html = craftMarkdownToZoteroHtml(markdown);
         if (!html.trim()) throw new Error(getString("pull-empty-craft-parse"));
+        const hasLayoutLoss = (blocks: CraftBlock[]): boolean =>
+          blocks.some(
+            (block) =>
+              ["page", "card", "table", "whiteboard"].includes(
+                block.type || "",
+              ) ||
+              /<callout\b|<highlight\b/i.test(block.markdown || "") ||
+              hasLayoutLoss(block.content || []),
+          );
+        const warning = hasLayoutLoss(root.content || [])
+          ? "部分 Craft 卡片、表格样式或富文本布局已转换为 Zotero 支持的格式。"
+          : "";
 
-        // 复用上次回流写入的子笔记（同 pullFromWps，防重复堆积）。
-        // craft-only 条目无 noteId，getMappedEntry 会返回 undefined 导致
-        // 永远读不到 pullNoteId、每次拉取都新建——必须用 Craft 守卫版本
-        let child: Zotero.Item | undefined;
-        const prevPullId = getCraftMappedEntry(mappingKeyFor(item))?.pullNoteId;
-        if (prevPullId) {
-          try {
-            const prev = await Zotero.Items.getAsync(Number(prevPullId));
-            if (
-              prev &&
-              !prev.deleted &&
-              prev.isNote() &&
-              prev.parentID === item.id
-            ) {
-              child = prev;
-            }
-          } catch (e) {
-            ztoolkit.log("Load previous pull note failed, will recreate", e);
-          }
+        const key = mappingKeyFor(item);
+        const previous = mapped.craftPullNoteId
+          ? await Zotero.Items.getAsync(Number(mapped.craftPullNoteId))
+          : undefined;
+        if (getCraftMappedEntry(key)?.craftDocId !== mapped.craftDocId) {
+          throw new Error("回拉期间 Craft 关联已变化。");
         }
-        if (!child) {
-          child = new Zotero.Item("note");
-          child.parentID = item.id;
-        }
-        await saveZoteroHtml(child, PULL_NOTE_MARK + html);
-        recordPullNoteId(mappingKeyFor(item), String(child.id));
+        const canReplace =
+          previous &&
+          !previous.deleted &&
+          previous.isNote() &&
+          previous.parentID === item.id &&
+          mapped.craftPullHash === computeContentHash(previous.getNote());
+        const child = canReplace ? previous : new Zotero.Item("note");
+        if (!canReplace) child.parentID = item.id;
+        await saveZoteroHtml(
+          child,
+          PULL_NOTE_MARK + (warning ? `<p>${warning}</p>` : "") + html,
+        );
+        recordPullNoteId(
+          key,
+          String(child.id),
+          computeContentHash(child.getNote()),
+        );
 
         // 刷新改动检测基准（Craft ISO 时间），避免下次轮询误报；
         // 元数据已随首次 fetchBlocks 返回，直接从 root 提取，不再二次请求

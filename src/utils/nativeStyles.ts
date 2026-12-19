@@ -58,7 +58,53 @@ export const ZOTERO_NATIVE_CSS = `
   width: 100%;
   max-width: 720px;
   margin: 0 auto;
-  padding: 4px 24px 32px;
+  padding: 4px 16px 32px;
+  container-type: inline-size;
+}
+.zws-prefs-root [aria-describedby="zws-pref-save-scope"] {
+  padding: 0 0 12px;
+  border-bottom: 1px solid var(--zws-border);
+}
+#zws-pref-save-scope {
+  display: block;
+  margin-top: 8px;
+}
+#zws-pref-draft-preview {
+  margin: 4px 0 0;
+  font-size: 12px;
+}
+.zws-prefs-root details.zws-card > summary {
+  cursor: pointer;
+  font-weight: 600;
+  padding-block: 4px;
+}
+.zws-prefs-root details.zws-card > summary:focus-visible {
+  outline: 1px solid Highlight;
+  outline-offset: 2px;
+}
+.zws-tab-panel > .zws-card + .zws-card {
+  border-top: 1px solid var(--zws-border);
+  padding-top: 16px;
+}
+@container (max-width: 420px) {
+  .zws-prefs-root .zws-form-row {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 4px;
+  }
+  .zws-prefs-root .zws-label {
+    min-width: 0;
+    max-width: none;
+  }
+  .zws-prefs-root .zws-form-row + .zws-help-text {
+    margin-left: 0;
+  }
+  .zws-prefs-root .zws-checkbox-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .zws-prefs-root .zws-tab {
+    padding-inline: 6px;
+  }
 }
 .zws-prefs-header {
   display: flex;

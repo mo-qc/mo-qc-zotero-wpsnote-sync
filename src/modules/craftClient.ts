@@ -15,6 +15,10 @@ export class CraftError extends Error {
   }
 }
 
+function isEdgeDenied(text: string): boolean {
+  return /\bcloudflare\b/i.test(text) && /\b1010\b/.test(text);
+}
+
 export interface CraftClientOptions {
   /** API link 基址，如 https://connect.craft.do/links/{linkId}/api/v1 */
   link: string;
@@ -31,6 +35,7 @@ export interface CraftBlock {
   textStyle?: string;
   markdown?: string;
   content?: CraftBlock[];
+  contentPreviewMd?: string;
   /** fetchMetadata=true 时根块携带的文档元数据（真实 API 放在 metadata 子对象） */
   metadata?: {
     lastModifiedAt?: string;
@@ -333,15 +338,15 @@ export class CraftClient {
 
     if (probe) {
       let payload: unknown;
-      if (res.ok || res.status === 403) {
-        try {
-          payload = await res.json();
-        } catch {
-          /* no usable JSON */
-        }
+      const text = res.ok || res.status === 403 ? await res.text() : "";
+      try {
+        payload = JSON.parse(text);
+      } catch {
+        /* no usable JSON */
       }
       return {
         status: res.status,
+        edgeDenied: res.status === 403 && isEdgeDenied(text),
         retryAfter: res.headers.get("Retry-After"),
         body: res.ok ? payload : undefined,
         policyDenied:
@@ -421,6 +426,17 @@ export class CraftClient {
       await this.sleep(waitMs);
     }
     if (!res.ok) {
+      if (res.status === 401 || res.status === 403) {
+        const edgeDenied =
+          res.status === 403 && isEdgeDenied(await res.text().catch(() => ""));
+        throw new CraftError(
+          edgeDenied
+            ? "Craft 接入层拒绝了请求（Cloudflare 1010）。"
+            : `Craft 拒绝访问（HTTP ${res.status}），请检查连接及授权范围。`,
+          res.status,
+          edgeDenied ? "CRAFT_EDGE_DENIED" : "CRAFT_ACCESS_DENIED",
+        );
+      }
       let detail = "";
       try {
         const text = await res.text();
@@ -475,6 +491,7 @@ export class CraftClient {
       retryAfter: string | null;
       body: unknown;
       policyDenied: boolean;
+      edgeDenied?: boolean;
     }>("GET", path, query, undefined, 0, true);
   }
 
@@ -570,6 +587,43 @@ export class CraftClient {
     });
   }
 
+  async fetchCompleteBlocks(
+    docId: string,
+    fetchMetadata = false,
+  ): Promise<CraftBlock> {
+    const incomplete = () =>
+      new CraftError(
+        "Craft 正文未完整读回，已停止同步。",
+        0,
+        "CRAFT_INCOMPLETE_READ",
+      );
+    const root = await this.fetchBlocks(docId, { maxDepth: -1, fetchMetadata });
+    if (root?.id !== docId) throw incomplete();
+    const visited = new Set<string>();
+    const expand = async (
+      block: CraftBlock,
+      isRoot = false,
+    ): Promise<CraftBlock> => {
+      if (!block?.id || visited.has(block.id)) throw incomplete();
+      visited.add(block.id);
+      if (
+        typeof block.contentPreviewMd === "string" &&
+        !Array.isArray(block.content)
+      ) {
+        const full = await this.fetchBlocks(block.id, { maxDepth: -1 });
+        if (full?.id !== block.id || !Array.isArray(full.content))
+          throw incomplete();
+        block = { ...block, ...full };
+      }
+      if (isRoot && !Array.isArray(block.content)) throw incomplete();
+      if (!Array.isArray(block.content)) return block;
+      const content: CraftBlock[] = [];
+      for (const child of block.content) content.push(await expand(child));
+      return { ...block, content };
+    };
+    return expand(root, true);
+  }
+
   async insertBlocks(
     pageId: string,
     markdown: string,
@@ -608,7 +662,9 @@ export class CraftClient {
   async updateBlocks(
     blocks: Array<{ id: string; markdown: string }>,
   ): Promise<{ items: CraftBlock[] }> {
-    return this.request("PUT", "/blocks", undefined, { blocks });
+    return this.request("PUT", "/blocks", undefined, {
+      blocks: blocks.map(({ id, markdown }) => ({ id, markdown })),
+    });
   }
 
   /** Separate from content updates; deliberately do not echo the read block. */
@@ -701,12 +757,6 @@ export class CraftClient {
       afterBlockCount: opts?.afterBlockCount,
       fetchBlocks: opts?.fetchBlocks ? "true" : undefined,
     });
-  }
-
-  /** 构造 web 编辑器链接（回链用） */
-  async webUrl(docId: string): Promise<string> {
-    const spaceId = await this.getSpaceId();
-    return `https://docs.craft.do/editor/d/${spaceId}/${docId}`;
   }
 }
 

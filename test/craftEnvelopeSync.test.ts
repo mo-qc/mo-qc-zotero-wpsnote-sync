@@ -12,6 +12,8 @@ import { prepareRemoteLayoutPayload } from "../src/modules/pko/layout/payload";
 import { PARTITION_PHRASE } from "../src/utils/partition";
 import { getAllMappings, removeMappedNote } from "../src/modules/syncMapping";
 import { installTestGlobals } from "./testGlobals";
+import { getPref, setPref } from "../src/utils/prefs";
+import { parseCraftTemplates } from "../src/utils/craftLayout";
 import type { layout } from "../src/modules/pko/layout";
 
 const link = "https://example.invalid/api/v1";
@@ -130,6 +132,44 @@ describe("craftSync approved readback envelope", function () {
     globals.restore();
   });
 
+  it("uses saved Craft templates in ordinary sync and preserves the user partition", async function () {
+    const config = parseCraftTemplates("");
+    config.enabled = true;
+    const template = config.templates[0];
+    template.accent = "forest";
+    template.modules.forEach((m) => {
+      m.enabled = m.id === "details";
+    });
+    template.modules.find((m) => m.id === "details")!.heading = "自定义信息";
+    setPref("craftTemplatesJson", JSON.stringify(config));
+    const content: { id: string; markdown: string }[] = [];
+    globalThis.fetch = async (url, init) => {
+      const u = new URL(String(url));
+      if (u.pathname.endsWith("/documents") && init?.method === "POST") {
+        return Response.json({ items: [{ id: "template-doc" }] });
+      }
+      if (u.pathname.endsWith("/blocks")) {
+        if (init?.method === "POST") {
+          const markdown = JSON.parse(String(init.body)).blocks[0].markdown;
+          const block = { id: `template-${content.length}`, markdown };
+          content.push(block);
+          return Response.json({ items: [block] });
+        }
+        return Response.json({ id: u.searchParams.get("id"), content });
+      }
+      return Response.json({ items: [] });
+    };
+    const result = await syncItemCraft(makeItem(), { include: NO_CONTENT });
+    expect(result.success, result.error).to.equal(true);
+    expect(content).to.have.length(2);
+    expect(content[0].markdown)
+      .to.include("自定义信息")
+      .and.include('color="#d6f5f0"');
+    expect(content[0].markdown).not.to.match(/^# <highlight/m);
+    expect(content[1].markdown).to.include(PARTITION_PHRASE);
+    expect(getAllMappings()["1:CRAFTENV1"].craftDocId).to.equal("template-doc");
+  });
+
   it("binds a reauthoring envelope from verified readback IDs after strict compare", async function () {
     const item = makeItem();
     const review = await prepareGrant(item);
@@ -149,7 +189,14 @@ describe("craftSync approved readback envelope", function () {
         if (method === "GET") return Response.json({ items: [] });
         posts.push(JSON.parse(String(init?.body)));
         return Response.json({
-          items: [{ id: "doc1", title: "Envelope Paper" }],
+          items: [
+            {
+              id: "doc1",
+              title: "Envelope Paper",
+              clickableLink:
+                "craftdocs://open?spaceId=space1&documentId=editor1",
+            },
+          ],
         });
       }
       if (u.pathname === "/api/v1/blocks") {
@@ -158,6 +205,7 @@ describe("craftSync approved readback envelope", function () {
           // 第 1 次：replaceDocumentContent 初始读取（空文档）
           // 第 2 次：写后验证回读（正文块 + 分区锚点）
           return Response.json({
+            id: u.searchParams.get("id"),
             content:
               fetchCalls === 1
                 ? []
@@ -166,10 +214,14 @@ describe("craftSync approved readback envelope", function () {
                       id: "b1",
                       markdown: "# Envelope Paper",
                     },
-                    {
-                      id: "m1",
-                      markdown: `✍️ ${PARTITION_PHRASE}（Zotero 同步不会覆盖此区域）`,
-                    },
+                    ...(insertCalls > 1
+                      ? [
+                          {
+                            id: "m1",
+                            markdown: `✍️ ${PARTITION_PHRASE}（Zotero 同步不会覆盖此区域）`,
+                          },
+                        ]
+                      : []),
                   ],
           });
         }
@@ -190,7 +242,11 @@ describe("craftSync approved readback envelope", function () {
     };
 
     const result = await syncItemCraft(item, { include: NO_CONTENT }, review);
-    expect(result.success).to.equal(true);
+    expect(result.success, result.error).to.equal(true);
+    expect(result.noteUrl).to.equal(
+      "craftdocs://open?spaceId=space1&documentId=editor1",
+    );
+    expect(item.getField("extra")).to.equal("");
     expect(insertCalls).to.equal(2);
     const envelope = result.craftEnvelope;
     expect(envelope).to.exist;
@@ -209,6 +265,68 @@ describe("craftSync approved readback envelope", function () {
     expect(entry?.craftEnvelope?.blockMap).to.deep.equal({
       "1:CRAFTENV1:title:craft": "b1",
     });
+  });
+
+  it("recovers an acknowledged document with a lost body response without reinserting", async function () {
+    const item = makeItem();
+    const review = await prepareGrant(item);
+    let creates = 0;
+    let inserts = 0;
+    const content: Array<{ id: string; markdown: string }> = [];
+    globalThis.fetch = async (url, init) => {
+      const u = new URL(String(url));
+      if (u.pathname.endsWith("/documents") && init?.method === "POST") {
+        creates++;
+        return Response.json({ items: [{ id: "doc1" }] });
+      }
+      if (u.pathname.endsWith("/blocks")) {
+        if (init?.method === "POST") {
+          const markdown = JSON.parse(String(init.body)).blocks[0].markdown;
+          const block = { id: `b${++inserts}`, markdown };
+          content.push(block);
+          if (inserts === 1) return new Response(null, { status: 502 });
+          return Response.json({ items: [block] });
+        }
+        return Response.json({ id: u.searchParams.get("id"), content });
+      }
+      return Response.json({ items: [] });
+    };
+    const first = await syncItemCraft(item, { include: NO_CONTENT }, review);
+    expect(first.success).to.equal(false);
+    expect(JSON.parse(getPref("craftPendingWrites"))["1:CRAFTENV1"]).to.include(
+      { phase: "body", docId: "doc1" },
+    );
+    const second = await syncItemCraft(
+      item,
+      { include: NO_CONTENT },
+      await prepareGrant(item),
+    );
+    expect(second.success, second.error).to.equal(true);
+    expect(creates).to.equal(1);
+    expect(inserts).to.equal(2);
+    expect(JSON.parse(getPref("craftPendingWrites"))).to.deep.equal({});
+  });
+
+  it("does not repeat document creation when the first response is lost", async function () {
+    let creates = 0;
+    globalThis.fetch = async (url, init) => {
+      if (
+        new URL(String(url)).pathname.endsWith("/documents") &&
+        init?.method === "POST"
+      ) {
+        creates++;
+        return new Response(null, { status: 502 });
+      }
+      return Response.json({ items: [] });
+    };
+    const item = makeItem();
+    expect(
+      (await syncItemCraft(item, { include: NO_CONTENT })).success,
+    ).to.equal(false);
+    const retry = await syncItemCraft(item, { include: NO_CONTENT });
+    expect(retry.errorCode).to.equal("CRAFT_PENDING_WRITE");
+    expect(creates).to.equal(1);
+    expect(getAllMappings()["1:CRAFTENV1"]?.craftDocId).to.equal(undefined);
   });
 
   it("revalidates a newly created destination after the create request before writing content", async function () {
@@ -292,7 +410,13 @@ describe("craftSync approved readback envelope", function () {
     expect(result.success).to.equal(false);
     expect(creates).to.equal(1);
     expect(blockWrites).to.equal(0);
-    expect(getAllMappings()["1:CRAFTENV1"]?.craftDocId).to.equal("new-doc");
+    expect(getAllMappings()["1:CRAFTENV1"]?.craftDocId).to.equal(undefined);
+    expect(JSON.parse(getPref("craftPendingWrites"))["1:CRAFTENV1"]).to.include(
+      {
+        docId: "new-doc",
+        phase: "empty",
+      },
+    );
     expect(getAllMappings()["1:CRAFTENV1"]?.lastSuccess).to.equal(false);
   });
 
@@ -309,25 +433,40 @@ describe("craftSync approved readback envelope", function () {
       if (u.pathname === "/api/v1/documents") {
         if (method === "GET") return Response.json({ items: [] });
         return Response.json({
-          items: [{ id: "doc1", title: "Envelope Paper" }],
+          items: [
+            {
+              id: "doc1",
+              title: "Envelope Paper",
+              clickableLink:
+                "craftdocs://open?spaceId=space1&documentId=editor1",
+            },
+          ],
         });
       }
       if (u.pathname === "/api/v1/blocks") {
         if (method === "GET") {
           fetchCalls += 1;
           return Response.json({
+            id: u.searchParams.get("id"),
             content:
               fetchCalls === 1
                 ? []
                 : [
                     {
                       id: "bX",
-                      markdown: "# Craft 端规范化后的不同正文",
+                      markdown:
+                        fetchCalls === 2
+                          ? "# Envelope Paper"
+                          : "# Craft 端规范化后的不同正文",
                     },
-                    {
-                      id: "m1",
-                      markdown: `✍️ ${PARTITION_PHRASE}（Zotero 同步不会覆盖此区域）`,
-                    },
+                    ...(fetchCalls > 2
+                      ? [
+                          {
+                            id: "m1",
+                            markdown: `✍️ ${PARTITION_PHRASE}（Zotero 同步不会覆盖此区域）`,
+                          },
+                        ]
+                      : []),
                   ],
           });
         }

@@ -91,7 +91,9 @@ function inlineWalk(node: Node | null, keepNL = false): string {
     case "img": {
       const src = el.getAttribute("src") || "";
       const alt = el.getAttribute("alt") || "图片";
-      return /^https?:\/\//i.test(src) ? `![${alt}](${src})` : `🖼 ${alt}`;
+      return /^https?:\/\//i.test(src)
+        ? `![${escapeMdText(alt)}](${src})`
+        : `🖼 ${escapeMdText(alt)}（图片未同步，请查看来源）`;
     }
     case "latex": {
       const f = el.getAttribute("formula") || kids();
@@ -256,9 +258,10 @@ function blockWalk(node: Node | null, out: string[], nested = false): void {
     case "h4":
     case "h5":
     case "h6": {
-      const level = nested
-        ? Math.min(4, Math.max(3, Number(tag[1])))
-        : Number(tag[1]);
+      const level = Math.min(
+        4,
+        nested ? Math.max(3, Number(tag[1])) : Number(tag[1]),
+      );
       // h2 及以下章节前加轻分隔线（对齐 Craft 原生文档的分区节奏），文档开头不加
       if (!nested && level >= 2 && out.some((s) => s.trim().length > 0)) {
         out.push("***\n\n");

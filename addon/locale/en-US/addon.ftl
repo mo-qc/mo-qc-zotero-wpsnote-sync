@@ -109,13 +109,13 @@ pull-failed = Failed: { $title }
 # —— Settings page runtime feedback ——
 pref-test-verify = Validate config
 pref-test-json-invalid = Cannot parse JSON: make sure it contains mcpServers with url/headers.
-pref-test-json-empty = No usable config: paste JSON or fill in the key above.
+pref-test-json-empty = No usable config: paste the full MCP JSON configuration above.
 pref-test-testing = Testing…
 pref-test-connecting = Connecting to { $endpoint } …
 pref-test-local = Local
 pref-test-cloud = Cloud
 pref-test-failed = Connection failed: { $error }
-pref-test-no-key = No key configured — fill in the API key / Authorization above.
+pref-test-no-key = No connection configured — paste the full MCP JSON configuration above.
 pref-test-craft-missing = Fill in the API link and token first.
 pref-test-craft-connecting = Connecting to Craft…
 pref-test-craft-ok = Connected
@@ -140,8 +140,8 @@ poll-btn-pull = Pull all
 poll-btn-later = Later
 pref-test-ok = Connected: { $kind } MCP ({ $endpoint })
 pref-test-craft-connected = Connected: { $space }
-pref-mcp-status-simple = Using simple config: { $kind } MCP ({ $endpoint }), key is set.
-pref-mcp-status-json = Valid JSON config (takes precedence over simple config): detected { $kind } MCP ({ $endpoint }).
+pref-mcp-status-simple = Using the previously saved legacy connection: { $kind } MCP ({ $endpoint }). Paste a new JSON config to change the connection.
+pref-mcp-status-json = Valid JSON config: detected { $kind } MCP ({ $endpoint }).
 
 # —— Engine error messages (results and archive) ——
 err-auth-local = Local MCP token

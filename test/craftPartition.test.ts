@@ -41,6 +41,9 @@ function makeClient(blocks: MockBlock[]) {
   };
   const client = {
     calls,
+    async fetchCompleteBlocks(docId: string) {
+      return this.fetchBlocks(docId);
+    },
     async fetchBlocks(_docId: string, _opts?: unknown) {
       calls.fetches++;
       return { content: blocks.map((b) => ({ ...b })) } as any;
@@ -51,7 +54,12 @@ function makeClient(blocks: MockBlock[]) {
       position?: { position: string; pageId?: string; siblingId?: string },
     ) {
       calls.inserts.push({ pageId, markdown, position });
-      return { items: [{ id: `new-${calls.inserts.length}` }] } as any;
+      const block = { id: `new-${calls.inserts.length}`, markdown };
+      const index = position?.siblingId
+        ? blocks.findIndex((candidate) => candidate.id === position.siblingId)
+        : blocks.length;
+      blocks.splice(index, 0, block);
+      return { items: [block] };
     },
     async deleteBlocks(ids: string[]) {
       calls.deletes.push(ids);
@@ -115,7 +123,11 @@ describe("craft partition (P0)", function () {
 
       // 只删了 marker 之前的块，用户笔记区与 marker 保留
       expect(client.calls.deletes).to.deep.equal([["old-a", "old-b"]]);
-      expect(blocks.map((b) => b.id)).to.deep.equal([MARKER_ID, "user-note"]);
+      expect(blocks.map((b) => b.id)).to.deep.equal([
+        "new-1",
+        MARKER_ID,
+        "user-note",
+      ]);
       // 新正文插在 marker 之前
       expect(client.calls.inserts).to.have.length(1);
       expect(client.calls.inserts[0].position).to.deep.equal({

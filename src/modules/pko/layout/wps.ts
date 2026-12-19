@@ -93,7 +93,7 @@ export function renderWpsLayout(
       if (role === "callout") {
         const value = /^<callout>([^<>]*)<\/callout>$/.exec(markdown);
         if (value)
-          return `<blockquote>${escapeXml(decodeLayoutText(value[1]))}</blockquote>`;
+          return `<highlightBlock highlightBlockBackgroundColor="#E6EEFA" highlightBlockBorderColor="#98C1FF"><p>${escapeXml(decodeLayoutText(value[1]))}</p></highlightBlock>`;
       }
       if (role === "evidence_item") {
         const match =

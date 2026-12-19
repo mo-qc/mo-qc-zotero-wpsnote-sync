@@ -19,15 +19,51 @@ function keys(source: string, pattern: RegExp) {
 }
 
 describe("UI contract gate", function () {
-  it("binds Craft and outgoing MCP credentials directly to input persistence", function () {
+  it("persists Craft credentials and WPS JSON directly on input", function () {
     const script = read("src/modules/preferenceScript.ts");
     expect(script).to.include(
       'craftTokenInput.addEventListener("input", saveCraftToken)',
     );
-    expect(script).to.include(
-      'mcpAuthInput?.addEventListener("input", saveMcpAuth)',
+    expect(script).to.match(
+      /mcpConfigInput\.addEventListener\("input", \(\) => \{\s*setPref\("mcpConfigJson", mcpConfigInput\.value\)/,
     );
+    expect(script).not.to.include("mcpAuthInput");
+    expect(script).not.to.include('setPref("mcpConfigJson", "")');
     expect(script).not.to.match(/craftSaveTimer|authSaveTimer/);
+  });
+
+  it("keeps one WPS JSON connection editor without duplicate credential controls", function () {
+    const markup = read("addon/content/preferences.xhtml");
+    const id = "zotero-prefpane-__addonRef__-mcpConfigJson";
+    expect(markup.match(new RegExp(`id="${id}"`, "g"))).to.have.length(1);
+    expect(markup).not.to.include('id="zotero-prefpane-__addonRef__-mcpAuth"');
+    expect(markup).not.to.include(
+      'id="zotero-prefpane-__addonRef__-mcpInterfaceType"',
+    );
+    expect(markup).not.to.include('data-zws-disclosure="connection-settings"');
+    expect(markup).to.match(
+      /<html:textarea\b[^>]*preference="mcpConfigJson"[^>]*>/,
+    );
+  });
+
+  it("translates native menu labels before assigning saved values", function () {
+    const script = read("src/modules/preferenceScript.ts");
+    const initialization = script.slice(
+      script.indexOf("export async function registerPrefsScripts"),
+      script.indexOf("function bindAnalysisTab"),
+    );
+    expect(initialization).to.match(
+      /await _window\.document\.l10n\?\.translateElements\([\s\S]*?menuitem\[data-l10n-id\][\s\S]*?\);\s*bindPrefEvents\(\)/,
+    );
+    const markup = read("addon/content/preferences.xhtml");
+    for (const id of ["zws-pkoDraftMode", "zws-pkoSectionDefault"]) {
+      const menu = markup.match(
+        new RegExp(`<menulist\\b[^>]*id="${id}"[^>]*>`),
+      )?.[0];
+      expect(menu).to.be.a("string");
+      expect(menu).not.to.include("data-l10n-id");
+      expect(menu).to.include("aria-describedby");
+    }
   });
 
   it("keeps M2 settings defaults and masks direct credential controls", function () {
@@ -39,7 +75,7 @@ describe("UI contract gate", function () {
       prefAdvancedOpen: "{}",
       pkoDraftMode: "enhanced",
       pkoSectionDefault: "all",
-      craftLayoutEnabled: true,
+      craftTemplatesJson: "",
       craftSubpageThreshold: 200,
       wpsLayoutEnabled: true,
       reauthorPollSeconds: 120,
@@ -51,7 +87,7 @@ describe("UI contract gate", function () {
       expect(prefs).to.include(`pref("${key}", ${JSON.stringify(value)});`);
     }
     const markup = read("addon/content/preferences.xhtml");
-    for (const key of ["craftApiToken", "mcpAuth", "mcpServerToken"]) {
+    for (const key of ["craftApiToken", "mcpServerToken"]) {
       const input = markup.match(
         new RegExp(
           `<html:input\\b[^>]*id="zotero-prefpane-__addonRef__-${key}"[^>]*>`,
@@ -100,6 +136,188 @@ describe("UI contract gate", function () {
     }
   });
 
+  it("organizes settings by workflow without nested disclosures", function () {
+    const source = read("addon/content/preferences.xhtml");
+    const names = ["connection", "content", "sync", "export-notify"];
+    const starts = names.map((name) => {
+      const match = new RegExp(`<html:div[^>]*data-panel="${name}"[^>]*>`).exec(
+        source,
+      );
+      expect(match, `missing ${name} panel`).not.to.equal(null);
+      return match!.index;
+    });
+    const panels = names.map((_, index) =>
+      source.slice(starts[index], starts[index + 1]),
+    );
+    expect(panels[0].match(/data-l10n-id="([^"]+)"/)?.[1]).to.equal(
+      "pref-card-mcpConnection",
+    );
+    expect(panels[2].match(/data-l10n-id="([^"]+)"/)?.[1]).to.equal(
+      "pref-syncTarget",
+    );
+    for (const [key, message] of [
+      ["syncTargetWps", "pref-syncTarget-wps"],
+      ["syncTargetCraft", "pref-syncTarget-craft"],
+    ]) {
+      const id = `zotero-prefpane-__addonRef__-${key}`;
+      expect(source.match(new RegExp(`id="${id}"`, "g"))).to.have.length(1);
+      const control = panels[2].match(
+        new RegExp(`<checkbox\\b[^>]*id="${id}"[^>]*>`),
+      )?.[0];
+      expect(control).to.include('native="true"');
+      expect(control).to.include(`preference="${key}"`);
+      expect(control).to.include(`data-l10n-id="${message}"`);
+      for (const index of [0, 1, 3]) {
+        expect(panels[index]).not.to.include(`id="${id}"`);
+      }
+    }
+    expect(panels[1]).to.include('id="zws-reset-sync-layout"');
+    let depth = 0;
+    for (const match of source.matchAll(/<(\/?)html:details\b[^>]*>/g)) {
+      depth += match[1] ? -1 : 1;
+      expect(depth, "disclosures must not be nested").to.be.at.most(1);
+    }
+    expect(depth).to.equal(0);
+    const contentDisclosures = [
+      [
+        "content-template",
+        "pref-card-template",
+        [
+          "zotero-prefpane-__addonRef__-titleTemplate",
+          "zotero-prefpane-__addonRef__-bodyTemplate",
+          "zotero-prefpane-__addonRef__-titlePreview",
+          "zotero-prefpane-__addonRef__-bodyPreview",
+        ],
+      ],
+      [
+        "content-craft",
+        "pref-card-craftTemplate",
+        ["zws-craft-template-editor"],
+      ],
+      [
+        "content-colors",
+        "pref-card-contentAdvanced",
+        ["zws-color-groups", "zws-color-groups-status"],
+      ],
+      [
+        "content-research",
+        "pref-card-sections",
+        [
+          "zws-pkoDraftMode",
+          "zws-pkoSectionDefault",
+          "zws-reset-content-group",
+          "zws-reset-sync-layout",
+          "zws-wpsLayoutEnabled",
+          "zws-pref-preview-body",
+        ],
+      ],
+      ["content-palette", "pref-card-palette", ["zws-craft-palette"]],
+      [
+        "content-analysis",
+        "pref-card-analysis",
+        [
+          "zotero-prefpane-__addonRef__-analysisPromptList",
+          "zotero-prefpane-__addonRef__-analysisPromptAdd",
+        ],
+      ],
+    ] as const;
+    expect(
+      [...panels[1].matchAll(/data-zws-disclosure="([^"]+)"/g)].map(
+        (match) => match[1],
+      ),
+    ).to.deep.equal(contentDisclosures.map(([key]) => key));
+    let contentCommon = panels[1];
+    for (const [key, summary, ids] of contentDisclosures) {
+      const disclosure = panels[1].match(
+        new RegExp(
+          `<html:details\\b[^>]*data-zws-disclosure="${key}"[^>]*>[\\s\\S]*?<\\/html:details>`,
+        ),
+      )?.[0];
+      expect(disclosure, key).to.be.a("string");
+      expect(disclosure).not.to.match(/<html:details\b[^>]*\sopen(?:\s|=|>)/);
+      expect(disclosure).to.include(`<html:summary data-l10n-id="${summary}"`);
+      contentCommon = contentCommon.replace(disclosure!, "");
+      for (const id of ids) {
+        expect(disclosure).to.include(`id="${id}"`);
+        expect(source.match(new RegExp(`id="${id}"`, "g")), id).to.have.length(
+          1,
+        );
+        expect(panels[1].replace(disclosure!, "")).not.to.include(`id="${id}"`);
+        for (const index of [0, 2, 3])
+          expect(panels[index]).not.to.include(`id="${id}"`);
+      }
+    }
+    expect(contentCommon).to.include('preference="readingPreset"');
+    expect(contentCommon.match(/<checkbox\b/g)).to.have.length(5);
+    expect(contentCommon.match(/<menulist\b/g)).to.have.length(1);
+    expect(contentCommon).not.to.match(
+      /<(?:html:)?(?:button|textarea|input|select)\b/,
+    );
+    expect(panels[1]).not.to.match(
+      /craftSubpageThreshold|preference="colorSemanticMap"|data-zws-pref="colorSemanticMap"|<html:select\b/,
+    );
+    expect(panels[3]).not.to.include("<html:details");
+    let previous = -1;
+    for (const token of [
+      'preference="syncIncludeAbstract"',
+      'preference="readingPreset"',
+      ...contentDisclosures.map(([key]) => `data-zws-disclosure="${key}"`),
+    ]) {
+      const position = panels[1].indexOf(token);
+      expect(position, `${token} is out of workflow order`).to.be.above(
+        previous,
+      );
+      previous = position;
+    }
+    const advanced = panels[2].indexOf('data-zws-disclosure="sync-pull"');
+    expect(advanced).to.be.above(0);
+    expect(panels[2].slice(advanced)).to.include(
+      'preference="syncConcurrency"',
+    );
+    expect(panels[2].slice(advanced)).to.include(
+      'preference="changePollEnabled"',
+    );
+    expect(panels[2].slice(advanced)).to.include(
+      'id="zws-reauthorPollSeconds"',
+    );
+    expect([...panels[2].matchAll(/<html:details\b/g)]).to.have.length(1);
+    for (const key of [
+      "pref-card-markdown",
+      "pref-card-mcpServer",
+      "pref-ui-notifications",
+    ]) {
+      expect(panels[3]).to.include(`data-l10n-id="${key}"`);
+    }
+    const zh = read("addon/locale/zh-CN/preferences.ftl");
+    for (const line of [
+      "pref-tab-process = 连接",
+      "pref-tab-draft = 笔记内容",
+      "pref-tab-align = 同步策略",
+      "pref-tab-export = 导出与访问",
+    ]) {
+      expect(zh).to.include(line);
+    }
+  });
+
+  it("keeps the Craft source toggle accessible without nesting disclosures", function () {
+    const source = read("src/modules/ui/craftTemplateEditor.ts");
+    expect(source).not.to.match(/html\("(?:details|summary)"/);
+    expect(source).to.include('source.id = "zws-craft-template-markdown"');
+    expect(source).to.include('const sourceToggle = html("button",');
+    expect(source).to.include('sourceToggle.type = "button"');
+    expect(source).to.include(
+      'sourceToggle.setAttribute("aria-expanded", "false")',
+    );
+    expect(source).to.include(
+      'sourceToggle.setAttribute("aria-controls", sourceContainer.id)',
+    );
+    expect(source).to.include("sourceContainer.hidden = true");
+    expect(source).to.match(
+      /sourceToggle\.addEventListener\("click",[\s\S]*sourceContainer\.hidden = !sourceContainer\.hidden;[\s\S]*sourceToggle\.setAttribute\("aria-expanded", String\(!sourceContainer\.hidden\)\)/,
+    );
+    expect(source).to.include("sourceContainer.append(source)");
+  });
+
   it("binds quick Generate review to Compose before granting writer approval", function () {
     const source = read("src/modules/analysis/workbench.ts");
     const helper = source.slice(
@@ -131,7 +349,7 @@ describe("UI contract gate", function () {
     expect(result.status, result.stderr || result.stdout).to.equal(0);
   });
 
-  it("rejects excessive density and misplaced connection diagnostics", function () {
+  it("rejects ungrouped controls, nested disclosures and misplaced settings", function () {
     const fixture = mkdtempSync(join(tmpdir(), "density-contract-"));
     try {
       for (const directory of ["addon", "scripts", "src", "typings"]) {
@@ -156,7 +374,9 @@ describe("UI contract gate", function () {
         },
       );
       expect(result.status, result.stderr).to.equal(1);
-      expect(result.stderr).to.include("connection: 8 visible controls");
+      expect(result.stderr).to.include(
+        "connection: ungrouped settings content",
+      );
 
       const markup = read(settings);
       const diagnostics = markup.match(
@@ -181,6 +401,220 @@ describe("UI contract gate", function () {
       expect(misplaced.stderr).to.include(
         "connection: missing connection-capabilities disclosure",
       );
+
+      writeFileSync(
+        join(fixture, settings),
+        markup.replace(
+          /(<html:details\b[^>]*data-zws-disclosure="connection-capabilities"[^>]*>)/,
+          "$1<html:details><html:summary>Nested</html:summary></html:details>",
+        ),
+      );
+      const nested = spawnSync(
+        "python3",
+        ["scripts/check-preference-density.py"],
+        {
+          cwd: fixture,
+          encoding: "utf8",
+        },
+      );
+      expect(nested.status, nested.stderr).to.equal(1);
+      expect(nested.stderr).to.include(
+        "Settings disclosures must not be nested",
+      );
+
+      const palette = markup.match(
+        /<html:textarea\b[^>]*id="zws-craft-palette"[^>]*\/>/,
+      )?.[0];
+      expect(palette).to.be.a("string");
+      writeFileSync(
+        join(fixture, settings),
+        markup.replace(
+          palette!,
+          palette!.replace("<html:textarea", '<html:textarea hidden="hidden"'),
+        ),
+      );
+      const hidden = spawnSync(
+        "python3",
+        ["scripts/check-preference-density.py"],
+        {
+          cwd: fixture,
+          encoding: "utf8",
+        },
+      );
+      expect(hidden.status, hidden.stderr).to.equal(1);
+      expect(hidden.stderr).to.include(
+        "content-palette: required task settings must remain visible within their group",
+      );
+      writeFileSync(
+        join(fixture, settings),
+        markup
+          .replace(palette!, "")
+          .replace('data-panel="sync">', `data-panel="sync">${palette}`),
+      );
+      const advancedMoved = spawnSync(
+        "python3",
+        ["scripts/check-preference-density.py"],
+        {
+          cwd: fixture,
+          encoding: "utf8",
+        },
+      );
+      expect(advancedMoved.status, advancedMoved.stderr).to.equal(1);
+      expect(advancedMoved.stderr).to.include(
+        "content-palette: misplaced settings or diagnostics",
+      );
+
+      const rejectDensity = (mutated: string, evidence: string) => {
+        expect(mutated).not.to.equal(markup);
+        writeFileSync(join(fixture, settings), mutated);
+        const rejected = spawnSync(
+          "python3",
+          ["scripts/check-preference-density.py"],
+          {
+            cwd: fixture,
+            encoding: "utf8",
+          },
+        );
+        expect(rejected.status, rejected.stderr).to.equal(1);
+        expect(rejected.stderr).to.include(evidence);
+      };
+      for (const key of [
+        "content-template",
+        "content-craft",
+        "content-colors",
+        "content-research",
+        "content-palette",
+        "content-analysis",
+      ]) {
+        const disclosure = markup.match(
+          new RegExp(
+            `<html:details\\b[^>]*data-zws-disclosure="${key}"[^>]*>[\\s\\S]*?<\\/html:details>`,
+          ),
+        )![0];
+        rejectDensity(
+          markup
+            .replace(disclosure, "")
+            .replace('data-panel="sync">', `data-panel="sync">${disclosure}`),
+          `content: missing ${key} disclosure`,
+        );
+        rejectDensity(
+          markup.replace(
+            `data-zws-disclosure="${key}"`,
+            `open="open" data-zws-disclosure="${key}"`,
+          ),
+          "content: disclosure open by default",
+        );
+        rejectDensity(
+          markup.replace(
+            disclosure,
+            disclosure.replace(
+              "</html:details>",
+              "<html:details><html:summary>Nested</html:summary></html:details></html:details>",
+            ),
+          ),
+          "Settings disclosures must not be nested",
+        );
+        rejectDensity(
+          markup
+            .replace(disclosure, "")
+            .replace(
+              'data-panel="content">',
+              `data-panel="content">${disclosure}`,
+            ),
+          key === "content-template"
+            ? "content: incorrect task card order or unknown group"
+            : "content: unexpected task disclosure",
+        );
+      }
+      for (const attributes of [
+        "",
+        'readonly="readonly"',
+        'hidden="hidden"',
+        'disabled="disabled"',
+      ]) {
+        rejectDensity(
+          markup.replace(
+            '<html:div id="zws-color-groups" />',
+            `<html:div id="zws-color-groups" /><html:textarea id="unknown-static-control" ${attributes} />`,
+          ),
+          "content-colors: unknown or misplaced control",
+        );
+      }
+      rejectDensity(
+        markup.replace(
+          '<html:div id="zws-color-groups" />',
+          '<html:div id="zws-color-groups"><html:span>Unexpected</html:span></html:div>',
+        ),
+        "content-colors: editor mount must be an empty direct div",
+      );
+      rejectDensity(
+        markup.replace(
+          '<html:div id="zws-craft-template-editor" />',
+          '<html:div id="zws-craft-template-editor"><html:span>Unexpected</html:span></html:div>',
+        ),
+        "content-craft: editor mount must be an empty direct div",
+      );
+      rejectDensity(
+        markup.replace(
+          'id="zws-color-groups-status" role="status"',
+          'id="zws-color-groups-status" role="note"',
+        ),
+        "content-colors: missing accessible help or status",
+      );
+      rejectDensity(
+        markup.replace(
+          'data-l10n-id="pref-research-help"',
+          'data-l10n-id="pref-analysis-help"',
+        ),
+        "content-research: missing leading help",
+      );
+      rejectDensity(
+        markup.replace(
+          'data-l10n-id="pref-card-craftTemplate"',
+          'data-l10n-id="pref-card-template"',
+        ),
+        "content-craft: incorrect disclosure summary",
+      );
+      const sample = '<html:pre id="zws-pref-preview-body" />';
+      rejectDensity(
+        markup
+          .replace(sample, "")
+          .replace(
+            '<html:summary data-l10n-id="pref-card-template" />',
+            `<html:summary data-l10n-id="pref-card-template" />${sample}`,
+          ),
+        "content-research: misplaced settings or diagnostics",
+      );
+      for (const id of ["zws-pkoDraftMode", "zws-pkoSectionDefault"]) {
+        const menu = markup.match(
+          new RegExp(`<menulist\\b[^>]*id="${id}"[\\s\\S]*?<\\/menulist>`),
+        )![0];
+        rejectDensity(
+          markup.replace(menu, menu.replace('native="true"', 'native="false"')),
+          `${id}: must use a native menulist`,
+        );
+        rejectDensity(
+          markup.replace(
+            menu,
+            menu
+              .replace(/menulist/g, "html:select")
+              .replace(/menupopup/g, "html:optgroup")
+              .replace(/menuitem/g, "html:option"),
+          ),
+          `${id}: must use a native menulist`,
+        );
+        rejectDensity(
+          markup.replace(
+            menu,
+            menu.replace(/value="[^"]+"/, 'value="unknown"'),
+          ),
+          `${id}: incorrect native menu items`,
+        );
+        rejectDensity(
+          markup.replace(`control="${id}"`, `for="${id}"`),
+          `${id}: missing XUL control label`,
+        );
+      }
     } finally {
       rmSync(fixture, { recursive: true });
     }

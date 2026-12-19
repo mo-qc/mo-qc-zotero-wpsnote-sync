@@ -18,10 +18,6 @@ import {
   getPref,
   getMcpConfig,
   parseMcpConfigJson,
-  getApiKey,
-  setApiKey,
-  getLocalMcpToken,
-  setLocalMcpToken,
   getCraftApiToken,
   setCraftApiToken,
   getCraftConfig,
@@ -29,6 +25,12 @@ import {
   getAutoSyncLibraryIds,
 } from "../utils/prefs";
 import { bindReadingSettings } from "./ui/readingSettings";
+import { bindAnnotationColorSettings } from "./ui/annotationColorSettings";
+import {
+  bindCraftTemplateEditor,
+  getCraftTemplateDraft,
+  refreshCraftTemplatePreview,
+} from "./ui/craftTemplateEditor";
 import { inspectLiveHostCapabilities } from "./ui/hostCapabilities";
 import {
   bindPreferenceDisclosure,
@@ -37,7 +39,7 @@ import {
 import { WpsMcpClient } from "./wpsMcpClient";
 import { CraftClient } from "./craftClient";
 import { restartChangePoller } from "./changePoller";
-import { renderCraftBody } from "../utils/craftLayout";
+import { renderCraftLayout } from "../utils/craftLayout";
 import { renderSemanticXml } from "../utils/semanticRender";
 import { extractItemData } from "./zoteroItem";
 import { TEMPLATE_PRESETS } from "../utils/template";
@@ -81,6 +83,10 @@ export async function registerPrefsScripts(_window: Window) {
   addon.data.prefs = {
     window: _window,
   };
+  // Native menulists cache the selected label when their value is assigned.
+  await _window.document.l10n?.translateElements(
+    Array.from(_window.document.querySelectorAll("menuitem[data-l10n-id]")),
+  );
   bindPrefEvents();
   bindAnalysisTab();
   await loadSelectedForPreview();
@@ -594,6 +600,8 @@ function bindPrefEvents() {
     (value) => setPref("prefAdvancedOpen", value),
   );
   bindReadingSettings(doc);
+  bindAnnotationColorSettings(doc, refreshTemplatePreview);
+  bindCraftTemplateEditor(doc, refreshTemplatePreview);
   renderOperationError(doc);
   const mineruRow = doc.getElementById("zws-mineru-capability");
   const selected = Zotero.getMainWindow()
@@ -665,13 +673,6 @@ function bindPrefEvents() {
   const mcpConfigStatus = doc.getElementById(
     `zotero-prefpane-${config.addonRef}-mcpConfigStatus`,
   ) as HTMLParagraphElement | null;
-  // macOS 原生 menulist 选完可能只发 command 不发 change，两个都听
-  const mcpInterfaceSelect = doc.getElementById(
-    `zotero-prefpane-${config.addonRef}-mcpInterfaceType`,
-  ) as HTMLElement | null;
-  const mcpAuthInput = doc.getElementById(
-    `zotero-prefpane-${config.addonRef}-mcpAuth`,
-  ) as HTMLInputElement | null;
   const mcpTestBtn = doc.getElementById(
     `zotero-prefpane-${config.addonRef}-mcpTestBtn`,
   ) as HTMLButtonElement | null;
@@ -771,34 +772,15 @@ function bindPrefEvents() {
     if (view === "render") refreshTemplatePreview();
   });
 
-  // MCP 简单配置：接口类型 + 单密钥输入
-  // menulist 与 select 都暴露 value 属性（XUL menulist 的 value = 选中项 value）
-  const currentInterface = (): "cloud" | "local" =>
-    (mcpInterfaceSelect as unknown as { value?: string } | null)?.value ===
-    "local"
-      ? "local"
-      : "cloud";
-  const loadAuthValue = () => {
-    if (!mcpAuthInput) return;
-    mcpAuthInput.value =
-      currentInterface() === "local" ? getLocalMcpToken() : getApiKey();
-  };
   const refreshMcpStatus = () => {
     if (mcpConfigInput && mcpConfigStatus) {
       updateMcpConfigStatus(mcpConfigInput, mcpConfigStatus);
     }
   };
-  loadAuthValue();
   refreshMcpStatus();
   // preference 属性回填 textarea 是异步的，回填后再刷一次状态
   setTimeout(refreshMcpStatus, 200);
 
-  const onInterfaceChange = () => {
-    loadAuthValue();
-    refreshMcpStatus();
-  };
-  mcpInterfaceSelect?.addEventListener("change", onInterfaceChange);
-  mcpInterfaceSelect?.addEventListener("command", onInterfaceChange);
   // Zotero 在 preference 写盘完成后派发 synctopreference；此时读取到的是新值。
   const pollToggle = doc.getElementById(
     `zotero-prefpane-${config.addonRef}-changePollEnabled`,
@@ -826,27 +808,10 @@ function bindPrefEvents() {
         ztoolkit.log("Failed to generate MCP server token", e);
       }
     });
-  const saveMcpAuth = () => {
-    if (!mcpAuthInput) return;
-    const value = mcpAuthInput.value.trim();
-    if (currentInterface() === "local") {
-      setLocalMcpToken(value);
-    } else {
-      setApiKey(value);
-    }
-    // 简单配置接管：清空已粘贴的 JSON，避免旧 JSON 静默覆盖新密钥
-    if (mcpConfigInput && mcpConfigInput.value.trim()) {
-      mcpConfigInput.value = "";
-    }
-    setPref("mcpConfigJson", "");
-    refreshMcpStatus();
-  };
-  mcpAuthInput?.addEventListener("input", saveMcpAuth);
-  mcpAuthInput?.addEventListener("change", saveMcpAuth);
-
   // MCP JSON 配置实时校验与状态提示
   if (mcpConfigInput && mcpConfigStatus) {
     mcpConfigInput.addEventListener("input", () => {
+      setPref("mcpConfigJson", mcpConfigInput.value);
       updateMcpConfigStatus(mcpConfigInput, mcpConfigStatus);
     });
     mcpConfigInput.addEventListener("change", () => {
@@ -854,21 +819,14 @@ function bindPrefEvents() {
     });
   }
 
-  // 验证配置：解析 JSON（或回退简单配置）后实际连接 MCP 端点
+  // 验证当前 JSON；尚未填写时兼容已保存的旧版本连接。
   if (mcpTestBtn && mcpTestResult) {
     const btnLabel =
       getButtonLabel(mcpTestBtn) || getString("pref-test-verify");
     mcpTestBtn.addEventListener("command", async () => {
       // 先落盘输入框当前值：change 可能尚未触发，否则验证的是 pref 旧值
-      const authVal = mcpAuthInput?.value.trim() || "";
-      if (authVal) {
-        if (currentInterface() === "local") {
-          setLocalMcpToken(authVal);
-        } else {
-          setApiKey(authVal);
-        }
-      }
       const json = mcpConfigInput?.value.trim() || "";
+      setPref("mcpConfigJson", json);
       const parsed = json ? parseMcpConfigJson(json) : getMcpConfig();
       const result = wpsProbe.begin();
       if (!parsed || !parsed.apiKey) {
@@ -908,7 +866,7 @@ function bindPrefEvents() {
     wpsProbe.invalidate();
     if (mcpTestResult) mcpTestResult.textContent = "";
   };
-  for (const field of [mcpAuthInput, mcpConfigInput, mcpInterfaceSelect]) {
+  for (const field of [mcpConfigInput]) {
     for (const event of ["input", "change", "command", "syncfrompreference"])
       field?.addEventListener(event, invalidateWps);
   }
@@ -1122,21 +1080,15 @@ function refreshTemplatePreview() {
     });
   }
 
-  const craftPreview = doc.getElementById(
-    `zotero-prefpane-${config.addonRef}-craftMarkdownPreview`,
-  ) as HTMLTextAreaElement | null;
-  if (craftPreview) {
-    try {
-      craftPreview.value = renderCraftBody(
-        example,
-        bodyInput?.value || "",
-        String(getPref("readingPreset") || "full"),
-      ).markdown;
-    } catch (e: any) {
-      craftPreview.value = getString("pref-preview-body-error", {
-        args: { error: e?.message || String(e) },
-      });
-    }
+  const draft = getCraftTemplateDraft(doc);
+  if (draft) {
+    const selected = draft.templates.find((t) => t.id === draft.activeId)!;
+    const markdown = renderCraftLayout(example, "full", selected);
+    refreshCraftTemplatePreview(
+      doc,
+      markdown,
+      source?.label ?? getString("pref-preview-sample"),
+    );
   }
 
   let xml = "";

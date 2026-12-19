@@ -109,13 +109,13 @@ pull-failed = 失败：{ $title }
 # —— 设置页运行时反馈 ——
 pref-test-verify = 验证配置
 pref-test-json-invalid = JSON 无法解析：请检查是否包含 mcpServers 与 url/headers。
-pref-test-json-empty = 当前无可用配置：请粘贴 JSON 或在上方填写密钥。
+pref-test-json-empty = 当前无可用配置：请在上方粘贴完整的 MCP JSON 配置。
 pref-test-testing = 测试中…
 pref-test-connecting = 正在连接 { $endpoint } …
 pref-test-local = 本地
 pref-test-cloud = 云端
 pref-test-failed = 连接失败：{ $error }
-pref-test-no-key = 未配置密钥，请在上方填写 API Key / Authorization。
+pref-test-no-key = 尚未配置连接，请在上方粘贴完整的 MCP JSON 配置。
 pref-test-craft-missing = 请先填写 API Link 与 Token。
 pref-test-craft-connecting = 正在连接 Craft…
 pref-test-craft-ok = 已连接
@@ -140,8 +140,8 @@ poll-btn-pull = 全部拉取
 poll-btn-later = 稍后处理
 pref-test-ok = 连接成功：{ $kind } MCP（{ $endpoint }）
 pref-test-craft-connected = 连接成功：{ $space }
-pref-mcp-status-simple = 使用简单配置：{ $kind } MCP（{ $endpoint }），密钥已设置。
-pref-mcp-status-json = JSON 配置有效（优先于简单配置）：已识别为{ $kind } MCP（{ $endpoint }）。
+pref-mcp-status-simple = 正在使用已保存的旧版本连接：{ $kind } MCP（{ $endpoint }）。如需更换连接，请粘贴新的 JSON 配置。
+pref-mcp-status-json = JSON 配置有效：已识别为{ $kind } MCP（{ $endpoint }）。
 
 # —— 引擎错误消息（结果与档案上屏）——
 err-auth-local = 本地 MCP Token

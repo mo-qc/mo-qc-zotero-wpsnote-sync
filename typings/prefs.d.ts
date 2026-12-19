@@ -43,6 +43,7 @@ declare namespace _ZoteroTypes {
       "syncTargetCraft": boolean;
       "craftProbeMaxAgeHours": number;
       "craftCapability": string;
+      "craftPendingWrites": string;
       "craftApiLink": string;
       "craftApiToken": string;
       "craftFolderId": string;
@@ -56,11 +57,11 @@ declare namespace _ZoteroTypes {
       "prefAdvancedOpen": string;
       "pkoDraftMode": string;
       "pkoSectionDefault": string;
-      "craftLayoutEnabled": boolean;
       "craftSubpageThreshold": number;
       "previewWysiwyg": boolean;
       "previewRenderBatch": number;
       "craftPaletteJson": string;
+      "craftTemplatesJson": string;
       "wpsLayoutEnabled": boolean;
       "reauthorPollSeconds": number;
       "reauthorAutoAdopt": boolean;

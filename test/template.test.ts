@@ -73,6 +73,22 @@ describe("renderItemTemplate", function () {
     expect(result).to.include("Example Title");
   });
 
+  it("keeps native columns short and the abstract in a separate highlight block", function () {
+    const xml = buildNoteXml(makeItem());
+    expect(xml).to.match(
+      /<columns><column columnBackgroundColor="#EBF2FF">[\s\S]*Alice; Bob[\s\S]*<column columnBackgroundColor="#F2F2F2">[\s\S]*0 annotations · 0 notes[\s\S]*<\/columns>/,
+    );
+    expect(xml.indexOf("This is the abstract.")).to.be.greaterThan(
+      xml.indexOf("</columns>"),
+    );
+    expect(xml).to.include(
+      'highlightBlockBackgroundColor="#E6EEFA" highlightBlockBorderColor="#98C1FF"',
+    );
+    expect(buildNoteXml(makeItem(), "<p>{{title}}</p>")).to.equal(
+      "<p>Example Title</p>",
+    );
+  });
+
   it("includes an LLM analysis child note in the WPS payload", function () {
     const item = makeItem({
       notes: [

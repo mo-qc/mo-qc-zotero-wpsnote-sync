@@ -55,6 +55,7 @@ export async function probeCraftBoundary(
       if (!ok(response)) result.diagnostics.push(`${path}:${response.status}`);
       if (response.policyDenied)
         result.diagnostics.push("policy_default_denied");
+      if (response.edgeDenied) result.diagnostics.push("cloudflare_1010");
       return response;
     } catch {
       result.diagnostics.push(`${path}:unreachable`);
@@ -105,7 +106,10 @@ export async function probeCraftBoundary(
 }
 
 export function canWriteCraft(capability: CraftCapability) {
-  return capability.state === "connected" || capability.state === "partial";
+  return (
+    (capability.state === "connected" || capability.state === "partial") &&
+    !capability.diagnostics.includes("cloudflare_1010")
+  );
 }
 
 export function recordCraftCapability(capability: CraftCapability) {
