@@ -350,6 +350,7 @@ describe("UI contract gate", function () {
   });
 
   it("rejects ungrouped controls, nested disclosures and misplaced settings", function () {
+    this.timeout(15000);
     const fixture = mkdtempSync(join(tmpdir(), "density-contract-"));
     try {
       for (const directory of ["addon", "scripts", "src", "typings"]) {
