@@ -8,9 +8,11 @@
  */
 
 import type { ReauthoringEnvelope } from "../types/layout";
+import type { LibraryState } from "./craftLibrary";
 import { getPref, setPref } from "../utils/prefs";
 import {
   initMappingStore,
+  flushMappingMirror,
   parseMappingPref,
   scheduleMappingMirror,
   serializeMappingMeta,
@@ -58,6 +60,7 @@ export interface SyncMappingEntry {
   /** Craft 分区标记块 id：标记之前为 Zotero 区（同步器独占），之后为用户笔记区（永不覆盖） */
   markerBlockId?: string;
   craftOwnership?: string;
+  craftLibraries?: Record<string, LibraryState & { collectionId: string }>;
   /** WPS 分区标记块 id：与 Craft markerBlockId 并存，双目标同时开时互不覆盖 */
   wpsMarkerBlockId?: string;
 }
@@ -191,7 +194,10 @@ function persistToPref(mapping: SyncMapping): void {
     setPref(PREF_KEY, JSON.stringify(mapping) as any);
     if (storageMode === "file") {
       // 兜底写入必须留时间戳：启动时据此判断 pref 是否比文件新
-      mappingMeta = { v: MAPPING_META_VERSION, prefSavedAt: Date.now() };
+      mappingMeta = {
+        v: MAPPING_META_VERSION,
+        prefSavedAt: Math.max(Date.now(), mappingMeta.prefSavedAt + 1),
+      };
       setPref(META_PREF_KEY, serializeMappingMeta(mappingMeta) as any);
     }
   } catch (e) {
@@ -305,6 +311,40 @@ export function getCraftMappedEntry(
   const entry = mapping[itemKey];
   if (entry?.craftDocId || entry?.craftTargetExplicit) return entry;
   return undefined;
+}
+
+export function getCraftLibraryState(
+  itemKey: string,
+  scope: string,
+): LibraryState | undefined {
+  return loadMapping()[normalizeMappingKey(itemKey)]?.craftLibraries?.[scope];
+}
+
+export async function setCraftLibraryState(
+  itemKey: string,
+  scope: string,
+  collectionId: string,
+  state: LibraryState,
+): Promise<void> {
+  itemKey = normalizeMappingKey(itemKey);
+  const mapping = loadMapping();
+  const previous = mapping[itemKey] || { lastSync: 0 };
+  mapping[itemKey] = {
+    ...previous,
+    craftLibraries: {
+      ...previous.craftLibraries,
+      [scope]: { ...state, collectionId, lastIndexSync: Date.now() },
+    },
+  };
+  // A pending create must survive restart before any remote POST is allowed.
+  setPref(PREF_KEY, JSON.stringify(mapping));
+  mappingMeta = {
+    v: MAPPING_META_VERSION,
+    prefSavedAt: Math.max(Date.now(), mappingMeta.prefSavedAt + 1),
+  };
+  setPref(META_PREF_KEY, serializeMappingMeta(mappingMeta));
+  saveMapping(mapping);
+  await flushMappingMirror();
 }
 
 export function getMappedNote(

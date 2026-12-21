@@ -170,10 +170,31 @@ export function showResults(
 ) {
   if (!win || !results.length) return;
   const details: string[] = [];
+  const libraryIncomplete = (entry: Pick<SyncResult, "craftLibrary">) =>
+    Boolean(entry.craftLibrary && entry.craftLibrary.outcome !== "success");
+  const libraries = results.flatMap((result) => {
+    const entries = new Map(
+      (result.targetResults ?? []).flatMap((entry) =>
+        entry.craftLibrary
+          ? [[entry.craftLibrary.collectionId, entry.craftLibrary] as const]
+          : [],
+      ),
+    );
+    if (result.craftLibrary)
+      entries.set(result.craftLibrary.collectionId, result.craftLibrary);
+    return [...entries.values()];
+  });
   for (const target of ["wps", "craft"] as const) {
-    const outcomes = results.flatMap(
-      (result) =>
-        result.targetResults?.filter((entry) => entry.target === target) ?? [],
+    const outcomes = results.flatMap((result) =>
+      (result.targetResults ?? [])
+        .filter((entry) => entry.target === target)
+        .map((entry) => ({
+          ...entry,
+          partial:
+            entry.partial ||
+            libraryIncomplete(entry) ||
+            (target === "craft" && libraryIncomplete(result)),
+        })),
     );
     if (!outcomes.length) continue;
     details.push(
@@ -194,13 +215,24 @@ export function showResults(
       }),
     );
   }
+  for (const library of libraries) {
+    const outcome = {
+      success: "已同步",
+      failed: "失败（不影响正文同步结果）",
+      unknown: "结果未知，请先只读核对，不要直接重试",
+      "not-attempted": "未尝试（不代表正文未写入）",
+    }[library.outcome];
+    details.push(
+      `Craft Collection ID: ${library.collectionId} · 行 ID: ${library.collectionItemId || "-"} · 索引: ${outcome} (${library.outcome})`,
+    );
+  }
   const targetOutcomes = results.flatMap(
     (result) => result.targetResults ?? [],
   );
-  const unknown = targetOutcomes.filter(
+  const unknown = [...targetOutcomes, ...libraries].filter(
     (entry) => entry.outcome === "unknown",
   ).length;
-  const skipped = targetOutcomes.filter(
+  const skipped = [...targetOutcomes, ...libraries].filter(
     (entry) => entry.outcome === "not-attempted",
   ).length;
   const reachable = targetOutcomes.filter(
@@ -218,8 +250,19 @@ export function showResults(
     results.every(
       (result) =>
         result.success &&
+        !result.partialWarning &&
+        !libraryIncomplete(result) &&
         result.targetResults?.length &&
-        result.targetResults.every((entry) => entry.unchanged),
+        result.targetResults.every(
+          (entry) =>
+            entry.success &&
+            !entry.partial &&
+            !libraryIncomplete(entry) &&
+            entry.unchanged,
+        ),
+    ) &&
+    libraries.every(
+      (library) => library.outcome === "success" && library.unchanged,
     )
   ) {
     details.push(getString("sync-status-no-writes"));
@@ -228,13 +271,43 @@ export function showResults(
     (r) =>
       !r.success ||
       r.partialWarning ||
-      r.targetResults?.some((entry) => !entry.success || entry.partial),
+      libraryIncomplete(r) ||
+      r.targetResults?.some(
+        (entry) => !entry.success || entry.partial || libraryIncomplete(entry),
+      ),
   );
-  details.unshift(
-    getString("sync-done-partial", {
-      args: { ok: results.length - incomplete.length, fail: incomplete.length },
-    }),
-  );
+  const libraryDegraded =
+    !otherFailure &&
+    incomplete.length > 0 &&
+    incomplete.every(
+      (result) =>
+        result.success &&
+        !result.targetResults?.some((entry) => !entry.success) &&
+        (libraryIncomplete(result) ||
+          result.targetResults?.some(libraryIncomplete)),
+    );
+  if (libraryDegraded) {
+    details.unshift(
+      getString("sync-status-target", {
+        args: {
+          target: "Craft Collection",
+          ok: libraries.filter((library) => library.outcome === "success")
+            .length,
+          fail: 0,
+          partial: incomplete.length,
+        },
+      }),
+    );
+  } else {
+    details.unshift(
+      getString("sync-done-partial", {
+        args: {
+          ok: results.length - incomplete.length,
+          fail: incomplete.length,
+        },
+      }),
+    );
+  }
   const firstFailure = incomplete.find((r) => !r.success);
   if (firstFailure && !unknown)
     details.push(

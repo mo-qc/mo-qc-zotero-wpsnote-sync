@@ -5,6 +5,7 @@ import {
   readReleasedBody,
   takeRemoteReview,
   remoteSurfaceValidator,
+  remoteLibraryValidator,
   clearPreviews,
   consumePreview,
   PREVIEW_TTL_MS,
@@ -262,6 +263,133 @@ describe("analysis/previewStore", function () {
     expect(() =>
       bindRemoteTarget({ surface: "wps", body: "unreviewed" }, "N1"),
     ).to.throw("Remote layout body was not prepared");
+  });
+
+  it("binds library intent and validates it independently after the body is consumed", async function () {
+    const previousZotero = g.Zotero;
+    const prefs = new Map<string, unknown>([
+      ["craftLibraryEnabled", true],
+      ["craftLibraryCollectionId", "LIBRARY"],
+      ["craftLibraryFields", '{"identity":"identity"}'],
+    ]);
+    g.Zotero = {
+      Prefs: { get: (key: string) => prefs.get(key.split(".").pop()!) },
+    };
+    try {
+      const { prepareCraftLibraryIntent } =
+        await import("../src/modules/craftLibrary");
+      let title = "Paper";
+      const item = {
+        libraryID: 1,
+        id: 21,
+        key: "PAPER",
+        getField: (field: string) => (field === "title" ? title : ""),
+        getCreators: () => [],
+        getTags: () => [],
+      } as unknown as Zotero.Item;
+      const intent = prepareCraftLibraryIntent(item)!;
+      const prepared = await prepareRemoteLayoutPayload(
+        {
+          pkoId: "1:PAPER",
+          composeDigest: "tree",
+          profileId: "native-v1",
+          surfaces: {
+            craft: {
+              surface: "craft",
+              diagnostics: [],
+              blocks: [
+                {
+                  layer: "L2",
+                  role: "title",
+                  idempotencyKey: "title",
+                  markdown: "# Paper",
+                },
+              ],
+            },
+            wps: { surface: "wps", diagnostics: [], blocks: [] },
+            zotero: { surface: "zotero", diagnostics: [], blocks: [] },
+          },
+        },
+        "craft",
+      );
+      const body = bindRemoteTarget(prepared, "DOC", intent);
+      intent.values.authors = "mutated outside approval";
+      expect(body.craftLibrary?.values.authors).to.equal("");
+      expect(Object.isFrozen(body.craftLibrary?.config.fields)).to.equal(true);
+      const preview = await savePreview({
+        libraryID: 1,
+        itemIds: [21],
+        markdown: "review",
+        quotes: [],
+        compose: {
+          pkoId: "1:PAPER",
+          payloadDigest: "tree",
+          slots: [],
+          remoteLayoutDigests: { craft: body.digest },
+          remoteTargetIds: { craft: "DOC" },
+          craftLibrary: body.craftLibrary,
+        },
+      });
+      let mismatch = "";
+      try {
+        await assertCommit(preview.id, {
+          ...preview,
+          compose: {
+            ...preview.compose!,
+            craftLibrary: { ...body.craftLibrary!, title: "changed" },
+          },
+        });
+      } catch (error) {
+        mismatch = String(error);
+      }
+      expect(mismatch).to.include("E004");
+      const approved = await assertCommit(preview.id, preview);
+      let bodyChecks = 0;
+      const grant = authorizeRemoteReview(
+        approved,
+        item,
+        [body],
+        async () => {
+          bodyChecks++;
+        },
+        { craft: "DOC" },
+      );
+      const [released] = await takeRemoteReview(grant, item, ["craft"]);
+      const validate = remoteLibraryValidator(released);
+      await readReleasedBody(released, "craft");
+      const checksBeforeLibrary = bodyChecks;
+      await validate();
+      expect(bodyChecks).to.equal(checksBeforeLibrary);
+      title = "changed";
+      let stale = "";
+      try {
+        await validate();
+      } catch (error) {
+        stale = String(error);
+      }
+      expect(stale).to.include("metadata changed");
+      title = "Paper";
+      prefs.set("craftLibraryCollectionId", "OTHER");
+      stale = "";
+      try {
+        await validate();
+      } catch (error) {
+        stale = String(error);
+      }
+      expect(stale).to.include("metadata changed");
+      prefs.set("craftLibraryCollectionId", "LIBRARY");
+      consumePreview(preview.id);
+      stale = "";
+      try {
+        await validate();
+      } catch (error) {
+        stale = String(error);
+      }
+      expect(stale).to.include("expired");
+    } finally {
+      if (previousZotero === undefined) delete g.Zotero;
+      else g.Zotero = previousZotero;
+    }
   });
 
   it("remoteSurfaceValidator re-checks approval and target after consumption", async function () {

@@ -57,6 +57,36 @@ describe("dual-target result aggregation", function () {
     });
   });
 
+  it("retains index uncertainty without replacing successful detail results", function () {
+    const library = {
+      collectionId: "COL1",
+      outcome: "unknown" as const,
+      pendingCreate: true,
+      lastIndexError: "Readback unavailable",
+    };
+    const merged = mergeSyncResults(
+      [
+        result({ noteId: "NOTE1", noteUrl: "https://wps/1" }),
+        result({
+          noteId: "DOC1",
+          noteUrl: "https://craft/1",
+          craftLibrary: library,
+          partialWarning: library.lastIndexError,
+        }),
+      ],
+      ["wps", "craft"],
+    );
+    expect(merged.success).to.equal(true);
+    expect(merged.noteId).to.equal("NOTE1");
+    expect(merged.targetResults?.[1]).to.deep.include({
+      success: true,
+      partial: true,
+      noteId: "DOC1",
+      craftLibrary: library,
+    });
+    expect(merged.targetResults?.[0].craftLibrary).to.equal(undefined);
+  });
+
   it("works when Craft is the first target", function () {
     const craft = result({ noteId: "DOC1", noteUrl: "https://craft/1" });
     const wps = result({ noteId: "NOTE1", noteUrl: "https://wps/1" });

@@ -17,6 +17,8 @@ import {
   type SyncMappingEntry,
 } from "../modules/syncMapping";
 
+import type { LibraryState } from "../modules/craftLibrary";
+
 /** 对齐状态：成功 / 失败 / 未生成（尚无成功记录） */
 export type NoteAlignStatus = "success" | "failed" | "pending";
 
@@ -43,6 +45,7 @@ export interface NoteProfile {
   pullNoteId?: string;
   wps: NoteTargetProfile;
   craft: NoteTargetProfile;
+  craftLibrary?: LibraryState & { collectionId: string };
 }
 
 function toProfile(itemKey: string, entry: SyncMappingEntry): NoteProfile {
@@ -59,6 +62,9 @@ function toProfile(itemKey: string, entry: SyncMappingEntry): NoteProfile {
     lastError: entry.lastError,
     lastErrorType: entry.lastErrorType,
     lastErrorCode: entry.lastErrorCode,
+    craftLibrary: Object.values(entry.craftLibraries ?? {}).sort(
+      (a, b) => (b.lastIndexSync ?? 0) - (a.lastIndexSync ?? 0),
+    )[0],
     itemModified: entry.itemModified,
     pullNoteId: entry.pullNoteId,
     wps: {

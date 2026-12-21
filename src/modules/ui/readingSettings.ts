@@ -1,11 +1,39 @@
 import { getString } from "../../utils/locale";
 import { getPref, setPref } from "../../utils/prefs";
 import { parsePkoNumber, type PkoNumberKey } from "./pkoPreferences";
+import { libraryFields } from "../craftLibrary";
+
+export function parseCraftLibraryPreference(
+  key: "craftLibraryCollectionId" | "craftLibraryFields",
+  raw: string,
+): string | undefined {
+  if (key === "craftLibraryCollectionId") return raw.trim();
+  try {
+    const fields: unknown = JSON.parse(raw);
+    if (
+      !fields ||
+      typeof fields !== "object" ||
+      Array.isArray(fields) ||
+      Object.entries(fields).some(
+        ([key, value]) =>
+          !(libraryFields as readonly string[]).includes(key) ||
+          typeof value !== "string",
+      )
+    )
+      return undefined;
+    return JSON.stringify(fields);
+  } catch {
+    return undefined;
+  }
+}
 
 const defaults = {
   pkoDraftMode: "enhanced",
   pkoSectionDefault: "all",
   showChangeSummary: true,
+  craftLibraryEnabled: false,
+  craftLibraryCollectionId: "",
+  craftLibraryFields: "{}",
   craftSubpageThreshold: 200,
   wpsLayoutEnabled: true,
   reauthorPollSeconds: 120,
@@ -22,6 +50,14 @@ const groups = {
   "sync-layout": {
     tab: "content",
     keys: ["craftSubpageThreshold", "wpsLayoutEnabled"],
+  },
+  "sync-library": {
+    tab: "sync",
+    keys: [
+      "craftLibraryEnabled",
+      "craftLibraryCollectionId",
+      "craftLibraryFields",
+    ],
   },
   "sync-review": {
     tab: "sync",
@@ -52,7 +88,8 @@ export function bindReadingSettings(doc: Document) {
   const preview = doc.getElementById("zws-pref-draft-preview");
   const dirty = new Map<Key, string | number | boolean>();
   const invalid = new Set<Key>();
-  const controls = new Map<Key, HTMLInputElement | XUL.MenuList>();
+  type Control = HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement;
+  const controls = new Map<Key, Control>();
   const win = doc.defaultView;
   const body = doc.getElementById("zws-pref-preview-body");
   const refresh = () => {
@@ -108,11 +145,11 @@ export function bindReadingSettings(doc: Document) {
       (el as HTMLInputElement).checked = Boolean(value);
     else el.value = String(value);
     el.removeAttribute("aria-invalid");
+    if (doc.defaultView)
+      el.dispatchEvent(new doc.defaultView.Event("zws-pref-painted"));
   };
   for (const key of Object.keys(defaults) as Key[]) {
-    const el = doc.querySelector<HTMLInputElement | XUL.MenuList>(
-      `[data-zws-pref="${key}"]`,
-    );
+    const el = doc.querySelector<Control>(`[data-zws-pref="${key}"]`);
     if (!el) continue;
     controls.set(key, el);
     show(key, getPref(key) ?? defaults[key]);
@@ -123,9 +160,11 @@ export function bindReadingSettings(doc: Document) {
           ? (el as HTMLInputElement).checked
           : typeof defaults[key] === "number"
             ? parsePkoNumber(key as PkoNumberKey, el.value)
-            : choices?.includes(el.value)
-              ? el.value
-              : undefined;
+            : key === "craftLibraryCollectionId" || key === "craftLibraryFields"
+              ? parseCraftLibraryPreference(key, el.value)
+              : choices?.includes(el.value)
+                ? el.value
+                : undefined;
       if (value === undefined) {
         invalid.add(key);
         el.setAttribute("aria-invalid", "true");

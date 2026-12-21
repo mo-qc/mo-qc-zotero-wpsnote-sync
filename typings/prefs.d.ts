@@ -47,6 +47,9 @@ declare namespace _ZoteroTypes {
       "craftApiLink": string;
       "craftApiToken": string;
       "craftFolderId": string;
+      "craftLibraryEnabled": boolean;
+      "craftLibraryCollectionId": string;
+      "craftLibraryFields": string;
       "colorSemanticMap": string;
       "readingPreset": string;
       "craftArchiveByTag": boolean;

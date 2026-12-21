@@ -31,6 +31,7 @@ import {
   syncItemWithLock,
 } from "../syncEngine";
 import { getSyncTargets } from "../../utils/prefs";
+import { prepareCraftLibraryIntent } from "../craftLibrary";
 let registry = new UiOperationRegistry();
 type DialogData = {
   _lastButtonId?: string;
@@ -263,6 +264,9 @@ export async function openCandidateWindow(item: Zotero.Item) {
                 bindRemoteTarget(
                   await prepareRemoteLayoutPayload(plan, surface),
                   ids[index],
+                  surface === "craft"
+                    ? prepareCraftLibraryIntent(item)
+                    : undefined,
                 ),
               ),
             );
@@ -285,6 +289,12 @@ export async function openCandidateWindow(item: Zotero.Item) {
               rendered.textContent = payload.body;
               renderedBodies.push(rendered);
               confirmation.append(label, rendered);
+              if (payload.craftLibrary) {
+                const library = window.document.createElement("pre");
+                library.style.whiteSpace = "pre-wrap";
+                library.textContent = `Craft 文献索引（独立于正文写入）\nCollection: ${payload.craftLibrary.config.collectionId}\n字段映射: ${JSON.stringify(payload.craftLibrary.config.fields)}\n${JSON.stringify(payload.craftLibrary.values, null, 2)}`;
+                confirmation.append(library);
+              }
             }
             const confirm = window.document.createElement("button");
             confirm.textContent = getString(
@@ -324,6 +334,9 @@ export async function openCandidateWindow(item: Zotero.Item) {
                     compose: {
                       pkoId: id,
                       payloadDigest: tree.payloadDigest,
+                      craftLibrary: bodies.find(
+                        (body) => body.surface === "craft",
+                      )?.craftLibrary,
                       slots: tree.slots.map(({ slotId, blockIds, digest }) => ({
                         slotId,
                         blockIds,

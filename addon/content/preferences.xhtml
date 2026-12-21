@@ -180,6 +180,147 @@
         </html:div>
         <html:details
           class="zws-card"
+          id="zws-craft-library"
+          data-zws-disclosure="zws-craft-library"
+        >
+          <html:summary>Craft 文献索引（可选）</html:summary>
+          <html:p class="zws-help-text zws-library-intro"
+            >本机验证未证明真实 Craft 兼容；把 Zotero 条目整理成 Craft
+            Collection
+            中的一行索引。文献详情仍由原有同步流程写入；这里配置索引位置和字段。默认关闭，不会自动上传附件。</html:p
+          >
+          <html:label class="zws-library-toggle"
+            ><html:input
+              type="checkbox"
+              id="zws-library-enabled"
+              data-zws-pref="craftLibraryEnabled"
+              aria-describedby="zws-library-enabled-help"
+              data-l10n-attrs="title"
+              title="启用后，仅在你确认单条 Craft 同步时更新文献索引；更改需点击应用更改保存。"
+            />启用文献索引同步</html:label
+          >
+          <html:small
+            id="zws-library-enabled-help"
+            class="zws-help-text zws-library-step-help"
+            >启用后，仅在你确认单条 Craft
+            同步时更新索引。完成下方设置后，点击本页顶部“应用更改”保存。</html:small
+          >
+          <html:section class="zws-library-step">
+            <html:h4>第 1 步：选择 Collection</html:h4>
+            <html:p class="zws-help-text"
+              >先读取 Craft 中可用的
+              Collection，再选择要存放文献索引的目标。读取只查看数据，不会创建或修改内容。</html:p
+            >
+            <html:div class="zws-library-action-row">
+              <html:button id="zws-library-discover" type="button"
+                >读取可用 Collection</html:button
+              >
+              <html:span class="zws-help-text"
+                >从当前 Craft 连接读取列表</html:span
+              >
+            </html:div>
+            <html:label for="zws-library-collections"
+              >目标 Collection</html:label
+            >
+            <html:select id="zws-library-collections" disabled="disabled"
+              ><html:option value=""
+                >请先读取可用 Collection</html:option
+              ></html:select
+            >
+            <html:label for="zws-library-collection"
+              >或直接填写 Collection ID</html:label
+            >
+            <html:input
+              class="zws-input"
+              id="zws-library-collection"
+              type="text"
+              data-zws-pref="craftLibraryCollectionId"
+              aria-describedby="zws-library-collection-help"
+              data-l10n-attrs="title"
+            />
+            <html:small id="zws-library-collection-help" class="zws-help-text"
+              >详情文档目标由原有 Craft 同步设置管理；这里的 ID 只指定索引
+              Collection。</html:small
+            >
+          </html:section>
+          <html:section class="zws-library-step">
+            <html:h4>第 2 步：读取字段并设置映射</html:h4>
+            <html:p class="zws-help-text"
+              >选择目标后读取它现有的文本字段；此操作只读，不会更改 Collection
+              结构。</html:p
+            >
+            <html:div class="zws-library-action-row">
+              <html:button id="zws-library-schema" type="button"
+                >读取目标字段</html:button
+              >
+              <html:span class="zws-help-text"
+                >读取字段列表，不会写入 Craft</html:span
+              >
+            </html:div>
+            <html:small class="zws-help-text"
+              >读取完成后，为每项 Zotero 信息选择对应的 Collection
+              文本字段。</html:small
+            >
+            <html:textarea
+              id="zws-library-fields"
+              data-zws-pref="craftLibraryFields"
+              aria-describedby="zws-library-fields-help"
+              data-l10n-attrs="title"
+              title="字段映射只决定索引中由插件维护的字段；其他 Collection 属性保持不变。"
+              hidden="hidden"
+            ></html:textarea>
+            <html:small id="zws-library-fields-help" class="zws-help-text"
+              >插件只更新映射到的字段；Collection
+              中其他属性会保留。必填项用于匹配 Zotero
+              条目和链接详情页；可选项可留空。</html:small
+            >
+            <html:div
+              id="zws-library-mapping"
+              class="zws-library-mapping"
+            ></html:div>
+            <html:p
+              id="zws-library-status"
+              class="zws-help-text zws-library-status"
+              role="status"
+              aria-live="polite"
+            ></html:p>
+          </html:section>
+          <html:div class="zws-library-template">
+            <html:h4>没有合适的 Collection？创建标准模板</html:h4>
+            <html:p class="zws-help-text"
+              >这会向你指定的 Craft 文档新建一个 Collection（会写入
+              Craft）。先检查目标，再单独确认创建；不会修改已有
+              Collection，也不会自动启用或保存索引设置。</html:p
+            >
+            <html:label for="zws-library-page">目标文档 pageId</html:label>
+            <html:input class="zws-input" id="zws-library-page" type="text" />
+            <html:label for="zws-library-name">新 Collection 名称</html:label>
+            <html:input
+              class="zws-input"
+              id="zws-library-name"
+              type="text"
+              value="Zotero 文献库"
+            />
+            <html:button id="zws-library-review-create" type="button"
+              >检查目标与模板字段</html:button
+            >
+            <html:small class="zws-help-text"
+              >这一步只显示待创建内容，不会写入 Craft。</html:small
+            >
+            <html:p
+              id="zws-library-create-summary"
+              class="zws-help-text"
+            ></html:p>
+            <html:button
+              id="zws-library-confirm-create"
+              type="button"
+              hidden="hidden"
+              >确认并在 Craft 中创建</html:button
+            >
+          </html:div>
+        </html:details>
+        <html:details
+          class="zws-card"
           data-zws-disclosure="connection-capabilities"
         >
           <html:summary data-l10n-id="pref-cap-host-heading" />

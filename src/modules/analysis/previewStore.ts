@@ -2,6 +2,15 @@ import type { LayoutBlock } from "../../types/layout";
 import type { ComposeTree, OriginSurface, SurfaceId } from "../../types/pko";
 import { isPreparedRemoteBody } from "../pko/layout/payload";
 import type { AnalysisSources, AnalysisUsage } from "./runner";
+import {
+  prepareCraftLibraryIntent,
+  libraryFields,
+  type CraftLibraryIntent,
+} from "../craftLibrary";
+import {
+  getCraftConfig,
+  getCraftConfigurationRevision,
+} from "../../utils/prefs";
 
 const TTL_MS = 10 * 60 * 1000;
 
@@ -11,6 +20,7 @@ export interface ComposePreviewBinding {
   layoutDigest?: string;
   remoteLayoutDigests?: Partial<Record<"craft" | "wps", string>>;
   remoteTargetIds?: Partial<Record<"craft" | "wps", string>>;
+  craftLibrary?: CraftLibraryIntent;
   slots: Array<{ slotId: string; blockIds: string[]; digest: string }>;
 }
 
@@ -49,6 +59,7 @@ export type RemoteReviewBody = Readonly<{
   digest: string;
   /** Craft 目标 documentId；与获批预览摘要一致 */
   targetId?: string;
+  craftLibrary?: CraftLibraryIntent;
   /** 与 digest 同源签发的绑定元数据：写后回读用于绑定信封 */
   binding?: Readonly<{
     pkoId: string;
@@ -65,6 +76,7 @@ const remoteGrants = new WeakMap<
     item: Zotero.Item;
     approved: AnalysisPreview;
     validateTarget?: (surface?: RemoteReviewBody["surface"]) => Promise<void>;
+    validateLibrary?: () => Promise<void>;
     targetIds?: Partial<Record<RemoteReviewBody["surface"], string>>;
     bodies: readonly RemoteReviewBody[];
     composeTree?: ComposeTree;
@@ -171,6 +183,10 @@ function issueRemoteReview(
         (stored.compose?.remoteTargetIds?.[b.surface] ?? "") !==
           (targetIds?.[b.surface] ?? "") ||
         (b.targetId ?? "") !== (targetIds?.[b.surface] ?? "") ||
+        (b.surface === "wps" && Boolean(b.craftLibrary)) ||
+        (b.surface === "craft" &&
+          JSON.stringify(canonicalLibrary(b.craftLibrary)) !==
+            JSON.stringify(canonicalLibrary(stored.compose?.craftLibrary))) ||
         !isPreparedRemoteBody(b) ||
         !b.body.trim() ||
         !b.binding?.pkoId ||
@@ -184,6 +200,25 @@ function issueRemoteReview(
   ) {
     throw new Error("Remote review approval mismatch");
   }
+  const library = bodies.find((body) => body.surface === "craft")?.craftLibrary;
+  if (stored.compose?.craftLibrary && !library)
+    throw new Error("Remote library approval mismatch");
+  const libraryConfig = library && JSON.stringify(getCraftConfig());
+  const libraryRevision = library && getCraftConfigurationRevision();
+  const validateLibrary = library
+    ? async () => {
+        if (
+          item.deleted ||
+          getCraftConfigurationRevision() !== libraryRevision ||
+          JSON.stringify(getCraftConfig()) !== libraryConfig ||
+          JSON.stringify(canonicalLibrary(prepareCraftLibraryIntent(item))) !==
+            JSON.stringify(canonicalLibrary(library))
+        )
+          throw new Error(
+            "Remote library destination or metadata changed; review again",
+          );
+      }
+    : undefined;
   approvedPreviews.delete(approved);
   const grant = {};
   remoteGrants.set(grant, {
@@ -191,6 +226,7 @@ function issueRemoteReview(
     approved,
     finalized,
     validateTarget,
+    validateLibrary,
     targetIds: { ...targetIds },
     bodies: [...bodies],
     composeTree: composeTree && JSON.parse(JSON.stringify(composeTree)),
@@ -203,6 +239,7 @@ const releasedBodies = new WeakMap<
   {
     approved: AnalysisPreview;
     validateTarget?: (surface?: RemoteReviewBody["surface"]) => Promise<void>;
+    validateLibrary?: () => Promise<void>;
   }
 >();
 
@@ -231,6 +268,32 @@ export function remoteSurfaceValidator(
       Date.now() >= approved.createdAt + TTL_MS
     )
       throw new Error("Remote review approval expired");
+  };
+}
+
+export function remoteLibraryValidator(
+  body: RemoteReviewBody,
+): () => Promise<void> {
+  const release = releasedBodies.get(body);
+  if (
+    !release ||
+    body.surface !== "craft" ||
+    !body.craftLibrary ||
+    !release.validateLibrary
+  )
+    throw new Error("Remote library review is not authorized");
+  const { approved, validateLibrary } = release;
+  return async () => {
+    const assertActive = () => {
+      if (
+        committing.get(approved.id) !== approved ||
+        Date.now() >= approved.createdAt + TTL_MS
+      )
+        throw new Error("Remote library review approval expired");
+    };
+    assertActive();
+    await validateLibrary();
+    assertActive();
   };
 }
 
@@ -350,6 +413,17 @@ function canonicalPayload(preview: AnalysisPreviewInput): string {
   });
 }
 
+function canonicalLibrary(library?: CraftLibraryIntent) {
+  if (!library) return null;
+  return [
+    library.config.enabled,
+    library.config.collectionId,
+    libraryFields.map((field) => library.config.fields[field] ?? null),
+    library.title,
+    libraryFields.map((field) => library.values[field]),
+  ];
+}
+
 function canonicalCompose(compose?: ComposePreviewBinding) {
   if (!compose) return undefined;
   return [
@@ -360,6 +434,7 @@ function canonicalCompose(compose?: ComposePreviewBinding) {
     compose.remoteLayoutDigests?.wps ?? null,
     compose.remoteTargetIds?.craft ?? null,
     compose.remoteTargetIds?.wps ?? null,
+    canonicalLibrary(compose.craftLibrary),
     compose.slots.map(({ slotId, blockIds, digest }) => [
       slotId,
       blockIds,

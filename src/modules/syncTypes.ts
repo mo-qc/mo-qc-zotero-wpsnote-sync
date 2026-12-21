@@ -6,6 +6,7 @@
 import type { McpInterfaceType } from "./wpsMcpClient";
 import type { ExtractOptions } from "./zoteroItem";
 import type { SyncMappingEntry } from "./syncMapping";
+import type { CraftLibraryResult } from "./craftLibrary";
 import type { ReauthoringEnvelope } from "../types/layout";
 
 export type ConflictResolution = "overwrite" | "skip" | "create-copy";
@@ -50,6 +51,7 @@ export type SyncErrorType = "network" | "mcp" | "image" | "other";
 export type SyncOutcome = "success" | "failed" | "unknown" | "not-attempted";
 
 export interface TargetSyncResult {
+  craftLibrary?: CraftLibraryResult;
   outcome?: SyncOutcome;
   readback?: "reachable" | "unavailable" | "no-target";
   target: "wps" | "craft";
@@ -63,6 +65,7 @@ export interface TargetSyncResult {
 }
 
 export interface SyncResult {
+  craftLibrary?: CraftLibraryResult;
   outcome?: SyncOutcome;
   readback?: "reachable" | "unavailable" | "no-target";
   /** Craft 获批同步写后绑定的再加工信封（严格回读通过后才有） */

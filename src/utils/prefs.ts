@@ -5,6 +5,42 @@ import { getString } from "./locale";
 type PluginPrefsMap = _ZoteroTypes.Prefs["PluginPrefsMap"];
 
 const PREFS_PREFIX = config.prefsPrefix;
+let craftConfigurationRevision = 0;
+const craftConfigurationKeys: ReadonlyArray<keyof PluginPrefsMap> = [
+  "craftApiLink",
+  "craftApiToken",
+  "craftFolderId",
+  "craftArchiveByTag",
+  "craftLibraryEnabled",
+  "craftLibraryCollectionId",
+  "craftLibraryFields",
+  "syncTargetCraft",
+  "syncTargetWps",
+  "updateExisting",
+];
+let craftConfigurationObservers: symbol[] = [];
+
+export function getCraftConfigurationRevision(): number {
+  return craftConfigurationRevision;
+}
+
+export function startCraftConfigurationTracking(): void {
+  stopCraftConfigurationTracking();
+  craftConfigurationObservers = craftConfigurationKeys.map((key) =>
+    Zotero.Prefs.registerObserver(
+      `${PREFS_PREFIX}.${key}`,
+      () => craftConfigurationRevision++,
+      true,
+    ),
+  );
+}
+
+export function stopCraftConfigurationTracking(): void {
+  for (const observer of craftConfigurationObservers)
+    Zotero.Prefs.unregisterObserver(observer);
+  craftConfigurationObservers = [];
+  craftConfigurationRevision++;
+}
 
 /**
  * Get preference value.
@@ -25,7 +61,15 @@ export function setPref<K extends keyof PluginPrefsMap>(
   key: K,
   value: PluginPrefsMap[K],
 ) {
-  return Zotero.Prefs.set(`${PREFS_PREFIX}.${key}`, value, true);
+  const previous = getPref(key);
+  const result = Zotero.Prefs.set(`${PREFS_PREFIX}.${key}`, value, true);
+  if (
+    previous !== value &&
+    !craftConfigurationObservers.length &&
+    craftConfigurationKeys.includes(key)
+  )
+    craftConfigurationRevision++;
+  return result;
 }
 
 /**

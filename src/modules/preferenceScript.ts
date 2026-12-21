@@ -25,6 +25,7 @@ import {
   getAutoSyncLibraryIds,
 } from "../utils/prefs";
 import { bindReadingSettings } from "./ui/readingSettings";
+import { bindCraftLibrarySettings } from "./ui/craftLibrarySettings";
 import { bindAnnotationColorSettings } from "./ui/annotationColorSettings";
 import {
   bindCraftTemplateEditor,
@@ -602,6 +603,10 @@ function bindPrefEvents() {
   bindReadingSettings(doc);
   bindAnnotationColorSettings(doc, refreshTemplatePreview);
   bindCraftTemplateEditor(doc, refreshTemplatePreview);
+  const cleanupCraftLibrary = bindCraftLibrarySettings(doc);
+  doc.defaultView?.addEventListener("unload", cleanupCraftLibrary, {
+    once: true,
+  });
   renderOperationError(doc);
   const mineruRow = doc.getElementById("zws-mineru-capability");
   const selected = Zotero.getMainWindow()

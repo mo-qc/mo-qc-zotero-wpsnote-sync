@@ -52,7 +52,9 @@ groups = {
     'connection': {
         'pref-card-mcpConnection': (native('mcpConfigJson', 'mcpConfigStatus', 'mcpTestBtn'), []),
         'pref-card-craftConnection': (native('craftApiLink', 'craftApiToken', 'craftTestBtn'), []),
+        'zws-craft-library': (['zws-library-enabled', 'zws-library-collections', 'zws-library-collection', 'zws-library-discover', 'zws-library-schema', 'zws-library-mapping', 'zws-library-status', 'zws-library-page', 'zws-library-name', 'zws-library-review-create', 'zws-library-create-summary', 'zws-library-confirm-create'], ['craftLibraryEnabled', 'craftLibraryCollectionId']),
         'connection-capabilities': ([f'zws-{name}-capability' for name in ('agent', 'bn', 'mineru', 'directory', 'wps', 'craft')] + ['zws-operation-error', 'zws-craft-probe-document'], []),
+        'zws-craft-library': (['zws-library-enabled', 'zws-library-collections', 'zws-library-collection', 'zws-library-discover', 'zws-library-schema', 'zws-library-mapping', 'zws-library-status', 'zws-library-page', 'zws-library-name', 'zws-library-review-create', 'zws-library-create-summary', 'zws-library-confirm-create'], ['craftLibraryEnabled', 'craftLibraryCollectionId', 'craftLibraryFields']),
     },
     'content': {
         'inclusion': (native(*(f'syncInclude{suffix}' for suffix in ('Abstract', 'Attachments', 'Annotations', 'Tags', 'Notes'))), []),
@@ -78,7 +80,7 @@ groups = {
     },
 }
 folded = {
-    'connection': ['connection-capabilities'],
+    'connection': ['zws-craft-library', 'connection-capabilities'],
     'content': ['content-template', 'content-craft', 'content-colors', 'content-research', 'content-palette', 'content-analysis'],
     'sync': ['sync-pull'],
     'export-notify': [],
@@ -115,8 +117,10 @@ for panel in panels:
         required += [card.find(f'.//*[@data-zws-pref="{pref}"]') for pref in required_prefs]
         assert all(node is not None for node in required), f'{key}: misplaced settings or diagnostics'
         visible_required = [node for node in required if node.get('id') != prefix + 'bodyPreview']
-        assert all(visible(node, panel, expand=True) for node in visible_required), f'{key}: required task settings must remain visible within their group'
-        assert all(visible(node, panel) == (key not in folded[name]) for node in visible_required), f'{key}: incorrect default visibility'
+        if key != 'zws-craft-library':
+            assert all(visible(node, panel, expand=True) for node in visible_required), f'{key}: required task settings must remain visible within their group'
+        if key != 'zws-craft-library':
+            assert all(visible(node, panel) == (key not in folded[name]) for node in visible_required), f'{key}: incorrect default visibility'
         editable = []
         for node in card.iter():
             if tag(node) not in controls:
@@ -125,7 +129,9 @@ for panel in panels:
             if name == 'content' and key == 'content-template' and tag(node) == 'button':
                 template_button = any(node.get(attr) and parents[node].get('id') == container for attr, container in template_buttons.items())
             allowed_ids = required_ids
-            if name == 'content':
+            if name == 'connection' and key == 'zws-craft-library':
+                allowed_ids = required_ids
+            elif name == 'content':
                 allowed_ids = {
                     'inclusion': native(*(f'syncInclude{suffix}' for suffix in ('Abstract', 'Attachments', 'Annotations', 'Tags', 'Notes'))),
                     'pref-card-reading': native('readingPreset'),

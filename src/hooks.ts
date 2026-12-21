@@ -51,7 +51,12 @@ import {
 } from "./modules/ui/onboarding";
 import { registerPrefsScripts } from "./modules/preferenceScript";
 import { htmlToWpsXml } from "./utils/htmlToWps";
-import { getPref, isAutoSyncLibrary } from "./utils/prefs";
+import {
+  getPref,
+  isAutoSyncLibrary,
+  startCraftConfigurationTracking,
+  stopCraftConfigurationTracking,
+} from "./utils/prefs";
 import { operationLock } from "./utils/operationLock";
 import { createAutoSyncQueue } from "./utils/autoSyncQueue";
 import {
@@ -93,6 +98,7 @@ async function onStartup() {
   initLocale();
 
   registerPrefs();
+  startCraftConfigurationTracking();
   craftStartupProbe = createAbortController();
   void refreshCraftCapability(craftStartupProbe.signal).catch(() => undefined);
 
@@ -214,6 +220,7 @@ async function onMainWindowUnload(win: Window): Promise<void> {
 }
 
 async function onShutdown(): Promise<void> {
+  stopCraftConfigurationTracking();
   craftStartupProbe?.abort();
   craftStartupProbe = undefined;
   // 关闭前把尚未落盘的映射写入文件，并真正等待串行写链结束。

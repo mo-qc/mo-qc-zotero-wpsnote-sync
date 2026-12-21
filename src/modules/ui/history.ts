@@ -376,7 +376,22 @@ function renderHistoryDocument() {
       const noteIdCell = craftLine
         ? `${wps.id ? `WPS: ${escapeHtml(shortId(noteId))}` : "-"}<br>${craftLine}`
         : escapeHtml(shortId(noteId));
-      const searchText = `${title} ${itemKey} ${noteId} ${craftDocId} ${statusText} ${error}`;
+      const library = profile.craftLibrary;
+      const libraryOutcome = library
+        ? {
+            success: "已同步",
+            failed: "失败（正文状态不变）",
+            unknown: "结果未知，请先只读核对，不要直接重试",
+            "not-attempted": "未尝试（不代表正文未写入）",
+          }[library.outcome ?? "unknown"]
+        : "";
+      const libraryText = library
+        ? `Craft Collection ID: ${library.collectionId} · 行 ID: ${library.collectionItemId || "-"} · 索引: ${libraryOutcome} (${library.outcome ?? "unknown"}) · ${formatSyncTime(library.lastIndexSync || 0)}${library.lastIndexError ? ` · ${library.lastIndexError}` : ""}`
+        : "";
+      const libraryLine = library
+        ? `<div class="zws-history-secondary ${library.outcome === "success" ? "zws-status-success" : "zws-status-error"}" data-craft-library>${escapeHtml(libraryText)}</div>`
+        : "";
+      const searchText = `${title} ${itemKey} ${noteId} ${craftDocId} ${statusText} ${error} ${libraryText}`;
       const openBtn = noteUrl
         ? `<button data-history-action="open-note" data-item-key="${escapeHtml(itemKey)}" data-note-url="${escapeHtml(noteUrl)}" class="zws-history-btn">${getString("history-open-note")}</button>`
         : `<button class="zws-history-btn" disabled>${getString("history-open-note")}</button>`;
@@ -384,7 +399,7 @@ function renderHistoryDocument() {
 <td class="zws-history-cell zws-history-title">${escapeHtml(title)}</td>
 <td class="zws-history-cell zws-history-mono">${escapeHtml(itemKey)}</td>
 <td class="zws-history-cell zws-history-mono">${formatSyncTime(profile.lastSync)}</td>
-<td class="zws-history-cell"><span class="zws-history-status ${statusClass}"><span aria-hidden="true">●</span> ${statusText}</span></td>
+<td class="zws-history-cell"><span class="zws-history-status ${statusClass}"><span aria-hidden="true">●</span> ${statusText}</span>${libraryLine}</td>
 <td class="zws-history-cell zws-history-mono zws-history-ids" title="${escapeHtml(noteIdTitle)}">${noteIdCell}</td>
 <td class="zws-history-cell zws-history-error" title="${escapeHtml(error)}">${errorTypeLabel(errorType, errorCode)}${escapeHtml(error.slice(0, 80))}</td>
 <td class="zws-history-cell zws-history-actions">

@@ -34,6 +34,7 @@ import {
   syncItemWithLock,
 } from "../syncEngine";
 import { getCraftClient } from "../craftClient";
+import { prepareCraftLibraryIntent } from "../craftLibrary";
 import { bindRemoteTarget } from "../pko/layout/payload";
 import { getString } from "../../utils/locale";
 import {
@@ -238,7 +239,11 @@ async function prepareDistributionReview(
         target === "craft"
           ? resolveAnalysisCraftTarget(args[0])
           : resolveAnalysisWpsTarget(args[0]);
-      return bindRemoteTarget(body, id ?? "");
+      return bindRemoteTarget(
+        body,
+        id ?? "",
+        target === "craft" ? prepareCraftLibraryIntent(args[0]) : undefined,
+      );
     }),
   );
   const remoteLayoutDigests = Object.fromEntries(
@@ -250,7 +255,13 @@ async function prepareDistributionReview(
   return {
     tree,
     remote,
-    binding: { ...composeBinding(tree), remoteLayoutDigests, remoteTargetIds },
+    binding: {
+      ...composeBinding(tree),
+      remoteLayoutDigests,
+      remoteTargetIds,
+      craftLibrary: remote.find((body) => body.surface === "craft")
+        ?.craftLibrary,
+    },
   };
 }
 

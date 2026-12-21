@@ -23,6 +23,7 @@ import {
 import { getSyncTargets } from "../../utils/prefs";
 import { extractItemData } from "../zoteroItem";
 import { renderCitations } from "../analysis/notes";
+import { prepareCraftLibraryIntent } from "../craftLibrary";
 
 export async function reviewExistingSync(
   item: Zotero.Item,
@@ -49,6 +50,7 @@ export async function reviewExistingSync(
             (surface === "craft"
               ? resolveAnalysisCraftTarget(item)
               : resolveAnalysisWpsTarget(item)) ?? "",
+            surface === "craft" ? prepareCraftLibraryIntent(item) : undefined,
           );
         }),
     );
@@ -59,6 +61,8 @@ export async function reviewExistingSync(
       remote,
       binding: {
         ...composeBinding(distribution.tree),
+        craftLibrary: remote.find((body) => body.surface === "craft")
+          ?.craftLibrary,
         remoteLayoutDigests: Object.fromEntries(
           remote.map((body) => [body.surface, body.digest]),
         ),
@@ -112,7 +116,9 @@ export async function reviewExistingSync(
           (body, index) =>
             body.surface !== expectedRemote[index].surface ||
             body.digest !== expectedRemote[index].digest ||
-            body.targetId !== expectedRemote[index].targetId,
+            body.targetId !== expectedRemote[index].targetId ||
+            JSON.stringify(body.craftLibrary) !==
+              JSON.stringify(expectedRemote[index].craftLibrary),
         )
       )
         throw new Error("来源、同步内容或目标已变化，请重新预览后确认。");

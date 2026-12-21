@@ -221,6 +221,89 @@ export const ZOTERO_NATIVE_CSS = `
   font-size: 12px;
   color: var(--zws-muted);
 }
+.zws-library-intro {
+  max-width: 620px;
+  margin-bottom: 12px;
+}
+.zws-library-toggle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 600;
+}
+.zws-library-step {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 12px;
+  margin-top: 12px;
+  border: 1px solid var(--zws-border);
+  border-radius: 6px;
+}
+.zws-library-step h4 {
+  margin: 0;
+  font-size: 13px;
+}
+.zws-library-step p {
+  margin: 0;
+}
+.zws-library-action-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+}
+.zws-library-action-row .zws-help-text {
+  margin: 0;
+}
+.zws-library-step select {
+  width: 100%;
+  min-width: 0;
+}
+.zws-library-id-row {
+  align-items: flex-start;
+  flex-direction: column;
+  gap: 4px;
+}
+.zws-library-id-row .zws-input {
+  width: 100%;
+}
+.zws-library-mapping {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px 16px;
+}
+.zws-library-mapping-row {
+  display: grid;
+  grid-template-columns: minmax(90px, 0.7fr) minmax(0, 1.3fr);
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.zws-library-mapping-name {
+  color: var(--zws-muted);
+  overflow-wrap: anywhere;
+}
+.zws-library-mapping-row select {
+  width: 100%;
+  min-width: 0;
+}
+.zws-library-status {
+  margin: 10px 0;
+}
+.zws-library-template {
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid var(--zws-border);
+}
+.zws-library-template > * + * {
+  margin-top: 8px;
+}
+@media (max-width: 640px) {
+  .zws-library-mapping {
+    grid-template-columns: 1fr;
+  }
+}
 .zws-form-row + .zws-help-text {
   margin-left: 132px;
 }

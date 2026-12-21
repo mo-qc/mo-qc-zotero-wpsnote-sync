@@ -20,3 +20,9 @@ research/
 
 # WorkBuddy agent working notes (local only)
 .workbuddy/
+
+# Local planning and validation artifacts
+.lingxi/
+.ai-memory/
+.superpowers/
+.screenshots/

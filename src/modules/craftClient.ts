@@ -564,6 +564,59 @@ export class CraftClient {
     return this.request("POST", "/documents", undefined, body);
   }
 
+  async listCollections(): Promise<unknown> {
+    return this.request("GET", "/collections");
+  }
+
+  async getCollectionSchema(id: string): Promise<unknown> {
+    return this.request(
+      "GET",
+      `/collections/${encodeURIComponent(id)}/schema`,
+      { format: "schema" },
+    );
+  }
+
+  async listCollectionItems(id: string): Promise<unknown> {
+    return this.request("GET", `/collections/${encodeURIComponent(id)}/items`, {
+      maxDepth: 0,
+    });
+  }
+
+  async addCollectionItems(
+    id: string,
+    items: Array<{ title: string; properties: Record<string, unknown> }>,
+  ): Promise<unknown> {
+    return this.request(
+      "POST",
+      `/collections/${encodeURIComponent(id)}/items`,
+      undefined,
+      { items },
+    );
+  }
+
+  async updateCollectionItems(
+    id: string,
+    itemsToUpdate: Array<{
+      id: string;
+      title?: string;
+      properties: Record<string, unknown>;
+    }>,
+  ): Promise<unknown> {
+    return this.request(
+      "PUT",
+      `/collections/${encodeURIComponent(id)}/items`,
+      undefined,
+      { itemsToUpdate },
+    );
+  }
+
+  async createCollection(schema: unknown, pageId: string): Promise<unknown> {
+    return this.request("POST", "/collections", undefined, {
+      schema,
+      position: { position: "end", pageId },
+    });
+  }
+
   /** 全空间文件夹树（含内嵌子文件夹） */
   async listFolders(): Promise<{ items: CraftFolder[] }> {
     return this.request("GET", "/folders");
