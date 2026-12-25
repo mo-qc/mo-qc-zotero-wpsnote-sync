@@ -70,5 +70,5 @@ for panel in panels:
 
 index = root.find(".//*[@id='zws-craft-library']")
 assert index is not None and index.find(".//*[@id='zws-pref-apply']") is not None
-wps = root.find(".//*[@data-zws-disclosure='wps-connection']")
+wps = root.find(".//*[@data-service='wps']")
 assert wps is not None and wps.find(".//*[@preference='syncTargetWps']") is not None

@@ -6,6 +6,13 @@
 >
   <html:div class="zws-prefs-root">
     <html:div class="zws-prefs-header">
+      <html:img
+        class="zws-brand-icon"
+        src="chrome://__addonRef__/content/icons/favicon.png"
+        width="32"
+        height="32"
+        alt=""
+      />
       <html:p class="zws-subtitle" data-l10n-id="pref-subtitle" />
       <html:span
         class="zws-version"
@@ -52,9 +59,11 @@
         />
       </html:div>
       <html:div class="zws-tab-panel active" data-panel="connection">
-        <html:section class="zws-setup">
-          <html:h3 class="zws-card-title" data-l10n-id="pref-flow-start" />
-          <html:p class="zws-help-text" data-l10n-id="pref-flow-start-help" />
+        <html:section class="zws-setup zws-connection-intro">
+          <html:div>
+            <html:h3 class="zws-card-title" data-l10n-id="pref-flow-start" />
+            <html:p class="zws-help-text" data-l10n-id="pref-flow-start-help" />
+          </html:div>
           <html:div class="zws-actions">
             <html:button
               type="button"
@@ -62,221 +71,237 @@
               id="zws-settings-history"
               data-l10n-id="pref-flow-history"
             />
-            <html:button
-              type="button"
-              id="zws-settings-index"
-              class="zws-action"
-              data-l10n-id="pref-index-open"
-            />
           </html:div>
         </html:section>
-        <html:section class="zws-card">
-          <html:div class="zws-section-heading">
-            <html:h3
-              class="zws-card-title"
-              data-l10n-id="pref-card-craftConnection"
-            /><html:span
-              id="zws-craft-setup-status"
-              class="zws-connection-status"
-              role="status"
-            />
-          </html:div>
-          <checkbox
-            native="true"
-            id="zotero-prefpane-__addonRef__-syncTargetCraft"
-            preference="syncTargetCraft"
-            data-l10n-id="pref-syncTarget-craft"
-          />
-          <html:div class="zws-form-row">
-            <html:label
-              class="zws-label"
-              for="zotero-prefpane-__addonRef__-craftApiLink"
-              data-l10n-id="pref-craftApiLink"
-            />
-            <html:input
-              class="zws-input"
-              type="text"
-              id="zotero-prefpane-__addonRef__-craftApiLink"
-              preference="craftApiLink"
-              autocomplete="off"
-              spellcheck="false"
-              placeholder="https://connect.craft.do/links/{linkId}/api/v1"
-            />
-          </html:div>
-          <html:p class="zws-help-text" data-l10n-id="pref-craftApiLink-help" />
-          <html:div class="zws-form-row">
-            <html:label
-              class="zws-label"
-              for="zotero-prefpane-__addonRef__-craftApiToken"
-              data-l10n-id="pref-craftApiToken"
-            />
-            <html:input
-              class="zws-input"
-              type="password"
-              id="zotero-prefpane-__addonRef__-craftApiToken"
-              autocomplete="off"
-              spellcheck="false"
-            />
-          </html:div>
-          <html:p
-            class="zws-help-text"
-            data-l10n-id="pref-craftApiToken-help"
-          />
-          <html:div class="zws-mcp-test-row">
-            <button
-              native="true"
-              id="zotero-prefpane-__addonRef__-craftTestBtn"
-              data-l10n-id="pref-craftTest"
-            />
-            <html:span
-              id="zotero-prefpane-__addonRef__-craftTestResult"
-              class="zws-mcp-test-result"
-              role="status"
-            />
-          </html:div>
-        </html:section>
-        <html:details class="zws-card" data-zws-disclosure="craft-filing">
-          <html:summary data-l10n-id="pref-flow-filing" />
-          <html:div class="zws-form-row">
-            <html:label
-              class="zws-label"
-              for="zotero-prefpane-__addonRef__-craftFolderId"
-              data-l10n-id="pref-craftFolderId"
-            />
-            <html:input
-              class="zws-input"
-              type="text"
-              id="zotero-prefpane-__addonRef__-craftFolderId"
-              preference="craftFolderId"
-              autocomplete="off"
-              spellcheck="false"
-            />
-          </html:div>
-          <html:p
-            class="zws-help-text"
-            data-l10n-id="pref-craftFolderId-help"
-          />
-          <html:div class="zws-actions">
-            <html:button
-              type="button"
-              class="zws-action"
-              id="zws-load-craft-folders"
-              data-l10n-id="pref-flow-load-folders"
-            />
-            <html:select
-              id="zws-craft-folder-choices"
-              aria-labelledby="zws-load-craft-folders"
-              hidden="hidden"
-            /><html:span id="zws-craft-folders-status" role="status" />
-          </html:div>
-          <checkbox
-            native="true"
-            id="zotero-prefpane-__addonRef__-craftArchiveByTag"
-            preference="craftArchiveByTag"
-            data-l10n-id="pref-craftArchiveByTag"
-          />
-          <html:p
-            class="zws-help-text"
-            data-l10n-id="pref-craftArchiveByTag-help"
-          />
-        </html:details>
-        <html:details class="zws-card" data-zws-disclosure="wps-connection">
-          <html:summary class="zws-wps-summary"
-            ><html:span data-l10n-id="pref-card-mcpConnection" /><html:span
-              id="zws-wps-setup-status"
-              class="zws-connection-status"
-              role="status"
-            />
-          </html:summary>
-          <html:div class="zws-section-heading">
-            <checkbox
-              native="true"
-              id="zotero-prefpane-__addonRef__-syncTargetWps"
-              preference="syncTargetWps"
-              data-l10n-id="pref-syncTarget-wps"
-            />
-          </html:div>
-          <html:div class="zws-form-row">
-            <html:label
-              class="zws-label"
-              for="zws-wps-connection-source"
-              data-l10n-id="pref-wps-connection-source"
-            />
-            <html:select id="zws-wps-connection-source" class="zws-input">
-              <html:option
-                value="official"
-                data-l10n-id="pref-wps-connection-official"
-              />
-              <html:option
-                value="custom"
-                data-l10n-id="pref-wps-connection-custom"
-              />
-            </html:select>
-          </html:div>
-          <html:div id="zws-wps-key-fields">
-            <html:div class="zws-form-row">
-              <html:label
-                class="zws-label"
-                for="zws-wps-access-key"
-                data-l10n-id="pref-wps-access-key"
-              />
-              <html:input
-                id="zws-wps-access-key"
-                class="zws-input"
-                type="password"
-                autocomplete="off"
-                spellcheck="false"
-                aria-describedby="zws-wps-access-help"
-              />
-            </html:div>
-            <html:p
-              id="zws-wps-access-help"
-              class="zws-help-text"
-              data-l10n-id="pref-wps-access-help"
-            />
-          </html:div>
-          <html:div
-            id="zws-wps-custom-fields"
-            class="zws-form-row zws-top"
-            hidden="hidden"
+        <html:div class="zws-settings-columns">
+          <html:section
+            class="zws-card zws-connection-card"
+            data-service="craft"
           >
-            <html:label
-              class="zws-label"
-              for="zotero-prefpane-__addonRef__-mcpConfigJson"
-              data-l10n-id="pref-mcpConfigJson"
-            />
-            <html:div class="zws-field">
-              <html:textarea
-                class="zws-textarea zws-mono"
-                id="zotero-prefpane-__addonRef__-mcpConfigJson"
-                preference="mcpConfigJson"
-                rows="6"
-                spellcheck="false"
-              />
-              <html:p
-                class="zws-help-text"
-                data-l10n-id="pref-mcpConfigJson-help"
-              />
-              <html:p
-                id="zotero-prefpane-__addonRef__-mcpConfigStatus"
-                class="zws-mcp-status fallback"
+            <html:div class="zws-section-heading">
+              <html:h3
+                class="zws-card-title"
+                data-l10n-id="pref-card-craftConnection"
+              /><html:span
+                id="zws-craft-setup-status"
+                class="zws-connection-status"
                 role="status"
               />
             </html:div>
-          </html:div>
-          <html:div class="zws-mcp-test-row">
-            <button
+            <checkbox
               native="true"
-              id="zotero-prefpane-__addonRef__-mcpTestBtn"
-              data-l10n-id="pref-mcpTest"
+              id="zotero-prefpane-__addonRef__-syncTargetCraft"
+              preference="syncTargetCraft"
+              data-l10n-id="pref-syncTarget-craft"
             />
-            <html:span
-              id="zotero-prefpane-__addonRef__-mcpTestResult"
-              class="zws-mcp-test-result"
-              role="status"
+            <html:div class="zws-form-row">
+              <html:label
+                class="zws-label"
+                for="zotero-prefpane-__addonRef__-craftApiLink"
+                data-l10n-id="pref-craftApiLink"
+              />
+              <html:input
+                class="zws-input"
+                type="text"
+                id="zotero-prefpane-__addonRef__-craftApiLink"
+                preference="craftApiLink"
+                autocomplete="off"
+                spellcheck="false"
+                placeholder="https://connect.craft.do/links/{linkId}/api/v1"
+              />
+            </html:div>
+            <html:p
+              class="zws-help-text"
+              data-l10n-id="pref-craftApiLink-help"
             />
-          </html:div>
-        </html:details>
+            <html:div class="zws-form-row">
+              <html:label
+                class="zws-label"
+                for="zotero-prefpane-__addonRef__-craftApiToken"
+                data-l10n-id="pref-craftApiToken"
+              />
+              <html:input
+                class="zws-input"
+                type="password"
+                id="zotero-prefpane-__addonRef__-craftApiToken"
+                autocomplete="off"
+                spellcheck="false"
+              />
+            </html:div>
+            <html:p
+              class="zws-help-text"
+              data-l10n-id="pref-craftApiToken-help"
+            />
+            <html:div class="zws-mcp-test-row">
+              <button
+                native="true"
+                id="zotero-prefpane-__addonRef__-craftTestBtn"
+                data-l10n-id="pref-craftTest"
+              />
+              <html:span
+                id="zotero-prefpane-__addonRef__-craftTestResult"
+                class="zws-mcp-test-result"
+                role="status"
+              />
+            </html:div>
+            <html:div class="zws-actions zws-connection-links">
+              <html:button
+                type="button"
+                id="zws-settings-index"
+                class="zws-action"
+                data-l10n-id="pref-index-open"
+              />
+            </html:div>
+            <html:details
+              class="zws-connection-extra"
+              data-zws-disclosure="craft-filing"
+            >
+              <html:summary data-l10n-id="pref-flow-filing" />
+              <html:div class="zws-form-row">
+                <html:label
+                  class="zws-label"
+                  for="zotero-prefpane-__addonRef__-craftFolderId"
+                  data-l10n-id="pref-craftFolderId"
+                />
+                <html:input
+                  class="zws-input"
+                  type="text"
+                  id="zotero-prefpane-__addonRef__-craftFolderId"
+                  preference="craftFolderId"
+                  autocomplete="off"
+                  spellcheck="false"
+                />
+              </html:div>
+              <html:p
+                class="zws-help-text"
+                data-l10n-id="pref-craftFolderId-help"
+              />
+              <html:div class="zws-actions">
+                <html:button
+                  type="button"
+                  class="zws-action"
+                  id="zws-load-craft-folders"
+                  data-l10n-id="pref-flow-load-folders"
+                />
+                <html:select
+                  id="zws-craft-folder-choices"
+                  aria-labelledby="zws-load-craft-folders"
+                  hidden="hidden"
+                /><html:span id="zws-craft-folders-status" role="status" />
+              </html:div>
+              <checkbox
+                native="true"
+                id="zotero-prefpane-__addonRef__-craftArchiveByTag"
+                preference="craftArchiveByTag"
+                data-l10n-id="pref-craftArchiveByTag"
+              />
+              <html:p
+                class="zws-help-text"
+                data-l10n-id="pref-craftArchiveByTag-help"
+              />
+            </html:details>
+          </html:section>
+          <html:section class="zws-card zws-connection-card" data-service="wps">
+            <html:div class="zws-section-heading">
+              <html:h3
+                class="zws-card-title"
+                data-l10n-id="pref-card-mcpConnection"
+              /><html:span
+                id="zws-wps-setup-status"
+                class="zws-connection-status"
+                role="status"
+              />
+            </html:div>
+            <html:div class="zws-section-heading">
+              <checkbox
+                native="true"
+                id="zotero-prefpane-__addonRef__-syncTargetWps"
+                preference="syncTargetWps"
+                data-l10n-id="pref-syncTarget-wps"
+              />
+            </html:div>
+            <html:div class="zws-form-row">
+              <html:label
+                class="zws-label"
+                for="zws-wps-connection-source"
+                data-l10n-id="pref-wps-connection-source"
+              />
+              <html:select id="zws-wps-connection-source" class="zws-input">
+                <html:option
+                  value="official"
+                  data-l10n-id="pref-wps-connection-official"
+                />
+                <html:option
+                  value="custom"
+                  data-l10n-id="pref-wps-connection-custom"
+                />
+              </html:select>
+            </html:div>
+            <html:div id="zws-wps-key-fields">
+              <html:div class="zws-form-row">
+                <html:label
+                  class="zws-label"
+                  for="zws-wps-access-key"
+                  data-l10n-id="pref-wps-access-key"
+                />
+                <html:input
+                  id="zws-wps-access-key"
+                  class="zws-input"
+                  type="password"
+                  autocomplete="off"
+                  spellcheck="false"
+                  aria-describedby="zws-wps-access-help"
+                />
+              </html:div>
+              <html:p
+                id="zws-wps-access-help"
+                class="zws-help-text"
+                data-l10n-id="pref-wps-access-help"
+              />
+            </html:div>
+            <html:div
+              id="zws-wps-custom-fields"
+              class="zws-form-row zws-top"
+              hidden="hidden"
+            >
+              <html:label
+                class="zws-label"
+                for="zotero-prefpane-__addonRef__-mcpConfigJson"
+                data-l10n-id="pref-mcpConfigJson"
+              />
+              <html:div class="zws-field">
+                <html:textarea
+                  class="zws-textarea zws-mono"
+                  id="zotero-prefpane-__addonRef__-mcpConfigJson"
+                  preference="mcpConfigJson"
+                  rows="6"
+                  spellcheck="false"
+                />
+                <html:p
+                  class="zws-help-text"
+                  data-l10n-id="pref-mcpConfigJson-help"
+                />
+                <html:p
+                  id="zotero-prefpane-__addonRef__-mcpConfigStatus"
+                  class="zws-mcp-status fallback"
+                  role="status"
+                />
+              </html:div>
+            </html:div>
+            <html:div class="zws-mcp-test-row">
+              <button
+                native="true"
+                id="zotero-prefpane-__addonRef__-mcpTestBtn"
+                data-l10n-id="pref-mcpTest"
+              />
+              <html:span
+                id="zotero-prefpane-__addonRef__-mcpTestResult"
+                class="zws-mcp-test-result"
+                role="status"
+              />
+            </html:div>
+          </html:section>
+        </html:div>
       </html:div>
       <html:div class="zws-tab-panel" data-panel="index">
         <html:section class="zws-card zws-index-hero">
@@ -306,73 +331,77 @@
             class="zws-help-text zws-library-step-help"
             data-l10n-id="pref-flow-index-toggle-help"
           />
-          <html:section class="zws-library-step">
-            <html:h4 data-l10n-id="pref-index-location" />
-            <html:div class="zws-library-action-row">
-              <html:button
-                id="zws-library-discover"
-                type="button"
-                data-l10n-id="pref-index-discover"
+          <html:div class="zws-settings-columns zws-library-columns">
+            <html:section class="zws-library-step">
+              <html:h4 data-l10n-id="pref-index-location" />
+              <html:div class="zws-library-action-row">
+                <html:button
+                  id="zws-library-discover"
+                  class="zws-action"
+                  type="button"
+                  data-l10n-id="pref-index-discover"
+                />
+              </html:div>
+              <html:label for="zws-library-collections"
+                >目标 Collection</html:label
+              >
+              <html:select id="zws-library-collections" disabled="disabled"
+                ><html:option value="">请先读取可用 Collection</html:option>
+              </html:select>
+              <html:label for="zws-library-collection"
+                >或直接填写 Collection ID</html:label
+              >
+              <html:input
+                class="zws-input"
+                id="zws-library-collection"
+                type="text"
+                data-zws-pref="craftLibraryCollectionId"
+                aria-describedby="zws-library-collection-help"
+                data-l10n-attrs="title"
               />
-            </html:div>
-            <html:label for="zws-library-collections"
-              >目标 Collection</html:label
-            >
-            <html:select id="zws-library-collections" disabled="disabled"
-              ><html:option value="">请先读取可用 Collection</html:option>
-            </html:select>
-            <html:label for="zws-library-collection"
-              >或直接填写 Collection ID</html:label
-            >
-            <html:input
-              class="zws-input"
-              id="zws-library-collection"
-              type="text"
-              data-zws-pref="craftLibraryCollectionId"
-              aria-describedby="zws-library-collection-help"
-              data-l10n-attrs="title"
-            />
-            <html:small id="zws-library-collection-help" class="zws-help-text"
-              >正文将写入此 Collection 中对应文献的行详情页。</html:small
-            >
-          </html:section>
-          <html:section class="zws-library-step">
-            <html:h4 data-l10n-id="pref-index-properties-heading" />
-            <html:div class="zws-library-action-row">
-              <html:button
-                id="zws-library-schema"
-                type="button"
-                data-l10n-id="pref-index-match-properties"
+              <html:small id="zws-library-collection-help" class="zws-help-text"
+                >正文将写入此 Collection 中对应文献的行详情页。</html:small
+              >
+            </html:section>
+            <html:section class="zws-library-step">
+              <html:h4 data-l10n-id="pref-index-properties-heading" />
+              <html:div class="zws-library-action-row">
+                <html:button
+                  id="zws-library-schema"
+                  class="zws-action"
+                  type="button"
+                  data-l10n-id="pref-index-match-properties"
+                />
+              </html:div>
+              <html:small
+                class="zws-help-text"
+                data-l10n-id="pref-index-native-help"
               />
-            </html:div>
-            <html:small
-              class="zws-help-text"
-              data-l10n-id="pref-index-native-help"
-            />
-            <html:textarea
-              id="zws-library-fields"
-              data-zws-pref="craftLibraryFields"
-              aria-describedby="zws-library-fields-help"
-              data-l10n-attrs="title"
-              title="字段映射只决定索引中由插件维护的字段；其他 Collection 属性保持不变。"
-              hidden="hidden"
-            />
-            <html:small id="zws-library-fields-help" class="zws-help-text"
-              >Zotero
-              标识用于匹配条目。详情链接可选，填入后指向行详情页。</html:small
-            >
-            <html:div id="zws-library-mapping" class="zws-library-mapping" />
-            <html:p
-              id="zws-library-status"
-              class="zws-help-text zws-library-status"
-              role="status"
-              aria-live="polite"
-            />
-          </html:section>
+              <html:textarea
+                id="zws-library-fields"
+                data-zws-pref="craftLibraryFields"
+                aria-describedby="zws-library-fields-help"
+                data-l10n-attrs="title"
+                title="字段映射只决定索引中由插件维护的字段；其他 Collection 属性保持不变。"
+                hidden="hidden"
+              />
+              <html:small id="zws-library-fields-help" class="zws-help-text"
+                >Zotero
+                标识用于匹配条目。详情链接可选，填入后指向行详情页。</html:small
+              >
+              <html:div id="zws-library-mapping" class="zws-library-mapping" />
+              <html:p
+                id="zws-library-status"
+                class="zws-help-text zws-library-status"
+                role="status"
+                aria-live="polite"
+              />
+            </html:section>
+          </html:div>
           <html:div class="zws-actions">
             <html:button
               type="button"
-              class="zws-action"
+              class="zws-action zws-primary"
               id="zws-pref-apply"
               data-l10n-id="pref-flow-index-save"
             />
@@ -660,90 +689,95 @@
         </html:section>
       </html:div>
       <html:div class="zws-tab-panel" data-panel="sync">
-        <html:div class="zws-card">
-          <html:h3 class="zws-card-title" data-l10n-id="pref-card-autoSync" />
-          <html:p class="zws-help-text" data-l10n-id="pref-flow-auto-help" />
-          <html:div class="zws-check-group">
-            <checkbox
-              native="true"
-              id="zotero-prefpane-__addonRef__-autoSyncEnabled"
-              preference="autoSyncEnabled"
-              data-l10n-id="pref-autoSyncEnabled"
-            />
-          </html:div>
-          <html:div id="zws-auto-scope">
-            <checkbox
-              native="true"
-              id="zotero-prefpane-__addonRef__-autoSyncOnModify"
-              preference="autoSyncOnModify"
-              data-l10n-id="pref-autoSyncOnModify"
-            />
-            <html:div class="zws-form-row">
-              <html:label
-                class="zws-label"
-                for="zotero-prefpane-__addonRef__-autoSyncTag"
-                data-l10n-id="pref-autoSyncTag"
-              />
-              <html:input
-                class="zws-input"
-                type="text"
-                id="zotero-prefpane-__addonRef__-autoSyncTag"
-                preference="autoSyncTag"
-                placeholder="例如：同步到笔记"
+        <html:div class="zws-settings-columns zws-automation-columns">
+          <html:div class="zws-card">
+            <html:h3 class="zws-card-title" data-l10n-id="pref-card-autoSync" />
+            <html:p class="zws-help-text" data-l10n-id="pref-flow-auto-help" />
+            <html:div class="zws-check-group">
+              <checkbox
+                native="true"
+                id="zotero-prefpane-__addonRef__-autoSyncEnabled"
+                preference="autoSyncEnabled"
+                data-l10n-id="pref-autoSyncEnabled"
               />
             </html:div>
-            <html:p
-              class="zws-help-text"
-              data-l10n-id="pref-autoSyncTag-help"
-            />
-            <html:div class="zws-form-row">
-              <html:label
-                class="zws-label"
-                data-l10n-id="pref-autoSyncLibraries"
+            <html:div id="zws-auto-scope">
+              <checkbox
+                native="true"
+                id="zotero-prefpane-__addonRef__-autoSyncOnModify"
+                preference="autoSyncOnModify"
+                data-l10n-id="pref-autoSyncOnModify"
               />
-              <html:div
-                id="zotero-prefpane-__addonRef__-libraryList"
-                class="zws-checkbox-stack"
+              <html:div class="zws-form-row">
+                <html:label
+                  class="zws-label"
+                  for="zotero-prefpane-__addonRef__-autoSyncTag"
+                  data-l10n-id="pref-autoSyncTag"
+                />
+                <html:input
+                  class="zws-input"
+                  type="text"
+                  id="zotero-prefpane-__addonRef__-autoSyncTag"
+                  preference="autoSyncTag"
+                  placeholder="例如：同步到笔记"
+                />
+              </html:div>
+              <html:p
+                class="zws-help-text"
+                data-l10n-id="pref-autoSyncTag-help"
+              />
+              <html:div class="zws-form-row">
+                <html:label
+                  class="zws-label"
+                  data-l10n-id="pref-autoSyncLibraries"
+                />
+                <html:div
+                  id="zotero-prefpane-__addonRef__-libraryList"
+                  class="zws-checkbox-stack"
+                />
+              </html:div>
+              <html:p
+                class="zws-help-text"
+                data-l10n-id="pref-autoSyncLibraries-help"
               />
             </html:div>
-            <html:p
-              class="zws-help-text"
-              data-l10n-id="pref-autoSyncLibraries-help"
-            />
           </html:div>
+          <html:section class="zws-card">
+            <html:h3
+              class="zws-card-title"
+              data-l10n-id="pref-card-changePoll"
+            />
+            <html:p class="zws-help-text" data-l10n-id="pref-changePoll-help" />
+            <checkbox
+              native="true"
+              id="zotero-prefpane-__addonRef__-changePollEnabled"
+              preference="changePollEnabled"
+              data-l10n-id="pref-changePollEnabled"
+            />
+            <html:div id="zws-reminder-options">
+              <html:div class="zws-form-row">
+                <html:label
+                  class="zws-label"
+                  for="zotero-prefpane-__addonRef__-changePollInterval"
+                  data-l10n-id="pref-changePollInterval"
+                />
+                <html:input
+                  class="zws-input"
+                  type="number"
+                  min="5"
+                  id="zotero-prefpane-__addonRef__-changePollInterval"
+                  preference="changePollInterval"
+                />
+              </html:div>
+              <checkbox
+                native="true"
+                id="zotero-prefpane-__addonRef__-quietMode"
+                preference="quietMode"
+                data-l10n-id="pref-ui-quiet-mode"
+              />
+            </html:div>
+          </html:section>
         </html:div>
-        <html:section class="zws-card">
-          <html:h3 class="zws-card-title" data-l10n-id="pref-card-changePoll" />
-          <html:p class="zws-help-text" data-l10n-id="pref-changePoll-help" />
-          <checkbox
-            native="true"
-            id="zotero-prefpane-__addonRef__-changePollEnabled"
-            preference="changePollEnabled"
-            data-l10n-id="pref-changePollEnabled"
-          />
-          <html:div id="zws-reminder-options">
-            <html:div class="zws-form-row">
-              <html:label
-                class="zws-label"
-                for="zotero-prefpane-__addonRef__-changePollInterval"
-                data-l10n-id="pref-changePollInterval"
-              />
-              <html:input
-                class="zws-input"
-                type="number"
-                min="5"
-                id="zotero-prefpane-__addonRef__-changePollInterval"
-                preference="changePollInterval"
-              />
-            </html:div>
-            <checkbox
-              native="true"
-              id="zotero-prefpane-__addonRef__-quietMode"
-              preference="quietMode"
-              data-l10n-id="pref-ui-quiet-mode"
-            />
-          </html:div>
-        </html:section>
         <html:details class="zws-card" data-zws-disclosure="sync-pull">
           <html:summary data-l10n-id="pref-card-increment" />
           <html:p class="zws-help-text" data-l10n-id="pref-flow-write-help" />
@@ -803,47 +837,61 @@
       <html:div class="zws-tab-panel" data-panel="export-notify">
         <html:div class="zws-card">
           <html:h3 class="zws-card-title" data-l10n-id="pref-card-markdown" />
-          <html:label
-            for="zotero-prefpane-__addonRef__-markdownDirectory"
-            data-l10n-id="pref-markdown-directory"
+          <html:div class="zws-export-grid">
+            <html:div class="zws-export-field">
+              <html:label
+                for="zotero-prefpane-__addonRef__-markdownDirectory"
+                data-l10n-id="pref-markdown-directory"
+              />
+              <html:input
+                class="zws-input"
+                type="text"
+                id="zotero-prefpane-__addonRef__-markdownDirectory"
+                preference="markdownDirectory"
+              />
+            </html:div>
+            <html:div class="zws-export-field">
+              <html:label
+                for="zws-markdown-nickname"
+                data-l10n-id="pref-markdown-nickname"
+              />
+              <html:input
+                class="zws-input"
+                type="text"
+                id="zws-markdown-nickname"
+                preference="markdownNickname"
+              />
+            </html:div>
+            <html:div class="zws-export-field">
+              <html:label
+                for="zws-markdown-subdirectory"
+                data-l10n-id="pref-markdown-subdirectory"
+              />
+              <html:input
+                class="zws-input"
+                type="text"
+                id="zws-markdown-subdirectory"
+                preference="markdownSubdirectory"
+              />
+            </html:div>
+            <html:div class="zws-export-field">
+              <html:label
+                for="zws-markdown-images"
+                data-l10n-id="pref-markdown-images"
+              />
+              <html:input
+                class="zws-input"
+                type="text"
+                id="zws-markdown-images"
+                preference="markdownImagesDirectory"
+              />
+            </html:div>
+          </html:div>
+          <button
+            id="zws-markdown-test"
+            native="true"
+            data-l10n-id="pref-markdown-test"
           />
-          <html:input
-            class="zws-input"
-            type="text"
-            id="zotero-prefpane-__addonRef__-markdownDirectory"
-            preference="markdownDirectory"
-          />
-          <html:label
-            for="zws-markdown-nickname"
-            data-l10n-id="pref-markdown-nickname"
-          />
-          <html:input
-            class="zws-input"
-            type="text"
-            id="zws-markdown-nickname"
-            preference="markdownNickname"
-          />
-          <html:label
-            for="zws-markdown-subdirectory"
-            data-l10n-id="pref-markdown-subdirectory"
-          />
-          <html:input
-            class="zws-input"
-            type="text"
-            id="zws-markdown-subdirectory"
-            preference="markdownSubdirectory"
-          />
-          <html:label
-            for="zws-markdown-images"
-            data-l10n-id="pref-markdown-images"
-          />
-          <html:input
-            class="zws-input"
-            type="text"
-            id="zws-markdown-images"
-            preference="markdownImagesDirectory"
-          />
-          <button id="zws-markdown-test" data-l10n-id="pref-markdown-test" />
           <html:p
             id="zws-markdown-test-result"
             role="status"
