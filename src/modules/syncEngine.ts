@@ -21,11 +21,20 @@ import { getString } from "../utils/locale";
 import { getCraftClient } from "./craftClient";
 import {
   prepareCraftLibraryIntent,
+  upsertCraftLibrary,
+  type CraftLibraryIntent,
   type CraftLibraryConfig,
   type CraftLibraryResult,
 } from "./craftLibrary";
 import { syncItemCraft } from "./craftSync";
-import { getAllMappings, recordSyncResult, mappingKeyFor } from "./syncMapping";
+import {
+  getAllMappings,
+  getCraftLibraryState,
+  mappingKeyFor,
+  recordSyncResult,
+  setCraftLibraryState,
+} from "./syncMapping";
+import { computeContentHash } from "../utils/contentHash";
 import { runWithConcurrency } from "../utils/concurrencyHelper";
 import { operationLock, withOperationLock } from "../utils/operationLock";
 import { checkCancelled } from "../utils/cancellation";
@@ -146,6 +155,90 @@ async function observeUnknownTarget(
     return options?.signal?.aborted ? "unavailable" : "reachable";
   } catch {
     return "unavailable";
+  }
+}
+
+async function syncCraftLibraryIndex(
+  item: Zotero.Item,
+  detail: SyncResult,
+  approved: CraftLibraryIntent | undefined,
+  validateApproval: (() => Promise<void>) | undefined,
+  signal?: AbortSignal,
+): Promise<CraftLibraryResult | undefined> {
+  let intent: CraftLibraryIntent | undefined;
+  let collectionId = approved?.config.collectionId || "";
+  let previous: ReturnType<typeof getCraftLibraryState>;
+  let latestState: ReturnType<typeof getCraftLibraryState>;
+  let latestResult: CraftLibraryResult | undefined;
+  let scope = "";
+  let key = "";
+  let result: CraftLibraryResult;
+  try {
+    intent = prepareCraftLibraryIntent(item);
+    if (!intent && !approved) return undefined;
+    collectionId = (approved ?? intent)!.config.collectionId;
+    const cfg = getCraftConfig();
+    scope = JSON.stringify([
+      cfg.link,
+      computeContentHash(cfg.token),
+      collectionId,
+    ]);
+    key = mappingKeyFor(item);
+    previous = getCraftLibraryState(key, scope);
+    latestState = previous;
+    const stopped = (message: string): CraftLibraryResult => ({
+      ...previous,
+      collectionId,
+      outcome: "not-attempted",
+      lastIndexError: message,
+    });
+    if (!approved || !validateApproval)
+      result = stopped("文献库索引需在远端同步预览中确认，本次未写入索引");
+    else if (JSON.stringify(intent) !== JSON.stringify(approved))
+      result = stopped("文献库配置或元数据已改变，请重新预览");
+    else if (!detail.noteId || !detail.noteUrl)
+      result = stopped("正文未返回可用的详情文档地址");
+    else {
+      const revision = getCraftConfigurationRevision();
+      const beforeWrite = async () => {
+        checkCancelled(signal);
+        await validateApproval();
+        if (
+          revision !== getCraftConfigurationRevision() ||
+          JSON.stringify(prepareCraftLibraryIntent(item)) !==
+            JSON.stringify(approved) ||
+          JSON.stringify(getCraftConfig()) !== JSON.stringify(cfg)
+        )
+          throw new Error("文献库目标或字段已改变，请重新预览");
+      };
+      await beforeWrite();
+      result = await upsertCraftLibrary(
+        getCraftClient(cfg.link, cfg.token, signal),
+        approved,
+        { id: detail.noteId, url: detail.noteUrl },
+        previous,
+        beforeWrite,
+        (state) => {
+          latestState = state;
+          return setCraftLibraryState(key, scope, collectionId, state);
+        },
+      );
+    }
+    latestResult = result;
+    await setCraftLibraryState(key, scope, collectionId, result);
+    return result;
+  } catch (error) {
+    // Index failure must never undo or misreport a successful detail write.
+    const retained = latestResult || latestState || previous;
+    return {
+      ...(retained || {}),
+      collectionId,
+      outcome:
+        latestResult?.outcome ??
+        latestState?.outcome ??
+        (retained?.pendingCreate ? "unknown" : "failed"),
+      lastIndexError: error instanceof Error ? error.message : String(error),
+    };
   }
 }
 
