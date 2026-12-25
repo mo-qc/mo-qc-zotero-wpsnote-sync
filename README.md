@@ -1,6 +1,6 @@
 # Zotero → WPS/Craft Notes Sync
 
-[![zotero target version](https://img.shields.io/badge/Zotero-10%2B-green?style=flat-square&logo=zotero&logoColor=CC2936)](https://www.zotero.org)
+[![zotero target version](https://img.shields.io/badge/Zotero-10%2B-green?style=flat-square&logo=zotero&logoColor=CC2936)](https://www.zotero.org) [![Zotero Plugins grade](https://zoteroplugins.org/badge/mo-qc-zotero-wpsnote-sync.svg)](https://zoteroplugins.org/p/mo-qc-zotero-wpsnote-sync)
 
 A Zotero 10+ plugin that syncs literature items, notes, PDF links, and annotations to **WPS Notes** via the WPS MCP (Model Context Protocol) endpoint, with controlled two-way sync back into Zotero.
 
