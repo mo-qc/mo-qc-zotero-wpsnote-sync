@@ -150,6 +150,21 @@ describe("blockDiff", function () {
       ]);
     });
 
+    it("updates existing native table content in place but replaces plain text", function () {
+      const oldTable = "| A | B |\n| --- | --- |\n| 1 | 2 |";
+      const newTable = oldTable + "\n| 3 | 4 |";
+      const blocks = remote(["A", oldTable, "C"]);
+      expect(
+        buildDiffPlan(blocks, ["A", newTable, "C"])!.deletes,
+      ).to.deep.equal(["r1"]);
+      expect(
+        buildDiffPlan(
+          [blocks[0], { ...blocks[1], type: "table" }, blocks[2]],
+          ["A", newTable, "C"],
+        )!.puts,
+      ).to.deep.equal([{ id: "r1", markdown: newTable }]);
+    });
+
     it("demoted tail block uses null anchor", function () {
       const plan = buildDiffPlan(remote(["A", "B"]), ["A", "Y1\n\nY2"]);
       expect(plan!.deletes).to.deep.equal(["r1"]);

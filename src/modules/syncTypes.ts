@@ -6,6 +6,7 @@
 import type { McpInterfaceType } from "./wpsMcpClient";
 import type { ExtractOptions } from "./zoteroItem";
 import type { SyncMappingEntry } from "./syncMapping";
+import type { CraftLibraryResult } from "./craftLibrary";
 import type { ReauthoringEnvelope } from "../types/layout";
 
 export type ConflictResolution = "overwrite" | "skip" | "create-copy";
@@ -14,7 +15,15 @@ export type ConflictResolution = "overwrite" | "skip" | "create-copy";
 export type ConflictKind = "item" | "wps" | "craft" | "both";
 
 export interface SyncOptions {
+  /** A fixed item selection supplied by a UI command. */
+  items?: Zotero.Item[];
   pane?: ReturnType<typeof Zotero.getActiveZoteroPane> | null;
+  /** Set false to bypass Collection routing, for example for a standalone sync probe. */
+  indexCraft?: boolean;
+  /** @deprecated This flag has no effect. */
+  directCraft?: boolean;
+  /** If supplied, synchronize only this subset of enabled destinations. */
+  targets?: readonly ("wps" | "craft")[];
   remoteReview?: object;
   reviewItem?: (
     item: Zotero.Item,
@@ -25,10 +34,16 @@ export interface SyncOptions {
   addTags?: string[];
   updateExisting?: boolean;
   incrementalSync?: boolean;
+  confirmCraftOverwrite?: (title: string) => Promise<boolean>;
+  confirmCraftRecovery?: (title: string) => Promise<boolean>;
+  confirmWpsReplacement?: (title: string) => Promise<boolean>;
   promptOnConflict?: boolean;
   titleTemplate?: string;
   bodyTemplate?: string;
+  /** Select a full-text source by attachment key, or explicitly omit it. */
+  paperSource?: string | null;
   include?: ExtractOptions;
+  excludeNoteIds?: readonly number[];
   concurrency?: number;
   onTargetProgress?: (
     target: "wps" | "craft",
@@ -50,6 +65,7 @@ export type SyncErrorType = "network" | "mcp" | "image" | "other";
 export type SyncOutcome = "success" | "failed" | "unknown" | "not-attempted";
 
 export interface TargetSyncResult {
+  craftLibrary?: CraftLibraryResult;
   outcome?: SyncOutcome;
   readback?: "reachable" | "unavailable" | "no-target";
   target: "wps" | "craft";
@@ -60,9 +76,12 @@ export interface TargetSyncResult {
   noteId?: string;
   noteUrl?: string;
   error?: string;
+  warning?: string;
+  paper?: { images: number; missing: number };
 }
 
 export interface SyncResult {
+  craftLibrary?: CraftLibraryResult;
   outcome?: SyncOutcome;
   readback?: "reachable" | "unavailable" | "no-target";
   /** Craft 获批同步写后绑定的再加工信封（严格回读通过后才有） */
@@ -81,6 +100,7 @@ export interface SyncResult {
    * 出现该标记时不提交完整内容基准，下次同步会重试剩余部分。
    */
   partialWarning?: string;
+  paper?: TargetSyncResult["paper"];
   /** WPS 分区 marker 块 id（本次写入后记录，随 recordSyncResult 落映射） */
   wpsMarkerBlockId?: string;
   /** 已执行端的独立结果 */

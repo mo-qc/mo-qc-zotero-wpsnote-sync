@@ -8,9 +8,11 @@
  */
 
 import type { ReauthoringEnvelope } from "../types/layout";
+import type { LibraryState } from "./craftLibrary";
 import { getPref, setPref } from "../utils/prefs";
 import {
   initMappingStore,
+  flushMappingMirror,
   parseMappingPref,
   scheduleMappingMirror,
   serializeMappingMeta,
@@ -22,7 +24,47 @@ import {
 const PREF_KEY = "syncMapping";
 const META_PREF_KEY = "syncMappingMeta";
 
+export type WpsPendingWrite = {
+  documentId?: string;
+  noteUrl?: string;
+  replacesNoteId?: string;
+  bodyHash: string;
+  initialize?: boolean;
+  paperMarkerId?: string;
+  paperKey?: string;
+  paperNoteImages?: boolean;
+  paperRegion?: import("./paperRegion").PaperRegionProgress;
+  region?: import("./wpsMcpClient").WpsRegionProgress;
+};
+
+export function setWpsPendingWrite(itemKey: string, pending?: WpsPendingWrite) {
+  const key = normalizeMappingKey(itemKey);
+  const mapping = loadMapping();
+  const entry = { ...(mapping[key] ?? { lastSync: 0 }) };
+  if (pending) entry.wpsPending = pending;
+  else delete entry.wpsPending;
+  mapping[key] = entry;
+  saveMapping(mapping);
+  checkpointMapping();
+}
+
+export type MappingTarget = "wps" | "craft";
+
+export interface TargetAttempt {
+  lastSync: number;
+  success: boolean;
+  outcome?: "success" | "failed" | "unknown" | "not-attempted";
+  error?: string;
+  errorType?: string;
+  errorCode?: number | string;
+  itemModified?: string;
+}
+
 export interface SyncMappingEntry {
+  targets?: Partial<Record<MappingTarget, TargetAttempt>>;
+  wpsPending?: WpsPendingWrite;
+  paperSources?: Partial<Record<MappingTarget, string | null>>;
+  paperMedia?: Partial<Record<MappingTarget, string[]>>;
   /** Craft 获批同步写后绑定的再加工信封（严格回读通过后更新） */
   craftEnvelope?: ReauthoringEnvelope;
   noteId?: string;
@@ -46,6 +88,9 @@ export interface SyncMappingEntry {
   lastErrorCode?: number | string;
   /** 上次回流拉取写入的 Zotero 子笔记 id（重复拉取时更新该子笔记而非新建） */
   pullNoteId?: string;
+  wpsPullHash?: string;
+  wpsPullSource?: string;
+  craftPullSource?: string;
   craftPullNoteId?: string;
   craftPullHash?: string;
   /** Zotero 区渲染内容指纹（不含同步脚注）：相同则零请求跳过写入 */
@@ -58,6 +103,7 @@ export interface SyncMappingEntry {
   /** Craft 分区标记块 id：标记之前为 Zotero 区（同步器独占），之后为用户笔记区（永不覆盖） */
   markerBlockId?: string;
   craftOwnership?: string;
+  craftLibraries?: Record<string, LibraryState & { collectionId: string }>;
   /** WPS 分区标记块 id：与 Craft markerBlockId 并存，双目标同时开时互不覆盖 */
   wpsMarkerBlockId?: string;
 }
@@ -84,6 +130,31 @@ export function getCraftNoteUrl(entry: SyncMappingEntry): string {
 }
 
 /** 各目标独立的内容基准；旧 contentHash 只作为 Craft 的兼容回退。 */
+/** A shared legacy result is attributable only when exactly one target was mapped. */
+export function getTargetAttempt(
+  entry: SyncMappingEntry | undefined,
+  target: MappingTarget,
+): TargetAttempt | undefined {
+  if (!entry) return undefined;
+  if (entry.targets?.[target]) return entry.targets[target];
+  const only =
+    entry.noteId && !entry.craftDocId
+      ? "wps"
+      : entry.craftDocId && !entry.noteId
+        ? "craft"
+        : undefined;
+  if (entry.targets || only !== target || entry.lastSuccess === undefined)
+    return undefined;
+  return {
+    lastSync: entry.lastSync,
+    success: entry.lastSuccess,
+    error: entry.lastError,
+    errorType: entry.lastErrorType,
+    errorCode: entry.lastErrorCode,
+    itemModified: entry.itemModified,
+  };
+}
+
 export function getWpsContentHash(entry: SyncMappingEntry): string {
   return entry.wpsContentHash || "";
 }
@@ -191,7 +262,10 @@ function persistToPref(mapping: SyncMapping): void {
     setPref(PREF_KEY, JSON.stringify(mapping) as any);
     if (storageMode === "file") {
       // 兜底写入必须留时间戳：启动时据此判断 pref 是否比文件新
-      mappingMeta = { v: MAPPING_META_VERSION, prefSavedAt: Date.now() };
+      mappingMeta = {
+        v: MAPPING_META_VERSION,
+        prefSavedAt: Math.max(Date.now(), mappingMeta.prefSavedAt + 1),
+      };
       setPref(META_PREF_KEY, serializeMappingMeta(mappingMeta) as any);
     }
   } catch (e) {
@@ -204,7 +278,10 @@ export function checkpointMapping(): void {
     throw new Error("Craft 同步映射保存失败。");
   }
   if (storageMode === "file") {
-    mappingMeta = { v: MAPPING_META_VERSION, prefSavedAt: Date.now() + 1 };
+    mappingMeta = {
+      v: MAPPING_META_VERSION,
+      prefSavedAt: Math.max(Date.now() + 1, mappingMeta.prefSavedAt + 1),
+    };
     if (setPref(META_PREF_KEY, serializeMappingMeta(mappingMeta)) === false) {
       throw new Error("Craft 同步映射保存失败。");
     }
@@ -307,6 +384,34 @@ export function getCraftMappedEntry(
   return undefined;
 }
 
+export function getCraftLibraryState(
+  itemKey: string,
+  scope: string,
+): LibraryState | undefined {
+  return loadMapping()[normalizeMappingKey(itemKey)]?.craftLibraries?.[scope];
+}
+
+export async function setCraftLibraryState(
+  itemKey: string,
+  scope: string,
+  collectionId: string,
+  state: LibraryState,
+): Promise<void> {
+  itemKey = normalizeMappingKey(itemKey);
+  const mapping = loadMapping();
+  const previous = mapping[itemKey] || { lastSync: 0 };
+  mapping[itemKey] = {
+    ...previous,
+    craftLibraries: {
+      ...previous.craftLibraries,
+      [scope]: { ...state, collectionId, lastIndexSync: Date.now() },
+    },
+  };
+  saveMapping(mapping);
+  await flushMappingMirror();
+  checkpointMapping();
+}
+
 export function getMappedNote(
   itemKey: string,
 ): { noteId: string; noteUrl: string } | undefined {
@@ -321,6 +426,8 @@ export function recordSyncResult(
   itemKey: string,
   result: {
     success: boolean;
+    target?: MappingTarget;
+    outcome?: TargetAttempt["outcome"];
     title?: string;
     noteId?: string;
     noteUrl?: string;
@@ -339,6 +446,8 @@ export function recordSyncResult(
     craftOwnership?: string;
     wpsMarkerBlockId?: string;
     craftEnvelope?: ReauthoringEnvelope;
+    paperSource?: string | null;
+    paperMedia?: string[];
   },
 ): void {
   itemKey = normalizeMappingKey(itemKey);
@@ -351,16 +460,56 @@ export function recordSyncResult(
     lastErrorType: result.errorType,
     lastErrorCode: result.errorCode,
   };
+  const previous = mapping[itemKey];
+  if (result.target) {
+    const other = result.target === "wps" ? "craft" : "wps";
+    const otherAttempt = getTargetAttempt(previous, other);
+    entry.targets = {
+      ...previous?.targets,
+      ...(otherAttempt ? { [other]: otherAttempt } : {}),
+      [result.target]: {
+        lastSync: entry.lastSync,
+        success: result.success,
+        outcome: result.outcome ?? (result.success ? "success" : "failed"),
+        error: result.error,
+        errorType: result.errorType,
+        errorCode: result.errorCode,
+        itemModified:
+          result.success && result.itemModified !== undefined
+            ? result.itemModified
+            : getTargetAttempt(previous, result.target)?.itemModified,
+      },
+    };
+  }
   if (result.title) {
     entry.title = result.title;
   }
   if (result.noteId) {
+    if (previous?.noteId && previous.noteId !== result.noteId) {
+      delete entry.noteModified;
+      delete entry.wpsContentHash;
+      delete entry.wpsMarkerBlockId;
+      delete entry.wpsPullHash;
+      delete entry.wpsPullSource;
+      delete entry.noteUrl;
+    }
     entry.noteId = result.noteId;
   }
   if (result.noteUrl) {
     entry.noteUrl = result.noteUrl;
   }
   if (result.craftDocId) {
+    if (previous?.craftDocId && previous.craftDocId !== result.craftDocId) {
+      for (const field of CRAFT_MAPPING_FIELDS) delete entry[field];
+      delete entry.craftPullNoteId;
+      delete entry.craftPullSource;
+      delete entry.craftPullHash;
+      if (!entry.noteId) {
+        delete entry.noteUrl;
+        delete entry.noteModified;
+        delete entry.contentHash;
+      }
+    }
     entry.craftDocId = result.craftDocId;
   }
   if (result.craftNoteUrl) {
@@ -394,6 +543,16 @@ export function recordSyncResult(
     entry.craftOwnership = result.craftOwnership;
   if (result.craftEnvelope !== undefined)
     entry.craftEnvelope = result.craftEnvelope;
+  if (result.success && result.target && result.paperSource !== undefined) {
+    entry.paperSources = {
+      ...entry.paperSources,
+      [result.target]: result.paperSource,
+    };
+    const media = { ...entry.paperMedia };
+    if (result.paperMedia) media[result.target] = [...result.paperMedia];
+    else delete media[result.target];
+    entry.paperMedia = media;
+  }
   mapping[itemKey] = entry;
   saveMapping(mapping);
 }
@@ -445,7 +604,25 @@ export function clearTargetMapping(
     delete entry.noteModified;
     delete entry.contentHash;
   }
-  if (!entry.noteId && !entry.craftDocId) {
+  if (entry.targets) delete entry.targets[target];
+  if (target === "wps") {
+    delete entry.pullNoteId;
+    delete entry.wpsPullHash;
+    delete entry.wpsPullSource;
+  } else {
+    delete entry.craftPullNoteId;
+    delete entry.craftPullHash;
+    delete entry.craftPullSource;
+  }
+  if (
+    !entry.noteId &&
+    !entry.craftDocId &&
+    !entry.craftLibraries &&
+    !entry.craftTargetExplicit &&
+    !entry.targets?.wps &&
+    !entry.targets?.craft &&
+    !entry.wpsPending
+  ) {
     delete mapping[itemKey];
   } else {
     mapping[itemKey] = entry;
@@ -477,6 +654,8 @@ export function recordPullNoteId(
   itemKey: string,
   pullNoteId: string,
   craftHash?: string,
+  wpsHash?: string,
+  sourceId?: string,
 ): void {
   itemKey = normalizeMappingKey(itemKey);
   const mapping = loadMapping();
@@ -485,8 +664,11 @@ export function recordPullNoteId(
   if (craftHash !== undefined) {
     entry.craftPullNoteId = pullNoteId;
     entry.craftPullHash = craftHash;
+    entry.craftPullSource = sourceId ?? entry.craftDocId;
   } else {
     entry.pullNoteId = pullNoteId;
+    entry.wpsPullHash = wpsHash;
+    entry.wpsPullSource = sourceId ?? entry.noteId;
   }
   mapping[itemKey] = entry;
   saveMapping(mapping);

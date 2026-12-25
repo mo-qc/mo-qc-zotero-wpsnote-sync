@@ -33,6 +33,7 @@ export interface CraftBlock {
   id: string;
   type?: string;
   textStyle?: string;
+  tableFormatting?: { headerRow?: boolean };
   markdown?: string;
   content?: CraftBlock[];
   contentPreviewMd?: string;
@@ -67,7 +68,7 @@ export function parseNumericHeader(
 }
 
 /** POST /blocks 单请求体上限保护：超过会 413 PAYLOAD_TOO_LARGE（真机实测 95KB 级笔记触发） */
-const INSERT_CHUNK_BYTES = 48 * 1024;
+export const INSERT_CHUNK_BYTES = 48 * 1024;
 
 /**
  * 把长 Markdown 按安全边界切成 ≤limit 字节的多段：
@@ -219,7 +220,7 @@ export class CraftClient {
     body?: unknown,
     attempt = 0,
     probe = false,
-    binary = false,
+    binary: string | false = false,
   ): Promise<T> {
     if (!this.base) {
       throw new CraftError("Craft API link 未配置", 0, "NO_LINK");
@@ -272,7 +273,7 @@ export class CraftClient {
           method,
           ...(probe || binary ? { redirect: "error" as const } : {}),
           headers: binary
-            ? { ...this.headers(), "Content-Type": "application/octet-stream" }
+            ? { ...this.headers(), "Content-Type": binary }
             : this.headers(),
           body: binary
             ? (body as ArrayBuffer)
@@ -438,11 +439,17 @@ export class CraftClient {
         );
       }
       let detail = "";
+      let code: string | undefined;
       try {
         const text = await res.text();
         try {
           const j = JSON.parse(text) as { error?: string; code?: string };
           detail = j.code || j.error || text.slice(0, 200);
+          if (
+            typeof detail === "string" &&
+            /^[A-Z][A-Z0-9_]{1,63}$/.test(detail)
+          )
+            code = detail;
         } catch {
           detail = text.slice(0, 200);
         }
@@ -452,6 +459,7 @@ export class CraftClient {
       throw new CraftError(
         `Craft API ${method} ${path} 失败 (${res.status}): ${detail}`,
         res.status,
+        code,
       );
     }
     if (res.status === 204) return undefined as T;
@@ -564,6 +572,77 @@ export class CraftClient {
     return this.request("POST", "/documents", undefined, body);
   }
 
+  async listCollections(): Promise<unknown> {
+    return this.request("GET", "/collections");
+  }
+
+  async getCollectionSchema(id: string): Promise<unknown> {
+    return this.request(
+      "GET",
+      `/collections/${encodeURIComponent(id)}/schema`,
+      { format: "schema" },
+    );
+  }
+
+  async listCollectionItems(id: string): Promise<unknown> {
+    return this.request("GET", `/collections/${encodeURIComponent(id)}/items`, {
+      maxDepth: 0,
+    });
+  }
+
+  async addCollectionItems(
+    id: string,
+    items: Array<{ title: string; properties: Record<string, unknown> }>,
+    titleKey = "title",
+    allowNewSelectOptions = false,
+  ): Promise<unknown> {
+    return this.request(
+      "POST",
+      `/collections/${encodeURIComponent(id)}/items`,
+      undefined,
+      {
+        ...(allowNewSelectOptions ? { allowNewSelectOptions } : {}),
+        items: items.map(({ title, properties }) => ({
+          [titleKey]: title,
+          properties,
+        })),
+      },
+    );
+  }
+
+  async updateCollectionItems(
+    id: string,
+    items: Array<{
+      id: string;
+      title?: string;
+      properties: Record<string, unknown>;
+    }>,
+    titleKey = "title",
+    allowNewSelectOptions = false,
+  ): Promise<unknown> {
+    const itemsToUpdate = items.map(({ id, title, properties }) => ({
+      id,
+      ...(title === undefined ? {} : { [titleKey]: title }),
+      properties,
+    }));
+    return this.request(
+      "PUT",
+      `/collections/${encodeURIComponent(id)}/items`,
+      undefined,
+      {
+        itemsToUpdate,
+        ...(allowNewSelectOptions ? { allowNewSelectOptions } : {}),
+      },
+    );
+  }
+
+  async createCollection(schema: unknown, pageId: string): Promise<unknown> {
+    return this.request("POST", "/collections", undefined, {
+      schema,
+      position: { position: "end", pageId },
+    });
+  }
+
   /** 全空间文件夹树（含内嵌子文件夹） */
   async listFolders(): Promise<{ items: CraftFolder[] }> {
     return this.request("GET", "/folders");
@@ -591,31 +670,46 @@ export class CraftClient {
     docId: string,
     fetchMetadata = false,
   ): Promise<CraftBlock> {
-    const incomplete = () =>
+    const incomplete = (reason: string, blockId = docId) =>
       new CraftError(
-        "Craft 正文未完整读回，已停止同步。",
+        `Craft 正文未完整读回，已停止同步。（${reason}；块：${blockId}；元数据：${fetchMetadata ? "是" : "否"}）`,
         0,
         "CRAFT_INCOMPLETE_READ",
       );
     const root = await this.fetchBlocks(docId, { maxDepth: -1, fetchMetadata });
-    if (root?.id !== docId) throw incomplete();
+    if (root?.id !== docId) throw incomplete("根块 ID 不匹配");
     const visited = new Set<string>();
     const expand = async (
       block: CraftBlock,
       isRoot = false,
     ): Promise<CraftBlock> => {
-      if (!block?.id || visited.has(block.id)) throw incomplete();
+      if (!block?.id) throw incomplete("子块缺少 ID");
+      if (visited.has(block.id)) throw incomplete("块 ID 重复", block.id);
       visited.add(block.id);
       if (
         typeof block.contentPreviewMd === "string" &&
         !Array.isArray(block.content)
       ) {
         const full = await this.fetchBlocks(block.id, { maxDepth: -1 });
-        if (full?.id !== block.id || !Array.isArray(full.content))
-          throw incomplete();
+        if (full?.id !== block.id)
+          throw incomplete("预览展开后的块 ID 不匹配", block.id);
+        if (!Array.isArray(full.content))
+          throw incomplete("预览展开后缺少子块数组", block.id);
         block = { ...block, ...full };
       }
-      if (isRoot && !Array.isArray(block.content)) throw incomplete();
+      if (isRoot && !Array.isArray(block.content)) {
+        // Craft 空索引行只返回标题，不返回 content；预览截断仍按不完整处理。
+        const title = Reflect.get(block, "title");
+        if (
+          block.type === "collectionItem" &&
+          block.content === undefined &&
+          block.contentPreviewMd === undefined &&
+          typeof title === "string" &&
+          block.markdown === title
+        )
+          return { ...block, content: [] };
+        throw incomplete("根块缺少子块数组");
+      }
       if (!Array.isArray(block.content)) return block;
       const content: CraftBlock[] = [];
       for (const child of block.content) content.push(await expand(child));
@@ -690,11 +784,12 @@ export class CraftClient {
     });
   }
 
-  /** Upload creates a block at the end of the page. Only use on an isolated page after AB approval. */
+  /** Upload and insert an image at a verified page or sibling position. */
   async uploadImage(
     fileName: string,
     pageId: string,
     bytes: ArrayBuffer,
+    beforeBlockId?: string,
   ): Promise<{ blockId: string; assetUrl: string }> {
     if (
       !/^[a-z0-9][a-z0-9_.-]*\.(png|jpe?g|webp)$/i.test(fileName) ||
@@ -702,14 +797,21 @@ export class CraftClient {
       !bytes.byteLength
     )
       throw new CraftError("Craft 图片参数无效", 0, "INVALID_IMAGE");
+    const mime = /\.png$/i.test(fileName)
+      ? "image/png"
+      : /\.webp$/i.test(fileName)
+        ? "image/webp"
+        : "image/jpeg";
     return this.request(
       "POST",
       "/upload",
-      { fileName, position: "end", pageId },
+      beforeBlockId
+        ? { fileName, position: "before", siblingId: beforeBlockId }
+        : { fileName, position: "end", pageId },
       bytes,
       0,
       false,
-      true,
+      mime,
     );
   }
 

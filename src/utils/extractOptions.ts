@@ -6,10 +6,14 @@
  */
 import type { ExtractOptions } from "../modules/zoteroItem";
 import { getPref } from "./prefs";
+import { readReadingTemplate, type ReadingTemplate } from "./readingTemplate";
 
 type PluginPrefsMap = _ZoteroTypes.Prefs["PluginPrefsMap"];
 
-const EXTRACT_PREF_KEYS: Record<keyof ExtractOptions, keyof PluginPrefsMap> = {
+const EXTRACT_PREF_KEYS: Record<
+  Exclude<keyof ExtractOptions, "excludeNoteIds">,
+  keyof PluginPrefsMap
+> = {
   includeAbstract: "syncIncludeAbstract",
   includeAttachments: "syncIncludeAttachments",
   includeAnnotations: "syncIncludeAnnotations",
@@ -18,8 +22,13 @@ const EXTRACT_PREF_KEYS: Record<keyof ExtractOptions, keyof PluginPrefsMap> = {
 };
 
 /** WPS 与 Craft 同步共用的抽取选项默认值（偏好缺失时全部开启） */
-export function getDefaultExtractOptions(): ExtractOptions {
-  const read = (key: keyof ExtractOptions): boolean => {
+export function getDefaultExtractOptions(
+  template: ReadingTemplate | null = readReadingTemplate(),
+): ReadingTemplate["include"] {
+  if (template) return { ...template.include };
+  const read = (
+    key: Exclude<keyof ExtractOptions, "excludeNoteIds">,
+  ): boolean => {
     const val = getPref(EXTRACT_PREF_KEYS[key]);
     return val === undefined ? true : Boolean(val);
   };

@@ -127,7 +127,7 @@ export async function openFinalSyncReview(input: {
         },
         properties: { textContent: rendered, tabIndex: 0 },
       },
-      ...remote.map(({ surface, body }) => ({
+      ...remote.map(({ surface, body, craftLibrary }) => ({
         tag: "details",
         namespace: "html",
         children: [
@@ -152,6 +152,18 @@ export async function openFinalSyncReview(input: {
             },
             properties: { textContent: body },
           },
+          ...(craftLibrary
+            ? [
+                {
+                  tag: "pre",
+                  namespace: "html",
+                  styles: { whiteSpace: "pre-wrap" },
+                  properties: {
+                    textContent: `Craft 文献索引（独立于正文写入）\nCollection: ${craftLibrary.config.collectionId}\n字段映射: ${JSON.stringify(craftLibrary.config.fields)}\n${JSON.stringify(craftLibrary.values, null, 2)}`,
+                  },
+                },
+              ]
+            : []),
         ],
       })),
       ...(allowExport

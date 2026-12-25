@@ -1,276 +1,127 @@
-# 《Zotero → WPS/Craft 笔记同步》项目交接方案与开发思路
-
-> 供移交其他开发工具使用。基于 v0.2.2（含 2026-12-06 正确性/安全/性能优化，见 §〇；此前为 v0.2.1 及更早修复）编写，可独立阅读。取代 0.1.138 版交接方案（其中 §四 paper-deconstruction skill 集成已随 v0.2.0 整体移除）。
-
----
-
-## 〇、2026-12-06 正确性 / 安全 / 性能优化交接（v0.2.2 候选，未发布）
-
-本轮由静态审计驱动（3 路代码审计 + 知识库同步规范对照），**全部改动未提交 git**，工作树可直接 `git diff` 审阅。
-验证口径：`npm run test:unit`（352+ 用例）、`test:contract`、`npx tsc --noEmit`、`npm run lint:check` 全绿；
-真机复验已于 2026-12-06 完成（见末节结果表）。
-
-### 关键行为变化（需要用户 / 下游知晓）
-
-1. **映射主键改为 `libraryID:itemKey`**：旧裸 key 启动时自动迁移到用户库；跨库同 key 条目不再共享映射。
-   群组库条目在轮询中不再被误判为孤儿而删映射（原固定 `userLibraryID` 查询）。
-   外部 API / agent 工具的 itemKeys 支持 `libraryID:itemKey`，裸 key 仍按用户库。
-2. **映射存储改为文件权威**（`zotero-wpsnote-sync-state.json`，meta pref `syncMappingMeta.v=2`）：
-   常规同步不再重写约 9.5KB 的 `syncMapping` pref（消除 Zotero 大字符串性能警告）。
-   pref 保留迁移时快照作为降级与旧版本回装兼容；文件写失败才兜底写 pref 并记录 `prefSavedAt`。
-3. **MCP 写操作 fail-closed**：开启写开关但未设 token 时，写工具不广告也拒绝执行；
-   新增回环 Host 校验（Zotero 10 core 本就有 Host 白名单与浏览器请求拦截，本层为防御纵深）。
-   设置页可一键生成 32 字节随机令牌，令牌输入改为 password 类型。
-4. **冲突与失败语义**：远端改动检测失败 → 中止本次同步（不再按"远端未变"覆盖）；
-   冲突选 skip → 不再更新任何基准（旧行为会把 both 退化成 item，导致下轮自动覆盖）；
-   图片/标签部分失败 → 不提交完整内容基准，下次同步自动补试（`SyncResult.partialWarning`）；
-   新建笔记成功即登记 noteId（`SYNC_INCOMPLETE`），中途失败不再产生孤儿笔记。
-5. **自保存过滤改为一次性 token**：`markSelfSave()` 返回 token 并随 `saveTx({ notifierData })` 透传，
-   `hooks.onNotify` 用 `consumeSelfSaveEvent` 精确匹配。`isSelfSave` 时间窗 API 已移除
-   （syncEngine 的 re-export 同步移除）。真实用户编辑不再被 10 秒窗口吞掉。
-6. **并发与取消**：`runWithConcurrency` 出错后停止领取新任务并等待在途任务结束才抛错；
-   取消返回已完成结果的紧凑数组（不再稀疏）。Craft 请求支持 AbortController 取消与可中断退避；
-   POST 超时/断网抛 `OUTCOME_UNKNOWN`，不自动重放，下次同步先读远端核对。
-7. **性能**：模板派生上下文惰性化 + enrich 缓存 + 模板 AST 缓存。
-   同进程基准（200 批注 + 20 子笔记，20 次均值）：标题 9.01ms → 0.01ms，正文 8.97ms → 3.61ms。
-   设置页预览 250ms 防抖且源码视图下不做渲染 DOM；Craft 分块改为线性字节扫描；WPS 分页 join；diff 删除集改 Set。
-8. **工程**：`npm run build` 不再自动 bump patch（新增 `npm run bump`，`npm run release` 行为不变）。
-
-### 本轮未做（明确排除 / 待评估）
-
-- 统一 IR、Operation Journal 级重构（用户选择不做大重构）。
-- 双目标 `lastSuccess/lastError` 字段拆分（当前共享只导致偶发多写，不致漏写）。
-- Agent 模式对 `confirmation_required` 的全自动批准（prompt injection 面，需与 llm-for-zotero 协商工具分级）。
-- AI 正文 token 预算、MinerU ZIP 大小上限、WPS_KEEP 属性白名单、`{{{raw}}}` 出口收敛（已知注入面，见审计）。
-- 图片 dataURI 异步化与 `Items.getAsync` 批量化（需真机测量后再做）。
-
-### 真机复验结果（2026-12-06，zotero-dev MCP 驱动，Zotero 10 实机）
-
-| 清单项            | 结果与证据                                                                                                                                                                                                                                                                  |
-| ----------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 1. 老用户升级迁移 | ✅ 安装新 XPI + reload 后 `syncMappingMeta={"v":2,"prefSavedAt":0}`；23 条映射键全部变为 `1:<itemKey>`；调用 `api.updateNoteModified` 走写映射路径后 `syncMapping` pref **逐字节不变（9331）**；状态文件 savedAt 刷新。                                                     |
-| 2. 群组库轮询     | ✅ 向状态文件注入 `2:23DQ4KUG`（GPT网页版 库）探针映射 → reload → `api.pollOnce()` 交互轮询后探针仍在（24 条）；旧实现会当孤儿删除。探针已清理并恢复备份。                                                                                                                  |
-| 3. MCP 访问控制   | ✅ 非回环 Host → 400（Zotero core 白名单拦截，端点 403 为第二道防线）；写开关开且无 token → tools/list 仅 2 个只读工具，直接调 `wps_sync_item` 返回 isError 并提示需 token；设 token 后无/错 Bearer → 401，正确 Bearer → 4 个工具全列出。配置已恢复（写开关关、无 token）。 |
-| 4. Craft 限流空等 | ✅ `api.pollOnce({interactive:false})`（含 Craft listDocuments 与远端时间戳检测）总耗时 **1808ms**，不再出现每响应 5000+3000ms 空等。WPS 信封 429 重试为单测覆盖，未人为制造限流。                                                                                          |
-| 5. 设置页与工作台 | ✅ 「生成随机令牌」按钮可见，点击后写入 64 位 hex 且输入框同步、type=password、placeholder 中文文案正确；模板输入 **不立即刷新、800ms 后刷新**，源码视图渲染 DOM 不重建、切回渲染视图立即刷新；工作台二次打开为同一窗口、DOM 标记与 checkbox 勾选均保留。                   |
-| 6. 重载与落盘     | ✅ reload 后插件窗口全部关闭、4 个 agent 工具各注册一次（无复活/重复）；写入映射后立即 reload，状态文件 savedAt 在 **16ms** 后落盘，23 条完整。                                                                                                                             |
-| 真实双目标同步    | ✅ 同一篇文献连续同步两次：第一次 Craft 端因旧 docId 失效走恢复重建（既有行为），第二次 `craftDocId` 与 `craftContentHash` 完全不变、WPS noteId 不变，耗时 14.7s → **1.2s**（增量跳过），pref 仍 9331 字节。                                                                |
-| 错误日志          | ✅ 最近 20 条错误均为 Zotero streamer / devtools / zoterostyle，与本插件无关；无大字符串 pref 警告（写入源已消除）。                                                                                                                                                        |
-
-**复验中的两处修正**
-
-- `craftSync.ts` 搜索兜底的归属比较统一为 `mappingKeyFor(item)`。经对照实验，该差异在当前流程下**不可达**（搜索兜底只在无 docId 时触发），属口径统一而非可复现 bug；新增 `test/craftSearchFallback.test.ts` 守住"不接管他条目文档"。
-- 验证幂等必须以**状态文件**为准：`syncMapping` pref 自迁移起就是只读降级快照，不能用它判断 docId 是否变化。
-
-**未覆盖**：WPS 本地端（18930 未启动）与真实 429 限流场景未做端到端验证；AI 分析快捷入口的模型调用未跑（成本/环境）。
-
----
-
-## 一、项目定位（先理解"为什么"，再看"怎么做"）
-
-**核心场景**：Zotero 是**采集端**（读文献、划线、写批注），笔记软件（WPS 笔记 / Craft）是**阅读学习端**（排版与检索、日后查阅整理）。
-
-**设计哲学**（多次迭代后确定，任何改动不得违背）：
-
-- **不是搬运，是二次创作**：不追求 Zotero 格式保真，追求**阅读保真**——批注和标签（用户的理解）是主角，原文摘录只是引用素材；
-- **信息顺序 = 学术阅读流**：标题 → 作者/期刊/年份 → 标签 → 摘要 → 批注区 → 文献详情；
-- **颜色语义可配置**：默认美观优先，颜色映射做成 pref 留给用户自定义；
-- **用户在笔记软件里的手写内容神圣不可侵犯**：同步永不覆盖。
-
-**仓库**：`github.com/mo-qc/mo-qc-zotero-wpsnote-sync`（main 分支）
-**插件名**：Zotero → WPS/Craft 笔记同步（addonID `zoterowpsnotesync@mo-qc.github.io`）
-**协议**：AGPL-3.0
-**目标平台**：仅 Zotero 10+（`strict_min_version="10.0"`，无 6/7 版本分支）
-
----
-
-## 二、技术栈与工程结构
-
-- **基座**：zotero-plugin-template + zotero-plugin-scaffold（构建/装机）+ zotero-plugin-toolkit
-- **语言**：TypeScript，esbuild 打包为单文件；测试 mocha + chai（**禁止 `node:assert`**，esbuild 打不进）
-- **功能组织**：菜单与设置页都按笔记生命周期分组——成稿（Draft）→ 加工（Process）→ 对齐（Align）→ 沉淀（Archive）；条目右键收进「文献笔记」子菜单
+# 项目架构与代码审查
 
-```
-src/
-├── index.ts / hooks.ts        # 入口、生命周期、自动同步触发（防抖+dirty 队列补推）
-├── modules/
-│   ├── syncEngine.ts          # WPS 同步主流程（锁、冲突策略、图片通道）
-│   ├── craftSync.ts           # Craft 同步（分区替换、marker、hash 跳过）
-│   ├── craftClient.ts         # Craft REST API 封装
-│   ├── wpsMcpClient.ts        # WPS 笔记 MCP 客户端（本地 18930 / 云端）
-│   ├── changePoller.ts        # 远端改动轮询（双端）
-│   ├── syncMapping.ts         # 条目↔远端映射、增量基准、双目标 pref
-│   ├── zoteroItem.ts          # 条目数据提取 + 附件异步资源（见 §三.8）
-│   ├── agentTools.ts          # llm-for-zotero 四个 wps_* 工具注册（退避+对账）
-│   ├── mcpServer.ts           # 本地 MCP Server（127.0.0.1:23119/wpsnote/mcp）
-│   ├── preferenceScript.ts    # 设置页交互（4 tab）
-│   ├── ui.ts / ui/            # UI 门面 + 实现（menu/sync/pull/history/dialogs/shared）
-│   └── analysis/              # AI 分析轻链路（见 §四）
-├── utils/
-│   ├── template.ts            # 自研模板引擎（5 套预设，含 PaperNote 风格）
-│   ├── semanticRender.ts      # 语义 XML 渲染（批注卡片、颜色分组）
-│   ├── craftMarkdown.ts       # 语义 XML ↔ Craft Markdown（含标签压平）
-│   ├── blockDiff.ts           # 块级增量 diff
-│   ├── partition.ts           # marker 分区间隔
-│   ├── mappingStore.ts        # 映射 JSON 镜像持久化（prefs 损坏可恢复）
-│   ├── operationLock.ts       # 全局操作锁（所有同步入口共用）
-│   ├── autoSyncQueue.ts       # 自动同步 dirty 队列（撞锁不丢变更）
-│   └── prefs.ts / secret.ts   # 类型化 pref / token 混淆存储
-addon/
-├── content/preferences.xhtml  # 设置页（4 tab：成稿/加工/对齐/沉淀）
-├── content/analysis-workbench.xhtml
-└── locale/{zh-CN,en-US}/      # ftl（preferences.ftl 静态 / addon.ftl 动态）
-doc/HANDOFF.md                 # 本文档
-test/                          # 单测 280 个（npm run test:unit）
-scripts/                       # bump-version.mjs、check-skill-contract.mjs（契约检查）
-Plan/                          # 优化任务 plan（含验证证据归档）
-.ai-memory/                    # 项目记忆（project_memory.md 决策与规范）
-```
+Zotero 提供源笔记、文献元数据和批注。同步器负责渲染传输、关联、回流与冲突保护。LLM for Zotero 负责原文加工和提示词。
 
----
+## 仓库边界
 
-## 三、核心架构决策（含原因，改动前必读）
+| 目录或文件                                     | 维护职责                                                      |
+| ---------------------------------------------- | ------------------------------------------------------------- |
+| `addon/`                                       | Zotero 扩展清单、bootstrap、默认偏好、设置页和双语资源        |
+| `src/`                                         | TypeScript 运行时代码。向导、菜单和偏好设置的宿主绑定也在这里 |
+| `typings/`                                     | 全局声明、偏好键及本地化类型                                  |
+| `test/`                                        | 客户端模拟、同步状态和数据契约回归。UI 测试集中在 `test/ui/`  |
+| `scripts/`、`.github/workflows/`               | 版本、设置页密度、契约、构建和发布                            |
+| `README.md`、`doc/`、`docs/`                   | 使用、交接、历史记录和功能设计                                |
+| `.scaffold/`、`node_modules/`、`*.tsbuildinfo` | 本地生成物或依赖，由 Git 忽略                                 |
 
-### 1. 分区同步（marker 机制）——数据安全的基石
+从 `src/index.ts` 做相对导入和再导出的静态扫描，覆盖了 `src/` 下全部 112 个 TypeScript 文件。扫描包含类型依赖，能用于排除显然无入口的整文件，无法证明每个导出或条件分支仍有人使用。
 
-文档被 marker 块划分为两个区域：**Zotero 区**（marker 前，可再生，每次同步整段重写）与**用户区**（marker 后，手写，零触碰）。双端均已实现。已知坑：
+## 运行路径与开发导航
 
-- marker 文本**不能以 `---` 开头**——Craft 会拆成「分隔线+文本」两块导致 id 映射全错（已修，有单测）；
-- WPS 的 `outline` 块 id（10 位）与 `readNote` 块 id（16 位）**不是同一套体系**，服务端有最终一致性延迟——写 marker 后立即回读可能读到旧状态。
+| 层级        | 入口                                                                                                                                                                                                                    | 关键职责                                                           |
+| ----------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------ |
+| 加载与关闭  | [bootstrap.js](../addon/bootstrap.js)、[index.ts](../src/index.ts)、[hooks.ts](../src/hooks.ts)                                                                                                                         | 注册 Zotero 实例和窗口、初始化映射、挂载通知和定时器、关停与持久化 |
+| 用户操作    | [ui/menu.ts](../src/modules/ui/menu.ts)、[ui/dispatcher.ts](../src/modules/ui/dispatcher.ts)、[ui/sync.ts](../src/modules/ui/sync.ts)                                                                                   | 选择条目或集合、启动任务、显示预览、进度、取消及结果               |
+| 设置        | [preferences.xhtml](../addon/content/preferences.xhtml)、[preferenceScript.ts](../src/modules/preferenceScript.ts)、[connectionSettings.ts](../src/modules/ui/connectionSettings.ts)、[prefs.ts](../src/utils/prefs.ts) | 设置页装配、连接测试、偏好读写与迁移                               |
+| 同步编排    | [syncEngine.ts](../src/modules/syncEngine.ts)、[syncTypes.ts](../src/modules/syncTypes.ts)、[results.ts](../src/modules/sync/results.ts)                                                                                | 批次并发、条目互斥、逐目标调度、结果归一                           |
+| Zotero 内容 | [zoteroItem.ts](../src/modules/zoteroItem.ts)、[extractOptions.ts](../src/utils/extractOptions.ts)                                                                                                                      | 元数据、批注、子笔记、附件路径和个人库／群组库回链                 |
+| 普通渲染    | [template.ts](../src/utils/template.ts)、[xmlBuilder.ts](../src/utils/xmlBuilder.ts)、[craftLayout.ts](../src/utils/craftLayout.ts)                                                                                     | 将 Zotero 数据转成模板 XML 或 Craft Markdown                       |
+| Craft       | [craftSync.ts](../src/modules/craftSync.ts)、[craftClient.ts](../src/modules/craftClient.ts)、[sync/](../src/modules/sync/)                                                                                             | 条目推送、HTTP、分区写入、恢复记录和回读                           |
+| WPS         | [wpsWriter.ts](../src/modules/sync/wpsWriter.ts)、[wpsDestination.ts](../src/modules/sync/wpsDestination.ts)、[wpsMcpClient.ts](../src/modules/wpsMcpClient.ts)                                                         | 条目推送、旧关联与可见性、MCP 协议                                 |
+| 持久状态    | [syncMapping.ts](../src/modules/syncMapping.ts)、[mappingStore.ts](../src/utils/mappingStore.ts)、[changePoller.ts](../src/modules/changePoller.ts)                                                                     | 关联、已经验证过的同步基准、落盘恢复和轮询                         |
+| 辅助入口    | [pull.ts](../src/modules/ui/pull.ts)、[exportSuite.ts](../src/modules/exportSuite.ts)、[agentTools.ts](../src/modules/agentTools.ts)、[mcpServer.ts](../src/modules/mcpServer.ts)                                       | 回流、导出、宿主 Agent 和本地 MCP                                  |
 
-### 2. 块级增量同步（blockDiff）
+### 从改动或报错定位源码
 
-回读渲染结果 → 按空行拆块 → 与远端 diff → 命中率达标走增量，否则全量回退。真机验证：455 块 id 全程零变化，请求量 ~10 → 1。
+| 场景                                       | 实现入口                                                                                                                                                                                               | 回归检查                                                                                                                 |
+| ------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------ |
+| 手动同步、单选与多选、双目标汇总           | [ui/sync.ts](../src/modules/ui/sync.ts) → [syncEngine.ts](../src/modules/syncEngine.ts) → [sync/results.ts](../src/modules/sync/results.ts)                                                            | [syncEngine.test.ts](../test/syncEngine.test.ts)                                                                         |
+| WPS 笔记无法访问、重新关联、正文与附件写入 | [wpsDestination.ts](../src/modules/sync/wpsDestination.ts)、[wpsWriter.ts](../src/modules/sync/wpsWriter.ts)                                                                                           | [syncWpsFlow.test.ts](../test/syncWpsFlow.test.ts)                                                                       |
+| Craft 锚点不符、写入中断、表头或公式不匹配 | [craftJournal.ts](../src/modules/sync/craftJournal.ts)、[craftPartition.ts](../src/modules/sync/craftPartition.ts)、[craftReadback.ts](../src/modules/sync/craftReadback.ts)                           | [craftPartition.test.ts](../test/craftPartition.test.ts)、[craftEnvelopeSync.test.ts](../test/craftEnvelopeSync.test.ts) |
+| Craft Collection 行、字段映射和目标审核    | [craftLibrary.ts](../src/modules/craftLibrary.ts)、[craftRowDestination.ts](../src/modules/sync/craftRowDestination.ts)、[targetReview.ts](../src/modules/sync/targetReview.ts)                        | [craftLibrary.test.ts](../test/craftLibrary.test.ts)、[craftEnvelopeSync.test.ts](../test/craftEnvelopeSync.test.ts)     |
+| 同步通知、冲突弹窗与历史页                 | [syncResults.ts](../src/modules/ui/syncResults.ts)、[operationNotice.ts](../src/modules/ui/operationNotice.ts)、[dialogs.ts](../src/modules/ui/dialogs.ts)、[history.ts](../src/modules/ui/history.ts) | [UI 契约](../test/ui/contract.test.ts)                                                                                   |
+| 连接配置、模板和偏好页控件                 | [preferences.xhtml](../addon/content/preferences.xhtml)、[connectionSettings.ts](../src/modules/ui/connectionSettings.ts)、[preferenceScript.ts](../src/modules/preferenceScript.ts)                   | [UI 契约](../test/ui/contract.test.ts)、[UI 回归](../test/uiRegression.test.ts)                                          |
 
-### 3. hash 幂等跳过
+同步编排通过同步选项传递冲突确认和取消信号，目标写入模块返回目标结果。修改通知或历史展示时，从目标结果读取状态。修改远端写入时，从现有分区、恢复记录和回读校验入手。修改设置时，将新控件放到对应设置模块绑定，并更新双语文案。
 
-渲染正文指纹（contentHash）未变 → 零写入。`itemModified` 基准与 hash 是两层，强制同步穿透两层。**注意**：附件路径校验（hydrate）在渲染之前；本地文件存在性变化会改变 hash 并触发一次推送。
+本地检查使用 `npm run test:unit`、`npm run test:contract` 和 `npm run test:ui-contract`。修改写入链路后，通过 zotero-dev 触发同步并读取远端，对照目标关联、用户分区和逐端结果。打包与实机验证遵循 [AGENTS.md](../AGENTS.md)。
 
-### 4. 双目标同步
+### 同步、恢复与回流
 
-设置页勾选 WPS / Craft 多选，各自独立映射与增量基准；全不勾保底 WPS。菜单文案通过 `popupshowing` 实时重算（`ui/menu.ts`），改 pref 无需重启。
+- 普通同步由菜单传入当前选择和启用的目标。文献聚合未单独选中的子笔记，独立选择的笔记使用自己的映射。
+- Craft 先核对映射文档，再写入受管区。每次写入依赖锚点和已有所有权指纹。更新日志保存原指纹及待写正文，重试时以远端读回判断能否恢复。
+- Craft 文献索引按 Zotero 库与条目键定位记录。开启索引后，先核实索引行，再把正文写入该行详情页。旧关联在写后读回通过时更新。索引和正文分别呈现状态。历史页支持按目标取回，并可在核实单个分区标记后确认重新关联 Craft 文档。
+- WPS 受管区更新先插入和核对，再删除旧块。分页回流使用完整快照。WPS 写入恢复尚需专用测试笔记实机验收。
+- 旧 PKO 草稿通过只读界面访问。PKO 持久数据与审批相关接口用于兼容原有资料及调用路径。对外 MCP 和 Agent 暴露同步及回流工具。
 
-### 5. 并发锁与自动同步可靠性
+## 实施前的复现记录
 
-- 所有同步入口（含 `api.syncItem`）走同一把 `operationLock`；
-- 自动同步撞锁不再丢弃：登记 dirty 队列，锁释放后补推，兜底定时器 + 超时明示提醒（`hooks.ts` + `autoSyncQueue.ts`）；
-- 自动同步冲突策略：条目自身变更 = 推送意图（覆盖），远端手改一律跳过并提醒（无人在场，宁可跳过不可覆盖）。
+### 1. Craft 已有关联文档的更新失败后卡在待恢复
 
-### 6. Craft API 真机实测约束（别再踩）
+**影响**：一次明确拒绝也能让普通更新后续一直要求人工核对。
 
-| 约束       | 说明                                                          |
-| ---------- | ------------------------------------------------------------- |
-| 表格单元格 | 不支持 highlight 嵌套、不支持 `**粗体**`（400 拒绝）          |
-| callout    | 复杂内容整块保留不拆；`>` 引用、`<caption>` 灰字会拆块        |
-| 标签       | 官方仅 `#父/子` 两级渲染 chip；3+ 级已做压平 `#父/子-子-子`   |
-| 分隔线     | 4 档样式跟随文档 Style 设置，代码不要硬编码覆盖               |
-| 回收站文档 | GET 可读、POST 被拦（craftSync.ts 有注释）                    |
-| position   | `before/after + siblingId`、`start/end + pageId` 真机验证正确 |
+**证据**：用现有映射、合法锚点和手写块构造本地 Craft 模拟。第一次更新返回 HTTP 400，远端模拟内容未变化。第二次返回 `CRAFT_PENDING_WRITE`，写请求计数仍为 1，待处理阶段是 `updating`。
 
-### 7. 模板引擎
+**原因**：写前日志只记录目标和期望正文的指纹，未记原分区指纹、计划或已执行阶段。重入时进入通用分支，尝试比较 `pending.blockIds` / `ownership` 或 `writeHash`，而 `updating` 的日志没有这些字段。日志先于实际更新写入，普通失败和可能部分提交因此无法明确区分。[写前日志](../src/modules/craftSync.ts#L1264) · [重入检查](../src/modules/craftSync.ts#L1200)
 
-自研 handlebars 子集（`{{#if}}/{{else}}/{{#each}}`），else 分支嵌套条件曾被静默吞掉（已修）。**pref 里的模板升级不覆盖老用户存量**——改默认模板/预设只动播种源码。
+**验收条件**：远端未变化且确认可以继续时，重新执行一次更新。远端完整写入时，读回并提交基准，避免重复写入。只写入一部分时，只能在核验目标、块归属和阶段后续做剩余操作，无法确认则保留待人工核对的结果。每个场景验证用户区块的 ID、内容和顺序。
 
-### 8. 附件资源：按 library scope 查询，异步确认本地文件（2026-12-03 纠偏）
+### 2. Collection 初次创建被明确拒绝后仍被当作可能已创建
 
-- Zotero `Items.get()` 只接收数值 ID；附件 key 必须用 `getByLibraryAndKey(parent.libraryID, key)`，否则原实现实际查不到附件；
-- `getFilePathAsync()` 只确认本地文件是否存在，不负责下载远端资源；LINKED_URL / 尚未下载附件返回 false，保留 `attachment.url` 而不伪造 path；
-- `extractItemData` 保持同步（设置页预览即时渲染）并保留附件数值 ID；同步推送主链（syncEngine / craftSync）在提取后、渲染前 `await hydrateAttachmentPaths(data)`，明确失效的 path 会清空，单附件失败不阻塞；
-- 笔记图片经 `getAttachmentDataUrlAsync(key, libraryID)`（library scoped、异步检查本地文件、单张失败不抛）在 WPS 图片通道 `resolveImageSrc` 解析；Craft 链目前不同步笔记图片（见 §七）。
+**影响**：修正字段配置或权限后，正常重试仍可能无法创建索引。
 
-### 9. 功能删除的周边同步清理（2026-12-02 约定）
+**证据**：模拟创建返回 HTTP 400、后续查询为空。第一次返回 `failed` 且 `pendingCreate=true`，第二次返回 `unknown`，累计 POST 仍为 1。现有测试还把 400 后保留待创建标志写成了期望。
 
-删除功能必须同批清理：死代码、FTL 键（双语对称）、生成类型（build 重生成 i10n.d.ts，不手改）、失效脚本、预设播种源码（不动存量 pref）、双语文档、配置死条目；以「存在性锁 grep = 0 + contract + 全量单测」收尾。完整案例见 `Plan/1`。
+**原因**：创建前持久化待确认状态是合理的，但明确拒绝分支只设置结果，未解除这次创建的待确认标志。已接受但响应丢失与明确未执行需要不同的处理。[创建前标记与写入](../src/modules/craftLibrary.ts#L442) · [拒绝与读取](../src/modules/craftLibrary.ts#L468) · [现有测试](../test/craftLibrary.test.ts#L845)
 
----
+**验收条件**：明确未创建且查询不到记录时，允许改正后重试一次；超时或结果未知时仍先按稳定身份读回，禁止盲目重发；已有行、重复身份及其他用户字段均保留。
 
-## 四、AI 分析轻链路（v0.2.0 起，取代 paper-deconstruction）
+### 3. 双目标历史会把一端失败显示成条目成功
 
-**定位**：不自建 LLM 能力，调用已安装的 llm-for-zotero（**3.9.22+**）；四层拆解管线、素材库、skill 注册已整体移除（"far more machinery than value"）。
+**影响**：一次同步的结果窗口可以显示两端详情，但关掉窗口后，历史可能只剩最后一次目标结果。后续增量、轮询和重试同样依赖共享状态。
 
-### 模块职责（src/modules/analysis/）
+**证据**：通过公开映射函数依次记录 WPS 失败、Craft 成功，生成的历史 profile 同时具有两个远端 ID，却返回 `status=success`，WPS 错误消失。
 
-| 文件             | 职责                                                                                                                                                                       |
-| ---------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `prompts.ts`     | 分析指令 CRUD，存 pref JSON；首启播种 4 条预设（写作方法拆解 / 中文摘要 / 审稿意见 / 深度精读 deep-read）；支持 `{{title}}/{{authors}}/{{year}}/{{venue}}/{{body}}` 占位符 |
-| `paperBody.ts`   | 正文：`full.md` → MinerU cache ZIP → PDF 文本 → 摘要；无 Markdown 时 fire-and-forget 进对方自动解析队列（**不等待**）                                                      |
-| `modelConfig.ts` | 读对方 `modelProviderGroups` / `lastUsedModelEntryId`，模型配置只在 llm-for-zotero 一处维护                                                                                |
-| `provider.ts`    | 单轮直调（OpenAI/Anthropic/Gemini/Ollama 兼容）                                                                                                                            |
-| `runner.ts`      | 取正文 → 套指令 → single（300s 上限）/ agent（runTurn，15min 上限）；不写笔记                                                                                              |
-| `notes.ts`       | Markdown→HTML 写「AI 分析」子笔记（隐藏标记，重跑原地更新），再走现有同步链                                                                                                |
-| `workbench.ts`   | 独立批量工作台窗口（勾选 + 换指令 + 逐篇进度 + 停止）；右键快捷跑默认指令                                                                                                  |
+**原因**：目标 ID、指纹和远端时间分开存储，`lastSuccess`、`lastError`、`lastSync` 和旧数据回退用的 `itemModified` 仍为条目级。轮询先按共享成功状态过滤条目，再检查目标；两端 writer 也会读该状态。历史重试按当前启用目标执行，未绑定失败的目标。[映射写入](../src/modules/syncMapping.ts#L361) · [历史投影](../src/utils/noteProfile.ts#L51) · [轮询筛选](../src/modules/changePoller.ts#L186) · [历史重试](../src/modules/ui/history.ts#L61)
 
-### 关键约定
+**验收条件**：按目标记录本次结果、最近一次成功基准和错误，历史能保留一成一败，点击重试仅执行所选目标。旧的双目标共享状态无法可靠归因，迁移时应保留关联和已知基准，未能归因的状态等待下次执行确认。
 
-- **预置指令必须在 `onStartup` 调 `loadAnalysisPrompts()` 落库**，否则快捷菜单找不到默认项；
-- 存量 pref 不迁移：老用户若留有 v0.2.0 之前的「深度拆解（Agent）」预设（引用已删 paper-deconstruction 方法论），需手动编辑或删除重加；
-- agent 模式的 runTurn request 必填：`conversationKey`（数字 item.id）、`mode:"agent"`、`userText`（非 prompt 字段）、完整 modelCfg（不带 modelCfg 会 fallback："Agent tools unavailable for this model"，按 apiBase 是否非空判定）；
-- 单测 mock 互相覆盖问题：只在 `!globalThis.Zotero?.Prefs` 时创建 mock，清理只清自己的键。
+### 4. WPS 回流可能把后面的图片填到前面的图片位置
 
----
+**影响**：回流正文内容可以保存成功，但图文对应错误。
 
-## 五、已知坑清单（给下一位开发者的警告）
+**证据**：本地传入两张图，第一张已有数据 URI，第二张只有块 ID。模拟 MCP 返回第二张的图片后，实际输出把图片填到了第一张，第二张仍缺少来源。
 
-1. **XUL 菜单**：menuitem 的 `command` 事件可能被 menupopup 层拦截，`click()` 也不触发——AI 分析菜单已做 click + command 双保险 + 同锁防双触发，新增菜单沿用。
-2. **设置页是 XUL 命名空间**：HTML `<select>` 原生弹层不工作（用 menuitem + `label` 属性）；Zotero 全局 button 样式会压 height（用显式高度）。
-3. **插件沙箱没有 `AbortController` / `Event` / `KeyboardEvent` 全局**（裸用 ReferenceError 静默失败），从 `Zotero.getMainWindow()` 取构造函数；`Services` 是全局。
-4. **决策弹窗不要用 `Services.prompt.confirmEx`**：macOS 只渲染第一个按钮且嵌套事件循环卡死 Zotero——用主窗口自绘浮层。
-5. **测试**：本机跑 `npm run test:unit`（280 个）与 `npm run test:contract`；`npm test`（zotero-plugin test）需独立 Zotero 实例与 .env；**不要用 `npx vitest run --globals`**——会把 `.scaffold/` 构建产物测试扫进来产生噪音失败。
-6. **CI/发版**：lint 是全仓 `prettier --check .`（含 `.ai-memory`、`Plan/`）；Release 只由 `v*` tag 触发；xpi 文件名/update_link 必须 ASCII；`npm run build` 无条件 bump patch——**构建核对用 `npx zotero-plugin build`（不 bump）**，发版主动定版本号写进 package.json 两处再 build。
-7. **Release 通道（2026-12-02 实测）**：`zotero-plugin release` 对 tag 存在性有自相矛盾的要求，更稳做法是直接调 GitHub API：POST `/releases`（`make_latest` 必须是字符串 `"true"`）→ 上传 xpi → PATCH 补 body；`updateURL` 指向固定 tag `release` 下的 update.json，每次发版要**替换该 release 的 update.json / update-beta.json**（先 DELETE 旧资产再 POST），否则自动更新指向旧版。
-8. **WPS 端**：本地 MCP 端口 18930（WPS 笔记启动才监听），API key 在 WPS 的 `mcp-config.json`（名为 zotero 的专用 key）；`replaceNoteContent` 是全量替换；块 id 双体系与最终一致性见 §三.1。
-9. **Zotero 10 API**：库类型字段是 `libraryType`（user/group/feed）不是 `type`；附件 key 查询要带 library scope，`getFilePathAsync()` 不下载远端附件，详见 §三.8。
-10. **MCP 调试**：zotero-dev MCP（RDP 6100）的 `read_logs` 有 bug，查日志用 `execute_js`；长任务 fire-and-forget + 轮询；`openDialog` 打开的独立窗口不在 `Zotero.getMainWindows()` 里。
-11. **同版本覆盖安装**：必须从 xpi 安装再 reload，否则加载旧 bundle；i18n typings 由 zh-CN ftl 程序化生成，`npx zotero-plugin build` 自动跑。
-12. **syncMapping 写 pref 警告**：映射表约 9.5KB，Zotero 会提示大字符串写 pref 的性能警告；当前 Prefs 仍是同步权威源，文件 JSON 仅作恢复镜像。功能不受影响，后续需单独迁移为“内存缓存 + 文件权威源 + 原子写”，不要与 UI/同步修复混做。
+**原因**：读图阶段使用过滤掉已具备 `src` 的数组下标，回填阶段却使用 XML 中所有图片的下标。旧服务端无 ID 的大纲回退在遇到嵌套图片时还存在顺序歧义。[图片读取与替换](../src/modules/ui/pull.ts#L44)
 
----
+**验收条件**：按 XML 的原始位置替换，每个读取结果只回填其对应标签。混合已有、缺失、读取失败及嵌套图片时，能保留已有图片；无法确定对应关系的图片留占位。
 
-## 六、当前状态快照
+## 重构前的源码核对记录
 
-| 项       | 状态                                                                                                                  |
-| -------- | --------------------------------------------------------------------------------------------------------------------- |
-| 版本     | 0.2.1（基于 `83b1513` 的 UI 原生化、附件 API 纠偏与一致性清理）                                                       |
-| 测试     | `test:unit` **280 全绿**（含 attachmentAssets 14 个用例 + UI 原生化回归 4 个）；`test:contract` 通过（195 键）        |
-| 验证基线 | `npx tsc --noEmit` / `npm run lint:check` / `npm run test:unit` / `npm run test:contract` / `npx zotero-plugin build` |
-| 真机环境 | Zotero 10.0.9 + llm-for-zotero 3.9.22 + Craft 真实空间；设置页/工作台/档案窗已回归，WPS 链待客户端启动复验            |
-| 上架     | 上游 PR `syt2/zotero-addons-scraper#316` 已提交待合并                                                                 |
-| 优化记录 | `Plan/1`（一致性清理）、`Plan/2`（附件修复+纠偏）、`Plan/3`（UI 原生化，进行中），含 GATE 证据归档                    |
+以下是可从代码确定的分支差异或风险。本轮只对上面的四个场景运行了独立复现。
 
-**发版流程**（用户说"发新版"时执行）：确认改动 → 主动定版本号（破坏性升 minor）→ 提交 → push main → 打 `vX.Y.Z` tag → push tag → CI 构建；release 与 update.json 按 §五.7 处理。
+| 优先级 | 问题                                              | 影响与边界                                                                                                                                                                                                                                                                                                                      |
+| ------ | ------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 高     | Craft-only 菜单与 Collection 批准脱节             | `ui/sync.ts` 的纯 Craft 入口默认跳过批准。即使开启 Collection，通常仍写普通文档并提示索引未尝试。审批入口走行页面。现有普通文档切换到行页面时，需明确是继续原关联、迁移还是建立新关联。[菜单入口](../src/modules/ui/sync.ts#L85) · [目标选择](../src/modules/syncEngine.ts#L730)                                                |
+| 高     | 可选 Collection 配置解析仍可能挡住普通 Craft 正文 | `prepareCraftLibraryIntent` 在 writer 之前执行，解析非法字段映射会抛错，直连分支将异常重新抛给批次。上轮修复覆盖了缺批准的有效配置，配置损坏时仍可能整批中止。[配置解析](../src/modules/craftLibrary.ts#L72) · [预处理与异常](../src/modules/syncEngine.ts#L730)                                                                |
+| 高     | WPS 分区替换会分步提交                            | 删除与插入是独立请求，标记缺失还有更广范围的替换路径。应以沙箱笔记验证删除后断线、长文分批中断和旧 marker 丢失。当前工具契约验证无法证明可恢复或手写区安全。[WPS 替换](../src/modules/wpsMcpClient.ts#L658)                                                                                                                     |
+| 中     | WPS 读回完整性规则分散                            | UI 回流已检测非前进偏移与页数上限，仍需核对 `truncated=true` 与 `hasMore=false` 的真实协议语义。`readNoteFull` 另有循环，非前进偏移直接结束。回流完成后另取最新修改时间，读内容与读时间之间若远端修改，记录的基准可能比本地副本新。[完整读取](../src/modules/wpsMcpClient.ts#L696) · [回流基准](../src/modules/ui/pull.ts#L218) |
+| 中     | Collection 状态的持久化语义不一致                 | `setCraftLibraryState` 注释要求创建前持久，但没有检查两次 `setPref` 返回值。应对文件和偏好写入失败做故障注入，再确定何种条件下确实禁止远端 POST。[状态落盘](../src/modules/syncMapping.ts#L324)                                                                                                                                 |
+| 中     | Craft 文献库说明与现行实现不符                    | 现行实现用显式映射和 text 字段，可在批准后把正文写入行页，设置页可显式创建 Collection，映射阅读状态时首次创建会填默认值。旧说明写的是先建独立详情文档和支持 url/number，不能直接用作当前验收条件。[旧方案](../docs/craft-library-integration-plan.md) · [实现](../src/modules/craftLibrary.ts#L366)                             |
+| 中     | 本地版本脚本只改 package.json                     | `npm run bump` 及 `npm run release` 的前置脚本未同步 lockfile 版本。Release 工作流关于 build 自动 bump 的注释也与当前命令不符。[版本脚本](../scripts/bump-version.mjs) · [发布流程](../.github/workflows/release.yml)                                                                                                           |
 
----
+## 后续重整顺序
 
-## 七、建议的后续方向（未完成/可优化）
+1. **固定 Craft 更新与 Collection 创建的恢复语义。** 从已有普通文档更新、索引行创建两个断点开始，各自明确定义确认拒绝、确认成功和结果未知。把远端结果和本地持久化结果分别验证。
+2. **统一每个目标的状态。** 同时迁移 writer、映射、轮询、历史和重试。先建立旧映射读取兼容，再切换使用者。在合并结果和历史状态上覆盖两种目标先后顺序。
+3. **细化目标写入流程。** WPS 写入、Craft 分区写入与恢复日志已有独立模块。下一步可分别梳理正文、附件和原文写入的阶段边界，用已有回归测试和同一条真实文献验证。
+4. **缩短基础路径。** 普通正文同步应独立于 PKO 和 Collection。Collection 启用且被明确选为目的地时，预览应说清是更新原文档还是同步到行页。字段能力按真实 schema 验证，读取失败时不按空集合创建。
+5. **收拢文档及工程资产。** 保持 README 为安装和使用入口，以本页作为架构和状态入口。先把 Collection 旧方案更新为当前操作说明，再归档历史设计。已删除的三份 `Plan/` 文档可从 Git 历史找回。`release/` 中的旧 XPI 与当前流水线无引用关系，属于可归档候选；UI 设计工程与 `.ai-memory/` 属于素材和历史资料，应按是否仍用于维护判断。构建、CI、测试正在引用的密度检查和发布 manifest 脚本应随对应功能维护。
 
-1. **WPS 链真机回归**：启动 WPS 笔记使 18930 监听后复验同步链；LINKED_URL 只能同步 URL，不会自动下载为本地附件；
-2. **Craft 侧笔记图片**：目前仅 WPS 有 `syncNoteImages` 图片通道，Craft 链不携带笔记图片，可评估 Craft blocks 图片上传能力后补齐；
-3. **拆解/分析队列可视化**：批量分析的队列与历史可进一步增强；
-4. **上游 PR #316 跟进**：合并后主市场可见；
-5. **README 截图**：设置页与分析工作台效果图。
+## Craft 实机记录
 
----
+Zotero 10.0.11 上使用同一验收条目更新既有关联文档。Craft API 读回核实了行内公式、带表头的原生表格和原生图注。临时模板测试结束后已恢复正常正文。增量复跑返回正文未变更，沿用同一文档 ID。真实 Collection 写入、WPS 写入和 Craft 网页视觉验收仍待验证。
 
-## 附：常用命令速查
+## 验证范围
 
-```bash
-# 构建核对（npm run build 自 2026-12-06 起不再 bump 版本；需要递增时用 npm run bump）
-npx zotero-plugin build
-
-# 测试（本机正确跑法）
-npm run test:unit
-npm run test:contract
-
-# 格式与 lint（全仓 prettier + eslint）
-npm run lint:check
-
-# 类型检查
-npx tsc --noEmit
-
-# 装机（构建产物）
-curl -X POST "http://localhost:6100/plugin/install" -F "xpi=@.scaffold/build/zotero-wps-craft-notes-sync.xpi"
-
-# 发版（版本号先写进 package.json 两处）
-git push origin main
-git tag vX.Y.Z && git push origin vX.Y.Z   # 触发 Release CI；update.json 替换见 §五.7
-```
+本页的四个复现都使用本地模拟和合成数据，无远端写入。Craft 真实端验证需要通过 zotero-dev 分别触发首次创建、内容更新及未变重复同步，用 Craft API 检查文档 ID、受管区、用户区和表头；公式、表格、图注的实际渲染另在 Craft 网页核验。Collection 需要独立执行创建、重试和行页验证。版本与工具约定见 [AGENTS.md](../AGENTS.md)。

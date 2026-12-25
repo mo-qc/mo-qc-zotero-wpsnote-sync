@@ -1,3 +1,7 @@
+import { paperHeading, type prepareSyncPaper } from "./syncPaper";
+import { replacePaperRegion, type RegionPart } from "./paperRegion";
+import type { CraftLibraryConfig } from "./craftLibrary";
+import { normalizeCraftMarkdownForWrite } from "../utils/craftMarkdown";
 import {
   readReleasedBody,
   type RemoteReviewBody,
@@ -21,9 +25,7 @@ import {
  * - 映射 craftDocId + extra 冗余 ZWS-Craft-Id 双保险
  */
 
-import { saveZoteroItem } from "./pko/render/zoteroHtml";
 import type { SyncOptions, SyncResult, ConflictKind } from "./syncTypes";
-import { markSelfSave, discardSelfSave } from "../utils/selfSave";
 import { getDefaultExtractOptions } from "../utils/extractOptions";
 import { checkCancelled } from "../utils/cancellation";
 import {
@@ -32,18 +34,22 @@ import {
   hydrateAttachmentPaths,
 } from "./zoteroItem";
 import { buildNoteTitle } from "../utils/xmlBuilder";
-import { renderCraftBody } from "../utils/craftLayout";
+import { readReadingTemplate } from "../utils/readingTemplate";
+import { renderReadingBody } from "../utils/readingLayout";
 import {
   splitTopLevelBlocks,
-  buildDiffPlan,
   normalizeBlockMd,
+  isCraftPipeTable,
+  isCraftFormulaReadback,
 } from "../utils/blockDiff";
-import { getCraftConfig, getPref, setPref } from "../utils/prefs";
+import { getCraftConfig, getPref } from "../utils/prefs";
 import { flushMappingMirror } from "../utils/mappingStore";
 import { getString } from "../utils/locale";
 import { computeContentHash, classifySyncChange } from "../utils/contentHash";
 import {
   getCraftClient,
+  splitMarkdownForInsert,
+  INSERT_CHUNK_BYTES,
   CraftError,
   extractLastModified,
   type CraftClient,
@@ -51,74 +57,75 @@ import {
 } from "./craftClient";
 import {
   getCraftMappedEntry,
-  getAllMappings,
   getCraftBaseline,
   getCraftContentHash,
   getCraftNoteUrl,
   recordSyncResult,
+  getTargetAttempt,
   checkpointMapping,
   mappingKeyFor,
 } from "./syncMapping";
 
-const EXTRA_CRAFT_ID_KEY = "ZWS-Craft-Id";
+import {
+  beginCraftWrite,
+  endCraftWrite,
+  getPendingCraftWrite,
+  pendingWriteConflict,
+  savePendingCraftWrite,
+  type PendingCraftWrite,
+} from "./sync/craftJournal";
+import {
+  verifyApprovedCraftBody,
+  verifyCraftTables,
+} from "./sync/craftReadback";
+import {
+  hasCraftTableHeaders,
+  normalizeCraftTableMarkdown,
+  partitionFingerprint,
+  replaceDocumentContent,
+  PARTITION_MARKER_MARKDOWN,
+} from "./sync/craftPartition";
 
-/** 分区标记块内容：标记之前 = Zotero 区（同步器独占），之后 = 用户笔记区（永不覆盖）。
- *  短语来自共享 partition 模块（与 WPS 分区一致，避免循环依赖）。 */
+import { readCraftDocIdFromExtra } from "./sync/craftDestination";
 import { PARTITION_PHRASE } from "../utils/partition";
-const PARTITION_MARKER_MARKDOWN = `---\n\n**✍️ ${PARTITION_PHRASE}**（Zotero 同步不会覆盖此区域）`;
-
-type PendingCraftWrite = {
-  scope: string;
-  bodyHash: string;
-  phase: "creating" | "empty" | "body" | "marker" | "updating";
-  approved: boolean;
-  docId?: string;
-  noteUrl?: string;
-  writeHash?: string;
-  blockIds?: string[];
-  ownership?: string;
-};
-
-const activeCraftWrites = new Set<string>();
-
-function pendingCraftWrites(): Record<string, PendingCraftWrite> {
-  return JSON.parse(getPref("craftPendingWrites") || "{}");
-}
-
-function savePendingCraftWrite(key: string, pending?: PendingCraftWrite) {
-  const journal = pendingCraftWrites();
-  if (pending) journal[key] = pending;
-  else delete journal[key];
-  if (setPref("craftPendingWrites", JSON.stringify(journal)) === false) {
-    throw new Error("Craft 同步进度保存失败，已停止同步。");
-  }
-  if (typeof Services !== "undefined") Services.prefs.savePrefFile(null);
-}
-
-export function discardPendingCraftWrite(key: string) {
-  if (activeCraftWrites.has(key))
-    throw new Error("此条目的 Craft 同步正在进行。");
-  if (pendingCraftWrites()[key]) savePendingCraftWrite(key);
-}
-
-function pendingWriteConflict() {
-  return new CraftError(
-    "Craft 上次写入尚未核实。请检查原连接和远端文档，或显式关联要使用的目标。",
-    0,
-    "CRAFT_PENDING_WRITE",
-  );
-}
 
 export { computeContentHash };
+export {
+  discardPendingCraftWrite,
+  getPendingCraftWrite,
+} from "./sync/craftJournal";
+export {
+  clearCraftDocIdFromExtra,
+  readCraftDocIdFromExtra,
+  writeCraftDocIdToExtra,
+} from "./sync/craftDestination";
+export {
+  partitionFingerprint,
+  replaceDocumentContent,
+} from "./sync/craftPartition";
 
-export function partitionFingerprint(blocks: readonly CraftBlock[]): string {
-  const shape = (block: CraftBlock): unknown => [
-    block.id,
-    block.type || "",
-    block.markdown || "",
-    (block.content || []).map(shape),
-  ];
-  return computeContentHash(JSON.stringify(blocks.map(shape)));
+function matchesPendingCraftBody(
+  blocks: readonly CraftBlock[],
+  pending: PendingCraftWrite,
+  markdown: string,
+): boolean {
+  if (!pending.blockIds || blocks.length !== pending.blockIds.length)
+    return false;
+  const expected = splitTopLevelBlocks(markdown);
+  if (expected.length !== blocks.length) return false;
+  return blocks.every((block, index) => {
+    if (block.id !== pending.blockIds?.[index]) return false;
+    const expectedBlock = expected[index];
+    if (isCraftPipeTable(expectedBlock))
+      return (
+        block.type === "table" &&
+        normalizeCraftTableMarkdown(block.markdown || "") ===
+          normalizeCraftTableMarkdown(expectedBlock)
+      );
+    return (
+      normalizeBlockMd(block.markdown || "") === normalizeBlockMd(expectedBlock)
+    );
+  });
 }
 
 function findFolderByName(
@@ -188,67 +195,6 @@ async function resolveArchiveFolderId(
   }
 }
 
-/** 从条目 extra 读取冗余备份的 Craft documentId */
-export function readCraftDocIdFromExtra(item: Zotero.Item): string | undefined {
-  const extra = (item.getField("extra") as string) || "";
-  for (const line of extra.split(/\r?\n/)) {
-    const m = line.match(/^\s*ZWS-Craft-Id\s*:\s*(\S+)\s*$/i);
-    if (m) return m[1];
-  }
-  return undefined;
-}
-
-/** 把 Craft documentId 冗余写入 extra（幂等，失败不阻断） */
-export async function writeCraftDocIdToExtra(
-  item: Zotero.Item,
-  docId: string,
-): Promise<void> {
-  try {
-    const base = ((item.getField("extra") as string) || "").replace(/\s+$/, "");
-    const lines = base
-      ? base.split(/\r?\n/).filter((l) => !/^\s*ZWS-Craft-Id\s*:/i.test(l))
-      : [];
-    const next = [...lines, `${EXTRA_CRAFT_ID_KEY}: ${docId}`].join("\n");
-    if (next === base) return;
-    item.setField("extra", next);
-    const selfSaveMarker = markSelfSave(item.key);
-    try {
-      await saveZoteroItem(item, { notifierData: selfSaveMarker });
-    } catch (e) {
-      discardSelfSave(item.key, selfSaveMarker);
-      throw e;
-    }
-    ztoolkit.log("Wrote craftDocId to item extra", item.key, docId);
-  } catch (e) {
-    ztoolkit.log("Write craftDocId to extra failed (non-fatal)", e);
-  }
-}
-
-/** 清除 extra 中的 Craft 冗余行（映射文档被删时调用） */
-export async function clearCraftDocIdFromExtra(
-  item: Zotero.Item,
-): Promise<void> {
-  try {
-    const base = ((item.getField("extra") as string) || "").replace(/\s+$/, "");
-    const lines = base
-      ? base.split(/\r?\n/).filter((l) => !/^\s*ZWS-Craft-Id\s*:/i.test(l))
-      : [];
-    const next = lines.join("\n");
-    if (next === base) return;
-    item.setField("extra", next);
-    const selfSaveMarker = markSelfSave(item.key);
-    try {
-      await saveZoteroItem(item, { notifierData: selfSaveMarker });
-    } catch (e) {
-      discardSelfSave(item.key, selfSaveMarker);
-      throw e;
-    }
-    ztoolkit.log("Cleared craftDocId from item extra", item.key);
-  } catch (e) {
-    ztoolkit.log("Clear craftDocId from extra failed (non-fatal)", e);
-  }
-}
-
 function classifyCraftError(err: unknown): SyncResult["errorType"] {
   if (err instanceof CraftError) {
     if (
@@ -264,223 +210,6 @@ function classifyCraftError(err: unknown): SyncResult["errorType"] {
     return "mcp";
   }
   return "other";
-}
-
-/**
- * 全量替换文档正文：取根下子块 → 先插入新 Markdown → 再删旧子块。
- * 先插后删：insert 失败（断网/429）时旧内容仍在，不会留下只剩标题的空文档；
- * insert 成功而 delete 部分失败时内容短暂重复，下次同步 fetch 全量子块后自愈。
- */
-/**
- * 全量替换文档正文：取根下子块 → 先插入新 Markdown → 再删旧子块。
- * 先插后删：insert 失败（断网/429）时旧内容仍在，不会留下只剩标题的空文档；
- * insert 成功而 delete 失败时，同轮重取子块复核后重删一次，仍滞留则抛错——
- * 本轮判失败可保住增量基准（recordSyncResult 不写 lastSuccess），
- * 下次同步走完整流程真正自愈；若静默容忍，增量跳过会让重复内容
- * 一直滞留到条目下次被修改。
- *
- * 分区模式（markerBlockId 已知或远端存在标记块）：
- * 标记块之前的块 = Zotero 区（同步器独占，可安全删除重写）；
- * 标记块及其后的块 = 用户笔记区，本函数永不触碰。
- * 无标记块（首次分区/老文档）：按全量替换处理，写入后在末尾建立标记。
- */
-export async function replaceDocumentContent(
-  client: CraftClient,
-  docId: string,
-  markdown: string,
-  markerBlockId?: string,
-  initialize = false,
-  ownership?: string,
-  beforeFirstWrite?: () => Promise<void>,
-): Promise<{ markerBlockId?: string; ownership?: string }> {
-  const root = await client.fetchCompleteBlocks(docId);
-  const blocks = (root.content || []).filter((b) => b.id && b.id !== docId);
-
-  // ID 不是归属证明；分区短语不唯一时也不猜测边界。
-  const candidates = blocks.filter((block) =>
-    String(block.markdown || "").includes(PARTITION_PHRASE),
-  );
-  if (
-    candidates.length > 1 ||
-    (markerBlockId && candidates[0]?.id !== markerBlockId)
-  ) {
-    throw new CraftError(
-      "Craft 同步锚点不唯一或与已登记锚点不符，已停止写入。",
-      0,
-      "CRAFT_ANCHOR_REQUIRED",
-    );
-  }
-  const markerIdx =
-    candidates.length === 1 ? blocks.indexOf(candidates[0]) : -1;
-  const marker = markerIdx >= 0 ? blocks[markerIdx] : undefined;
-
-  if (marker) {
-    if (
-      !ownership ||
-      ownership !== partitionFingerprint(blocks.slice(0, markerIdx))
-    ) {
-      throw new CraftError(
-        ownership
-          ? getString("err-craft-partition-edited")
-          : getString("err-craft-partition-unverified"),
-        0,
-        "CRAFT_OWNERSHIP_CONFLICT",
-      );
-    }
-    // P1 块级增量：PUT 变更块（保留 id）、删多余、插缺失；匹配率不足回退全量
-    const expected = blocks.slice(0, markerIdx);
-    const writeConflict = () =>
-      new CraftError(
-        "Craft 受管区或写入回读已变化，已停止后续写入。",
-        0,
-        "CRAFT_OWNERSHIP_CONFLICT",
-      );
-    const checkRegion = async (possiblyDeleted: string[] = []) => {
-      const current = (await client.fetchCompleteBlocks(docId)).content || [];
-      const anchors = current.filter((block) =>
-        block.markdown?.includes(PARTITION_PHRASE),
-      );
-      if (anchors.length !== 1 || anchors[0].id !== marker.id)
-        throw writeConflict();
-      const ids = new Set(current.map((block) => block.id));
-      const missing = new Set(possiblyDeleted.filter((id) => !ids.has(id)));
-      const region = current.slice(0, current.indexOf(anchors[0]));
-      if (
-        partitionFingerprint(region) !==
-        partitionFingerprint(expected.filter((block) => !missing.has(block.id)))
-      ) {
-        throw writeConflict();
-      }
-      return possiblyDeleted.filter((id) => ids.has(id));
-    };
-    const insert = async (text: string, anchor: string) => {
-      await checkRegion();
-      const result = await client.insertBlocks(docId, text, {
-        position: "before",
-        siblingId: anchor,
-      });
-      if (!result.items.length || result.items.some((block) => !block.id))
-        throw writeConflict();
-      const index =
-        anchor === marker.id
-          ? expected.length
-          : expected.findIndex((block) => block.id === anchor);
-      expected.splice(index, 0, ...result.items);
-      await checkRegion();
-    };
-    const remove = async (ids: string[]) => {
-      for (let index = 0; index < ids.length; index += 100) {
-        await checkRegion();
-        const batch = ids.slice(index, index + 100);
-        try {
-          await client.deleteBlocks(batch);
-        } catch {
-          const remaining = await checkRegion(batch);
-          if (remaining.length) {
-            try {
-              await client.deleteBlocks(remaining);
-            } catch {
-              throw new CraftError(
-                `Craft 旧块清理失败（${remaining.length} 块滞留），已保留同步进度。`,
-                0,
-                "DELETE_LEFTOVER",
-              );
-            }
-          }
-        }
-        for (const id of batch)
-          expected.splice(
-            expected.findIndex((block) => block.id === id),
-            1,
-          );
-      }
-      return partitionFingerprint(expected);
-    };
-    const remote = expected.map((b) => ({
-      id: b.id,
-      markdown: String(b.markdown || ""),
-    }));
-    const rendered = splitTopLevelBlocks(markdown);
-    const plan = buildDiffPlan(remote, rendered);
-
-    if (plan) {
-      if (plan.puts.length || plan.inserts.length || plan.deletes.length)
-        await beforeFirstWrite?.();
-      if (plan.puts.length) {
-        await checkRegion();
-        const update = await client.updateBlocks(plan.puts);
-        for (const { id } of plan.puts) {
-          const previous = expected.findIndex((block) => block.id === id);
-          const written = update.items.find((block) => block.id === id);
-          if (!written) throw writeConflict();
-          expected[previous] = written;
-        }
-        await checkRegion();
-      }
-      // 先插后删：降级插入的锚点可能是待删块，先插保锚点存在
-      if (plan.inserts.length) {
-        let insIdx = 0;
-        while (insIdx < plan.inserts.length) {
-          const anchor = plan.inserts[insIdx].anchorId;
-          const chunk: string[] = [];
-          while (
-            insIdx < plan.inserts.length &&
-            plan.inserts[insIdx].anchorId === anchor
-          ) {
-            chunk.push(plan.inserts[insIdx].markdown);
-            insIdx++;
-          }
-          await insert(chunk.join("\n\n"), anchor ?? marker.id);
-        }
-      }
-      return {
-        markerBlockId: marker.id,
-        ownership: await remove(plan.deletes),
-      };
-    }
-    // 匹配率不足（模板大改/结构漂移）→ 回退 P0 全量分区替换
-    // 先插后删（同无标记路径的保底顺序）：插入失败（400/断网）时旧内容仍在，
-    // 不会留下只剩 marker 的空 Zotero 区；先删后插一旦插入失败正文即丢
-    const oldIds = blocks.slice(0, markerIdx).map((b) => b.id);
-    if (markdown.trim() || oldIds.length) await beforeFirstWrite?.();
-    if (markdown.trim()) await insert(markdown, marker.id);
-    return { markerBlockId: marker.id, ownership: await remove(oldIds) };
-  }
-
-  // 旧文档缺锚点时无法判断哪些块属于用户，不允许自动接管。
-  if (!initialize || blocks.length !== 0) {
-    throw new CraftError(
-      "Craft 文档缺少可验证的同步锚点，已停止写入并保留原正文。",
-      0,
-      "CRAFT_ANCHOR_REQUIRED",
-    );
-  }
-  await beforeFirstWrite?.();
-  if (markdown.trim()) {
-    await client.insertBlocks(docId, markdown, {
-      position: "end",
-      pageId: docId,
-    });
-  }
-  const markerRes = await client.insertBlocks(
-    docId,
-    PARTITION_MARKER_MARKDOWN,
-    {
-      position: "end",
-      pageId: docId,
-    },
-  );
-  // Craft 会把 `---` 拆成「分隔线 + 文本」两块：取含短语的文本块，勿取 items[0]
-  const markerItems = markerRes.items || [];
-  const markerItem =
-    markerItems.find((it) =>
-      String(it.markdown || "").includes(PARTITION_PHRASE),
-    ) ?? markerItems[markerItems.length - 1];
-  const newMarkerId = markerItem?.id;
-  if (!newMarkerId) {
-    throw new CraftError("Craft 未返回同步锚点 ID", 0, "CRAFT_ANCHOR_REQUIRED");
-  }
-  return { markerBlockId: newMarkerId };
 }
 
 /** 同步元信息脚注：灰色小字 + 回链（Craft 块级 <caption>），追加在正文末尾 */
@@ -499,6 +228,12 @@ export async function syncItemCraft(
   options?: SyncOptions,
   review?: RemoteReviewBody,
   validateAtWrite?: () => Promise<void>,
+  rowDestination?: {
+    id: string;
+    url: string;
+    fields?: CraftLibraryConfig["fields"];
+  },
+  fullText?: Awaited<ReturnType<typeof prepareSyncPaper>>,
 ): Promise<SyncResult> {
   const result: SyncResult = {
     success: false,
@@ -513,23 +248,22 @@ export async function syncItemCraft(
     return result;
   }
   const key = mappingKeyFor(item);
-  if (activeCraftWrites.has(key)) {
+  if (!beginCraftWrite(key)) {
     result.error = "此条目的 Craft 同步正在进行。";
     result.errorType = "other";
     return result;
   }
-  activeCraftWrites.add(key);
   try {
     const client = getCraftClient(cfg.link, cfg.token, options?.signal);
     const itemModified = getItemModifiedTime(item);
     const approvedBody = review && (await readReleasedBody(review, "craft"));
     const scope = computeContentHash(cfg.link.trim().replace(/\/+$/, ""));
-    let pending = pendingCraftWrites()[key];
+    let pending = getPendingCraftWrite(key);
     if (
       pending &&
       (pending.scope !== scope ||
         !pending.docId ||
-        pending.phase === "updating")
+        (rowDestination && pending.docId !== rowDestination.id))
     ) {
       throw pendingWriteConflict();
     }
@@ -554,42 +288,109 @@ export async function syncItemCraft(
     const bodyTemplate =
       options?.bodyTemplate || String(getPref("bodyTemplate") || "");
 
-    const include = options?.include ?? getDefaultExtractOptions();
-    const data = extractItemData(item, include);
+    const template = readReadingTemplate("craft");
+    const include = options?.include ?? getDefaultExtractOptions(template);
+    const data = extractItemData(item, {
+      ...include,
+      excludeNoteIds: options?.excludeNoteIds,
+    });
     // 附件路径须在渲染（含 hash）之前确认，否则失效路径会进入正文与指纹
     await hydrateAttachmentPaths(data);
     const title = buildNoteTitle(data, titleTemplate);
     // 正文与脚注分离：脚注含同步时间（每次渲染必变），指纹只算正文，
     // 否则幂等跳过永远不命中
-    const { markdown: bodyMarkdown, native: v3Layout } = approvedBody
-      ? { markdown: approvedBody, native: true }
-      : renderCraftBody(
+    const { content: bodyMarkdown, native: v3Layout } = approvedBody
+      ? { content: approvedBody, native: true }
+      : renderReadingBody(
           data,
+          "craft",
           bodyTemplate,
-          String(getPref("readingPreset") || "full"),
-          String(getPref("craftTemplatesJson") || ""),
+          undefined,
+          undefined,
+          Boolean(options?.bodyTemplate),
+          template,
+          rowDestination?.fields,
         );
-    const contentHash = computeContentHash(bodyMarkdown);
+    const paper = fullText?.paper;
+    const paperMarkdown = paper
+      ? [
+          paperHeading("craft"),
+          ...paper.parts.map((part) =>
+            "markdown" in part ? part.markdown : "",
+          ),
+        ]
+          .filter(Boolean)
+          .join("\n\n")
+      : "";
+    const contentHash = computeContentHash(
+      paper ? JSON.stringify([bodyMarkdown, paper.digest]) : bodyMarkdown,
+    );
+    result.partialWarning = fullText?.warning;
+    if (paper) result.paper = { images: paper.images, missing: paper.missing };
+    // The source fingerprint stays stable across transport-format corrections.
     const markdown =
-      approvedBody ?? bodyMarkdown + buildSyncFootNote(data, v3Layout);
+      approvedBody ??
+      normalizeCraftMarkdownForWrite(
+        bodyMarkdown + buildSyncFootNote(data, v3Layout),
+      );
+    const pendingMarkdown = (content: string) =>
+      approvedBody !== undefined
+        ? content
+        : normalizeCraftMarkdownForWrite(content);
+    const expectedTables = splitTopLevelBlocks(
+      [markdown, normalizeCraftMarkdownForWrite(paperMarkdown)]
+        .filter(Boolean)
+        .join("\n\n"),
+    ).filter(isCraftPipeTable);
     result.title = data.title;
 
     checkCancelled(options?.signal);
 
-    const updateExisting =
-      options?.updateExisting ?? Boolean(getPref("updateExisting"));
+    const updateExisting = rowDestination
+      ? true
+      : (options?.updateExisting ?? Boolean(getPref("updateExisting")));
     let mappedEntry = updateExisting
       ? getCraftMappedEntry(mappingKeyFor(item))
       : undefined;
+    if (rowDestination && mappedEntry?.craftDocId !== rowDestination.id)
+      mappedEntry = undefined;
     const resuming = Boolean(pending);
+    const rowVerifiedOrdinaryResume =
+      pending?.phase === "row-verified" &&
+      approvedBody === undefined &&
+      pending.docId &&
+      !rowDestination
+        ? pending
+        : undefined;
+    const rowVerifiedBodyChanged = Boolean(
+      pending?.phase === "row-verified" &&
+      rowDestination &&
+      (pending.bodyHash !== contentHash ||
+        pending.approved !== (approvedBody !== undefined) ||
+        (pending.expectedMarkdown !== undefined &&
+          pendingMarkdown(pending.expectedMarkdown) !==
+            pending.expectedMarkdown)),
+    );
+    const recoverOrdinaryUpdate = Boolean(
+      pending?.phase === "updating" &&
+      !pending.approved &&
+      approvedBody === undefined &&
+      !paper &&
+      pending.docId === mappedEntry?.craftDocId &&
+      mappedEntry?.markerBlockId &&
+      (!pending.anchorId || pending.anchorId === mappedEntry.markerBlockId),
+    );
     if (
       pending &&
+      !rowVerifiedBodyChanged &&
+      !rowVerifiedOrdinaryResume &&
+      !recoverOrdinaryUpdate &&
       (pending.bodyHash !== contentHash ||
         pending.approved !== (approvedBody !== undefined))
     ) {
       throw pendingWriteConflict();
     }
-    let docId = pending?.docId ?? mappedEntry?.craftDocId;
+    let docId = rowDestination?.id ?? pending?.docId ?? mappedEntry?.craftDocId;
 
     // extra 冗余恢复（映射丢失时）
     if (!docId && updateExisting && !mappedEntry?.craftTargetExplicit) {
@@ -621,7 +422,6 @@ export async function syncItemCraft(
     const craftBaseHash = mappedEntry ? getCraftContentHash(mappedEntry) : "";
     const promptOnConflict =
       options?.promptOnConflict ?? Boolean(getPref("promptOnConflict"));
-    let forceNewDoc = false;
 
     // 存在性校验失败时保留关联。
     // fetchMetadata 顺带取 lastModifiedAt，零额外请求即可检测 Craft 侧手工修改
@@ -649,15 +449,24 @@ export async function syncItemCraft(
 
     if (
       !resuming &&
+      !result.partialWarning &&
       incrementalSync &&
       docId &&
       remoteReachable &&
-      mappedEntry?.lastSuccess &&
+      mappedEntry &&
+      getTargetAttempt(mappedEntry, "craft")?.success &&
       mappedEntry.markerBlockId &&
       mappedEntry.craftOwnership &&
       getCraftBaseline(mappedEntry) &&
       craftBaseHash &&
-      craftBaseHash === contentHash
+      craftBaseHash === contentHash &&
+      (!expectedTables.length ||
+        (await hasCraftTableHeaders(
+          client,
+          docId,
+          mappedEntry.markerBlockId,
+          expectedTables,
+        )))
     ) {
       ztoolkit.log("Content-hash craft sync: skip unchanged", item.key);
       result.success = true;
@@ -665,12 +474,15 @@ export async function syncItemCraft(
       result.noteId = docId;
       result.noteUrl = getCraftNoteUrl(mappedEntry);
       recordSyncResult(mappingKeyFor(item), {
+        target: "craft",
         success: true,
         title: data.title,
         craftDocId: docId,
         craftNoteUrl: getCraftNoteUrl(mappedEntry),
         itemModified,
         craftContentHash: craftBaseHash,
+        paperSource: fullText?.selection,
+        paperMedia: fullText?.paper?.availableImages,
       });
       return result;
     }
@@ -684,7 +496,8 @@ export async function syncItemCraft(
     let remoteChanged = false;
     if (
       docId &&
-      mappedEntry?.lastSuccess &&
+      mappedEntry &&
+      getTargetAttempt(mappedEntry, "craft")?.success &&
       craftBaseline &&
       remoteModified &&
       !mappedEntry.markerBlockId
@@ -713,8 +526,8 @@ export async function syncItemCraft(
     const localChanged = verdict.hasBaseline
       ? verdict.localChanged
       : Boolean(
-          mappedEntry?.itemModified &&
-          mappedEntry.itemModified !== itemModified,
+          getTargetAttempt(mappedEntry, "craft")?.itemModified &&
+          getTargetAttempt(mappedEntry, "craft")?.itemModified !== itemModified,
         );
     const conflictKind: ConflictKind | undefined =
       localChanged && remoteChanged
@@ -727,9 +540,11 @@ export async function syncItemCraft(
 
     if (
       !resuming &&
+      !rowDestination &&
       conflictKind &&
       docId &&
-      mappedEntry?.lastSuccess &&
+      mappedEntry &&
+      getTargetAttempt(mappedEntry, "craft")?.success &&
       promptOnConflict &&
       options?.onConflict
     ) {
@@ -743,21 +558,6 @@ export async function syncItemCraft(
         result.success = true;
         result.noteId = docId;
         result.noteUrl = getCraftNoteUrl(mappedEntry);
-        // itemModified 对齐本次已处理的变更；远端基准只在确实检测到改动时
-        // 推进到远端现状，其余情况保留旧基准，避免误把基准清空
-        recordSyncResult(mappingKeyFor(item), {
-          success: true,
-          title: data.title,
-          craftDocId: docId,
-          craftNoteUrl: getCraftNoteUrl(mappedEntry),
-          itemModified,
-          ...(remoteChanged
-            ? { craftNoteModified: String(remoteModified || "") }
-            : craftBaseline
-              ? { craftNoteModified: craftBaseline }
-              : {}),
-          ...(verdict.hasBaseline ? { craftContentHash: craftBaseHash } : {}),
-        });
         return result;
       }
       if (resolution === "create-copy") {
@@ -765,52 +565,11 @@ export async function syncItemCraft(
           throw new Error("Craft destination changed; review again");
         docId = undefined;
         mappedEntry = undefined;
-        forceNewDoc = true;
       }
       // overwrite：继续走覆盖流程
     }
 
     checkCancelled(options?.signal);
-
-    if (!docId) {
-      // 搜索兜底：按标题召回已存在文档（映射丢失/extra 缺失场景）。
-      // forceNewDoc（冲突选了"新建副本"）时跳过——否则会按同标题召回原文档，
-      // 把"新建副本"退化成"覆盖原文档"
-      if (
-        approvedBody === undefined &&
-        updateExisting &&
-        !mappedEntry?.craftTargetExplicit &&
-        !forceNewDoc
-      ) {
-        try {
-          const hits = await client.searchDocuments(data.title);
-          const hit = (hits.items || []).find(
-            (d) => d.id && (d.title || "").trim() === title.trim(),
-          );
-          if (hit) {
-            // 归属校验：同名文献场景下该文档可能已映射给其他条目，
-            // 接管会让两篇共写一个文档——宁可新建
-            const owner = Object.entries(getAllMappings()).find(
-              // 映射键带 libraryID 前缀，必须同样用作用域键比较，
-              // 否则「已归属其他条目」永远判不中，同名文献会共写一个文档
-              ([k, e]) => k !== mappingKeyFor(item) && e.craftDocId === hit.id,
-            );
-            if (owner) {
-              ztoolkit.log(
-                "Craft search fallback hit owned by another item, skip",
-                hit.id,
-                owner[0],
-              );
-            } else {
-              docId = hit.id;
-              ztoolkit.log("Craft search fallback hit", item.key, docId);
-            }
-          }
-        } catch (e) {
-          ztoolkit.log("Craft search fallback failed (non-fatal)", e);
-        }
-      }
-    }
 
     if (!docId) {
       // 首写前最后复核：目标快照或审批在此刻失效则零写退出
@@ -829,6 +588,7 @@ export async function syncItemCraft(
         scope,
         bodyHash: contentHash,
         phase: "creating",
+        ...(paper ? { paperKey: paper.key } : {}),
         approved: approvedBody !== undefined,
       };
       savePendingCraftWrite(key, pending);
@@ -866,119 +626,603 @@ export async function syncItemCraft(
     await beforeWrite();
     let newMarkerId = mappedEntry?.markerBlockId;
     let expectedOwnership: string | undefined;
-    if (pending) {
-      const initial = (await client.fetchCompleteBlocks(docId)).content!;
-      const markers = initial.filter((block) =>
-        block.markdown?.includes(PARTITION_PHRASE),
-      );
-      const bodyDigest = (blocks: CraftBlock[]) =>
-        computeContentHash(
-          normalizeBlockMd(
-            blocks.map((block) => block.markdown || "").join("\n\n"),
-          ),
-        );
-      if (pending.phase === "empty") {
-        if (initial.length) throw pendingWriteConflict();
-        await beforeWrite();
-        pending = {
-          ...pending,
-          phase: "body",
-          writeHash: computeContentHash(normalizeBlockMd(markdown)),
-        };
-        savePendingCraftWrite(key, pending);
-        const inserted = await client.insertBlocks(docId, markdown, {
-          position: "end",
-          pageId: docId,
-        });
-        if (!inserted.items.length || inserted.items.some((block) => !block.id))
-          throw pendingWriteConflict();
-        pending = {
-          ...pending,
-          blockIds: inserted.items.map((block) => block.id),
-          ownership: partitionFingerprint(inserted.items),
-        };
-        savePendingCraftWrite(key, pending);
-      } else {
-        const region =
-          markers.length === 1
-            ? initial.slice(0, initial.indexOf(markers[0]))
-            : initial;
-        const sameBody = pending.blockIds
-          ? pending.ownership ===
-            partitionFingerprint(region.slice(0, pending.blockIds.length))
-          : region.length > 0 &&
-            region.every((block) => !block.content?.length) &&
-            bodyDigest(region) === pending.writeHash;
+    if (paper || pending?.phase === "paper") {
+      if (!paper || (pending && !["empty", "paper"].includes(pending.phase)))
+        throw pendingWriteConflict();
+      const read = async () =>
+        (await client.fetchCompleteBlocks(docId!)).content || [];
+      const initial = await read();
+      const isMarker = (block: CraftBlock) =>
+        !!block.markdown?.includes(PARTITION_PHRASE);
+      const anchors = initial.filter(isMarker);
+      if (anchors.length > 1) throw pendingWriteConflict();
+      let marker = anchors[0];
+      if (!marker || pending?.markerInitial) {
         if (
-          !sameBody ||
-          (pending.phase === "body" &&
-            (markers.length ||
-              (pending.blockIds && initial.length !== pending.blockIds.length)))
-        ) {
+          mappedEntry?.markerBlockId ||
+          (!rowDestination &&
+            pending?.phase !== "empty" &&
+            !pending?.markerInitial)
+        )
           throw pendingWriteConflict();
-        }
-        if (pending.phase === "marker") {
-          if (markers.length !== 1 || !pending.blockIds)
-            throw pendingWriteConflict();
-          const trailing = region.slice(pending.blockIds.length);
-          if (trailing.length) {
-            throw pendingWriteConflict();
-          }
-          newMarkerId = markers[0].id;
-        } else if (!pending.blockIds) {
+        if (!pending?.markerInitial) {
+          if (!rowDestination && initial.length) throw pendingWriteConflict();
           pending = {
             ...pending,
-            blockIds: initial.map((block) => block.id),
-            ownership: partitionFingerprint(initial),
-          };
-        }
-      }
-      if (pending.phase === "body") {
-        await beforeWrite();
-        const current = (await client.fetchCompleteBlocks(docId)).content!;
-        if (
-          partitionFingerprint(current) !== pending.ownership ||
-          current.some((block) => block.markdown?.includes(PARTITION_PHRASE))
-        ) {
-          throw pendingWriteConflict();
-        }
-        pending = { ...pending, phase: "marker" };
-        savePendingCraftWrite(key, pending);
-        const marker = await client.insertBlocks(
-          docId,
-          `**✍️ ${PARTITION_PHRASE}**（Zotero 同步不会覆盖此区域）`,
-          { position: "end", pageId: docId },
-        );
-        newMarkerId = marker.items.find((block) =>
-          block.markdown?.includes(PARTITION_PHRASE),
-        )?.id;
-      }
-    } else {
-      const replaced = await replaceDocumentContent(
-        client,
-        docId,
-        markdown,
-        mappedEntry?.markerBlockId,
-        false,
-        mappedEntry?.craftOwnership,
-        async () => {
-          await beforeWrite();
-          pending = {
             scope,
             bodyHash: contentHash,
-            phase: "updating",
+            approved: false,
             docId,
-            approved: approvedBody !== undefined,
+            phase: "paper",
+            paperKey: paper.key,
+            rowTarget: !!rowDestination,
+            markerInitial: partitionFingerprint(initial),
+          };
+          savePendingCraftWrite(key, pending);
+        }
+        if (!marker) {
+          if (partitionFingerprint(initial) !== pending.markerInitial)
+            throw pendingWriteConflict();
+          await beforeWrite();
+          await client.insertBlocks(
+            docId,
+            PARTITION_MARKER_MARKDOWN.replace(/^---\n\n/, ""),
+            initial.length
+              ? { position: "before", siblingId: initial[0].id }
+              : { position: "end", pageId: docId },
+          );
+        }
+        const current = await read();
+        marker = current[0];
+        if (
+          !marker ||
+          !isMarker(marker) ||
+          current.slice(1).some(isMarker) ||
+          partitionFingerprint(current.slice(1)) !== pending.markerInitial
+        )
+          throw pendingWriteConflict();
+        pending = { ...pending, markerInitial: undefined, anchorId: marker.id };
+        savePendingCraftWrite(key, pending);
+      }
+      if (
+        (mappedEntry?.markerBlockId &&
+          marker.id !== mappedEntry.markerBlockId) ||
+        (pending?.anchorId && marker.id !== pending.anchorId) ||
+        (!mappedEntry?.markerBlockId && pending?.anchorId !== marker.id)
+      )
+        throw pendingWriteConflict();
+
+      const parts: RegionPart[] = [];
+      let text = [
+        pending?.expectedMarkdown ?? markdown,
+        paperHeading("craft"),
+      ].join("\n\n");
+      const flush = () => {
+        parts.push(
+          ...splitMarkdownForInsert(
+            normalizeCraftMarkdownForWrite(text),
+            INSERT_CHUNK_BYTES,
+          )
+            .filter((chunk) => chunk.trim())
+            .map((chunk) => ({ text: chunk })),
+        );
+        text = "";
+      };
+      for (const part of paper.parts) {
+        if ("markdown" in part) text += "\n\n" + part.markdown;
+        else {
+          flush();
+          parts.push(part);
+        }
+      }
+      flush();
+      const current = await replacePaperRegion(
+        {
+          read,
+          isMarker,
+          fingerprint: (block) => partitionFingerprint([block]),
+          matchesText: (text, blocks) => {
+            const expected = splitTopLevelBlocks(text);
+            return (
+              expected.length === blocks.length &&
+              blocks.every((block, index) => {
+                const target = expected[index];
+                const actual = block.markdown || "";
+                return isCraftPipeTable(target)
+                  ? block.type === "table" &&
+                      normalizeCraftTableMarkdown(actual) ===
+                        normalizeCraftTableMarkdown(target)
+                  : normalizeBlockMd(actual) === normalizeBlockMd(target) ||
+                      isCraftFormulaReadback(target, actual);
+              })
+            );
+          },
+          isImage: (block) => block.type === "image",
+          insertText: (text, siblingId) =>
+            client.insertBlocks(docId!, text, {
+              position: "before",
+              siblingId,
+            }),
+          insertImage: async (image, siblingId) =>
+            (
+              await client.uploadImage(
+                "paper-figure." + image.extension,
+                docId!,
+                Uint8Array.from(image.bytes).buffer,
+                siblingId,
+              )
+            ).blockId,
+          remove: (ids) => client.deleteBlocks(ids),
+        },
+        parts,
+        marker.id,
+        pending?.paperRegion,
+        (progress) => {
+          pending = {
+            ...pending,
+            scope,
+            bodyHash: contentHash,
+            docId,
+            approved: false,
+            phase: "paper",
+            paperKey: paper.key,
+            rowTarget: !!rowDestination,
+            anchorId: marker.id,
+            paperRegion: progress,
+            expectedMarkdown: pending?.expectedMarkdown ?? markdown,
           };
           savePendingCraftWrite(key, pending);
         },
+        beforeWrite,
+        async (old) => {
+          if (mappedEntry?.markerBlockId) {
+            if (
+              mappedEntry.craftOwnership !== partitionFingerprint(old) &&
+              !(await options?.confirmCraftOverwrite?.(data.title))
+            )
+              throw pendingWriteConflict();
+          } else if (old.length) throw pendingWriteConflict();
+        },
       );
-      newMarkerId = replaced.markerBlockId || newMarkerId;
-      expectedOwnership = replaced.ownership;
+      newMarkerId = marker.id;
+      expectedOwnership = partitionFingerprint(current);
+    } else {
+      if (rowVerifiedOrdinaryResume) {
+        const checked = (await client.fetchCompleteBlocks(docId)).content!;
+        const markerIndex = checked.findIndex(
+          (block) => block.id === rowVerifiedOrdinaryResume.blockIds?.[0],
+        );
+        if (
+          markerIndex < 0 ||
+          checked.filter((block) => block.markdown?.includes(PARTITION_PHRASE))
+            .length !== 1 ||
+          partitionFingerprint(checked.slice(0, markerIndex)) !==
+            rowVerifiedOrdinaryResume.ownership ||
+          partitionFingerprint(checked.slice(markerIndex + 1)) !==
+            rowVerifiedOrdinaryResume.preservedOwnership
+        )
+          throw pendingWriteConflict();
+        newMarkerId = checked[markerIndex].id;
+        expectedOwnership = rowVerifiedOrdinaryResume.ownership;
+      }
+      if (
+        rowDestination &&
+        (!mappedEntry?.markerBlockId || pending?.phase.startsWith("row-"))
+      ) {
+        let initial = (await client.fetchCompleteBlocks(docId)).content!;
+        if (!pending) {
+          if (
+            initial.some((block) => block.markdown?.includes(PARTITION_PHRASE))
+          )
+            throw pendingWriteConflict();
+          pending = {
+            scope,
+            bodyHash: contentHash,
+            phase: "row-marker",
+            approved: approvedBody !== undefined,
+            docId,
+            noteUrl: rowDestination.url,
+            preservedOwnership: partitionFingerprint(initial),
+            anchorId: initial[0]?.id,
+            expectedMarkdown: markdown,
+          };
+          savePendingCraftWrite(key, pending);
+        }
+        if (pending.phase === "row-marker") {
+          if (partitionFingerprint(initial) === pending.preservedOwnership) {
+            await beforeWrite();
+            await client.insertBlocks(
+              docId,
+              PARTITION_MARKER_MARKDOWN.replace(/^---\n\n/, ""),
+              {
+                position: pending.anchorId ? "before" : "end",
+                ...(pending.anchorId
+                  ? { siblingId: pending.anchorId }
+                  : { pageId: docId }),
+              },
+            );
+            initial = (await client.fetchCompleteBlocks(docId)).content!;
+          }
+          if (
+            !initial[0]?.markdown?.includes(PARTITION_PHRASE) ||
+            initial
+              .slice(1)
+              .some((block) => block.markdown?.includes(PARTITION_PHRASE)) ||
+            partitionFingerprint(initial.slice(1)) !==
+              pending.preservedOwnership
+          )
+            throw pendingWriteConflict();
+          newMarkerId = initial[0].id;
+          pending = { ...pending, phase: "row-body", anchorId: newMarkerId };
+          savePendingCraftWrite(key, pending);
+          expectedOwnership = partitionFingerprint([]);
+        } else if (pending.phase === "row-verified") {
+          const markerIndex = initial.findIndex(
+            (block) => block.id === pending?.blockIds?.[0],
+          );
+          if (
+            markerIndex < 0 ||
+            initial.filter((block) =>
+              block.markdown?.includes(PARTITION_PHRASE),
+            ).length !== 1 ||
+            !initial[markerIndex].markdown?.includes(PARTITION_PHRASE) ||
+            partitionFingerprint(initial.slice(0, markerIndex)) !==
+              pending.ownership ||
+            partitionFingerprint(initial.slice(markerIndex + 1)) !==
+              pending.preservedOwnership
+          )
+            throw pendingWriteConflict();
+          newMarkerId = initial[markerIndex].id;
+          expectedOwnership = pending.ownership;
+          if (rowVerifiedBodyChanged) {
+            pending = {
+              ...pending,
+              bodyHash: contentHash,
+              approved: approvedBody !== undefined,
+              phase: "row-body",
+              ...(pending.expectedMarkdown !== undefined
+                ? { expectedMarkdown: markdown }
+                : {}),
+            };
+            savePendingCraftWrite(key, pending);
+          }
+        } else if (
+          pending.phase === "row-body" &&
+          pending.expectedMarkdown !== undefined
+        ) {
+          newMarkerId = pending.anchorId;
+          expectedOwnership = pending.ownership ?? partitionFingerprint([]);
+        } else {
+          throw pendingWriteConflict();
+        }
+        if (pending.phase === "row-body") {
+          // row-body 标记的是可能已经发出正文写入的非幂等阶段。恢复时先只读
+          // 对照，只有明确仍为空才允许继续；已有内容但不是目标正文则视为歧义，
+          // 禁止盲重试，避免重复或覆盖远端写入。
+          const current = (await client.fetchCompleteBlocks(docId)).content!;
+          const currentMarkerIndex = current.findIndex(
+            (block) => block.id === newMarkerId,
+          );
+          if (
+            currentMarkerIndex < 0 ||
+            current.filter((block) =>
+              block.markdown?.includes(PARTITION_PHRASE),
+            ).length !== 1 ||
+            partitionFingerprint(current.slice(currentMarkerIndex + 1)) !==
+              pending.preservedOwnership
+          )
+            throw pendingWriteConflict();
+          const managed = current.slice(0, currentMarkerIndex);
+          const bodyToVerify = pendingMarkdown(
+            pending.expectedMarkdown ?? markdown,
+          );
+          const desired = splitTopLevelBlocks(bodyToVerify);
+          const sameBody =
+            managed.length === desired.length &&
+            managed.every(
+              (block, index) =>
+                normalizeBlockMd(block.markdown || "") ===
+                  normalizeBlockMd(desired[index]) ||
+                (!block.content?.length &&
+                  isCraftFormulaReadback(desired[index], block.markdown || "")),
+            );
+          if (sameBody) {
+            expectedOwnership = partitionFingerprint(managed);
+            newMarkerId = current[currentMarkerIndex].id;
+          } else if (
+            managed.length &&
+            partitionFingerprint(managed) !== pending.ownership
+          ) {
+            throw pendingWriteConflict();
+          } else {
+            const replacement = await replaceDocumentContent(
+              client,
+              docId,
+              bodyToVerify,
+              newMarkerId,
+              false,
+              expectedOwnership,
+              beforeWrite,
+              approvedBody === undefined && Boolean(pending.ownership),
+            );
+            newMarkerId = replacement.markerBlockId;
+            expectedOwnership = replacement.ownership;
+          }
+          const verified = (await client.fetchCompleteBlocks(docId)).content!;
+          const markerIndex = verified.findIndex(
+            (block) => block.id === newMarkerId,
+          );
+          if (
+            markerIndex < 0 ||
+            verified.filter((block) =>
+              block.markdown?.includes(PARTITION_PHRASE),
+            ).length !== 1 ||
+            partitionFingerprint(verified.slice(0, markerIndex)) !==
+              expectedOwnership ||
+            partitionFingerprint(verified.slice(markerIndex + 1)) !==
+              pending.preservedOwnership
+          )
+            throw pendingWriteConflict();
+          pending = {
+            ...pending,
+            phase: "row-verified",
+            ownership: expectedOwnership,
+            blockIds: [newMarkerId!],
+          };
+          savePendingCraftWrite(key, pending);
+        }
+      } else if (pending?.phase === "updating") {
+        const initial = (await client.fetchCompleteBlocks(docId)).content!;
+        const anchors = initial.filter((block) =>
+          block.markdown?.includes(PARTITION_PHRASE),
+        );
+        const anchor = anchors[0];
+        if (
+          anchors.length !== 1 ||
+          anchor.id !== (pending.anchorId ?? mappedEntry?.markerBlockId)
+        )
+          throw pendingWriteConflict();
+        const managed = initial.slice(0, initial.indexOf(anchor));
+        const actual = partitionFingerprint(managed);
+        newMarkerId = anchor.id;
+        const expected = splitTopLevelBlocks(
+          pendingMarkdown(pending.expectedMarkdown ?? markdown),
+        );
+        const complete =
+          managed.length === expected.length &&
+          managed.every((block, index) => {
+            const desired = expected[index];
+            const observed = block.markdown || "";
+            if (isCraftPipeTable(desired))
+              return (
+                block.type === "table" &&
+                normalizeCraftTableMarkdown(observed) ===
+                  normalizeCraftTableMarkdown(desired)
+              );
+            return (
+              !block.content?.length &&
+              (normalizeBlockMd(observed) === normalizeBlockMd(desired) ||
+                isCraftFormulaReadback(desired, observed))
+            );
+          });
+        const bodyChanged = pending.bodyHash !== contentHash;
+        const completed = actual === pending.ownership || complete;
+        if (completed && !bodyChanged) {
+          expectedOwnership = actual;
+        } else {
+          const verified =
+            completed ||
+            actual ===
+              (pending.originalOwnership ?? mappedEntry?.craftOwnership);
+          if (
+            !verified &&
+            !(
+              recoverOrdinaryUpdate &&
+              (await options?.confirmCraftRecovery?.(data.title))
+            )
+          )
+            throw pendingWriteConflict();
+          const replacement = bodyChanged
+            ? markdown
+            : pendingMarkdown(pending.expectedMarkdown ?? markdown);
+          const resumed = await replaceDocumentContent(
+            client,
+            docId,
+            replacement,
+            anchor.id,
+            false,
+            actual,
+            async () => {
+              await beforeWrite();
+              pending = {
+                ...pending!,
+                anchorId: anchor.id,
+                bodyHash: contentHash,
+                expectedMarkdown: replacement,
+                originalOwnership: actual,
+                ownership: undefined,
+              };
+              savePendingCraftWrite(key, pending);
+            },
+            !verified,
+          );
+          expectedOwnership = resumed.ownership;
+        }
+        pending = {
+          ...pending,
+          anchorId: newMarkerId,
+          ownership: expectedOwnership,
+        };
+        savePendingCraftWrite(key, pending);
+      } else if (pending) {
+        const initial = (await client.fetchCompleteBlocks(docId)).content!;
+        const markers = initial.filter((block) =>
+          block.markdown?.includes(PARTITION_PHRASE),
+        );
+        const bodyDigest = (blocks: CraftBlock[]) =>
+          computeContentHash(
+            normalizeBlockMd(
+              blocks.map((block) => block.markdown || "").join("\n\n"),
+            ),
+          );
+        if (rowVerifiedOrdinaryResume) {
+          const markerIndex = initial.findIndex(
+            (block) => block.id === rowVerifiedOrdinaryResume.blockIds?.[0],
+          );
+          const managed = markerIndex < 0 ? [] : initial.slice(0, markerIndex);
+          const marker = markerIndex < 0 ? undefined : initial[markerIndex];
+          if (
+            markerIndex < 0 ||
+            initial.filter((block) =>
+              block.markdown?.includes(PARTITION_PHRASE),
+            ).length !== 1 ||
+            normalizeBlockMd(marker?.markdown || "") !==
+              normalizeBlockMd(
+                PARTITION_MARKER_MARKDOWN.replace(/^---\n\n/, ""),
+              ) ||
+            partitionFingerprint(managed) !== pending.ownership ||
+            partitionFingerprint(initial.slice(markerIndex + 1)) !==
+              pending.preservedOwnership
+          ) {
+            throw pendingWriteConflict();
+          }
+          newMarkerId = marker!.id;
+          expectedOwnership = pending.ownership;
+        } else if (pending.phase === "empty") {
+          if (initial.length) throw pendingWriteConflict();
+          await beforeWrite();
+          pending = {
+            ...pending,
+            phase: "body",
+            writeHash: computeContentHash(normalizeBlockMd(markdown)),
+          };
+          savePendingCraftWrite(key, pending);
+          const inserted = await client.insertBlocks(docId, markdown, {
+            position: "end",
+            pageId: docId,
+          });
+          if (
+            !inserted.items.length ||
+            inserted.items.some((block) => !block.id)
+          )
+            throw pendingWriteConflict();
+          pending = {
+            ...pending,
+            blockIds: inserted.items.map((block) => block.id),
+            ownership: partitionFingerprint(inserted.items),
+          };
+          savePendingCraftWrite(key, pending);
+        } else {
+          const region =
+            markers.length === 1
+              ? initial.slice(0, initial.indexOf(markers[0]))
+              : initial;
+          const sameBody = pending.blockIds
+            ? pending.ownership ===
+                partitionFingerprint(
+                  region.slice(0, pending.blockIds.length),
+                ) ||
+              matchesPendingCraftBody(
+                region.slice(0, pending.blockIds.length),
+                pending,
+                markdown,
+              )
+            : region.length > 0 &&
+              region.every((block) => !block.content?.length) &&
+              bodyDigest(region) === pending.writeHash;
+          if (
+            !sameBody ||
+            (pending.phase === "body" &&
+              (markers.length ||
+                (pending.blockIds &&
+                  initial.length !== pending.blockIds.length)))
+          ) {
+            throw pendingWriteConflict();
+          }
+          if (pending.phase === "marker") {
+            if (markers.length !== 1 || !pending.blockIds)
+              throw pendingWriteConflict();
+            const trailing = region.slice(pending.blockIds.length);
+            if (trailing.length) {
+              throw pendingWriteConflict();
+            }
+            newMarkerId = markers[0].id;
+          } else if (!pending.blockIds) {
+            pending = {
+              ...pending,
+              blockIds: initial.map((block) => block.id),
+              ownership: partitionFingerprint(initial),
+            };
+          }
+        }
+        if (pending.phase === "body") {
+          await beforeWrite();
+          const current = (await client.fetchCompleteBlocks(docId)).content!;
+          if (
+            (partitionFingerprint(current) !== pending.ownership &&
+              !matchesPendingCraftBody(current, pending, markdown)) ||
+            current.some((block) => block.markdown?.includes(PARTITION_PHRASE))
+          ) {
+            throw pendingWriteConflict();
+          }
+          pending = { ...pending, ownership: partitionFingerprint(current) };
+          pending = { ...pending, phase: "marker" };
+          savePendingCraftWrite(key, pending);
+          const marker = await client.insertBlocks(
+            docId,
+            `**✍️ ${PARTITION_PHRASE}**（Zotero 同步不会覆盖此区域）`,
+            { position: "end", pageId: docId },
+          );
+          newMarkerId = marker.items.find((block) =>
+            block.markdown?.includes(PARTITION_PHRASE),
+          )?.id;
+        }
+      } else {
+        const replaced = await replaceDocumentContent(
+          client,
+          docId,
+          markdown,
+          mappedEntry?.markerBlockId,
+          false,
+          mappedEntry?.craftOwnership,
+          async (verifiedOwnership) => {
+            await beforeWrite();
+            pending = {
+              scope,
+              bodyHash: contentHash,
+              phase: "updating",
+              docId,
+              anchorId: mappedEntry?.markerBlockId,
+              originalOwnership: verifiedOwnership,
+              ...(rowDestination ? { rowTarget: true } : {}),
+              expectedMarkdown: markdown,
+              approved: approvedBody !== undefined,
+            };
+            savePendingCraftWrite(key, pending);
+          },
+          false,
+          approvedBody === undefined &&
+            mappedEntry &&
+            options?.confirmCraftOverwrite
+            ? () => options.confirmCraftOverwrite!(data.title)
+            : undefined,
+        );
+        newMarkerId = replaced.markerBlockId || newMarkerId;
+        expectedOwnership = replaced.ownership;
+        const updating = getPendingCraftWrite(key);
+        if (updating?.phase === "updating") {
+          pending = {
+            ...updating,
+            anchorId: newMarkerId,
+            ownership: expectedOwnership,
+          };
+          savePendingCraftWrite(key, pending);
+        }
+      }
     }
 
     let craftEnvelope: ReauthoringEnvelope | undefined;
-    const verified = await client.fetchCompleteBlocks(docId, true);
+    let verified = await client.fetchCompleteBlocks(docId, true);
     const verifiedBlocks = verified.content || [];
     let synchronized: typeof verifiedBlocks = [];
     const anchorIndex = verifiedBlocks.findIndex(
@@ -1002,8 +1246,13 @@ export async function syncItemCraft(
       const region = verifiedBlocks.slice(0, anchorIndex);
       const trailing = region.slice(pending.blockIds.length);
       if (
-        partitionFingerprint(region.slice(0, pending.blockIds.length)) !==
-          pending.ownership ||
+        (partitionFingerprint(region.slice(0, pending.blockIds.length)) !==
+          pending.ownership &&
+          !matchesPendingCraftBody(
+            region.slice(0, pending.blockIds.length),
+            pending,
+            markdown,
+          )) ||
         trailing.length
       ) {
         throw new CraftError(
@@ -1012,6 +1261,7 @@ export async function syncItemCraft(
           "CRAFT_READBACK_MISMATCH",
         );
       }
+      expectedOwnership = partitionFingerprint(region);
     }
     if (
       expectedOwnership &&
@@ -1024,30 +1274,15 @@ export async function syncItemCraft(
         "CRAFT_OWNERSHIP_CONFLICT",
       );
     }
-    if (approvedBody !== undefined) {
-      // Writer inserts top-level markdown blocks. Keep the verified geometry at
-      // that same level; nested Craft content cannot be mapped to writer blocks.
+    if (rowVerifiedOrdinaryResume) {
       synchronized = verifiedBlocks.slice(0, anchorIndex);
-      const expected = splitTopLevelBlocks(approvedBody);
-      const ids = new Set(verifiedBlocks.map((block) => block.id));
-      const anchors = verifiedBlocks.filter((block) =>
-        block.markdown?.includes(PARTITION_PHRASE),
+    } else if (approvedBody !== undefined) {
+      synchronized = verifyApprovedCraftBody(
+        verifiedBlocks,
+        anchorIndex,
+        approvedBody,
+        review?.blocks?.length,
       );
-      if (
-        anchors.length !== 1 ||
-        ids.size !== verifiedBlocks.length ||
-        synchronized.length !== expected.length ||
-        (review?.blocks && review.blocks.length !== synchronized.length) ||
-        synchronized.some(
-          (block, index) => !block.id || block.markdown !== expected[index],
-        )
-      ) {
-        throw new CraftError(
-          "Craft 写后回读与获批正文不一致，未更新同步基准。",
-          0,
-          "CRAFT_READBACK_MISMATCH",
-        );
-      }
       // 严格比较通过后，把真实有序块 ID 绑定为可再加工信封；
       // 信封不写入文档，只进映射基准，供后续再加工定位受管块。
       craftEnvelope =
@@ -1067,6 +1302,15 @@ export async function syncItemCraft(
               anchorIndex: anchorIndex,
             })
           : undefined;
+    }
+    if (expectedTables.length && !rowVerifiedOrdinaryResume) {
+      verified = await verifyCraftTables(
+        client,
+        verified,
+        anchorIndex,
+        expectedTables,
+        beforeWrite,
+      );
     }
     if (craftEnvelope && review?.blocks && newMarkerId) {
       try {
@@ -1116,6 +1360,7 @@ export async function syncItemCraft(
       effectiveModified = prevModified;
     }
     const noteUrl =
+      rowDestination?.url ||
       verified.metadata?.clickableLink ||
       pending?.noteUrl ||
       (mappedEntry && mappedEntry.craftDocId === docId
@@ -1123,6 +1368,7 @@ export async function syncItemCraft(
         : "");
 
     recordSyncResult(mappingKeyFor(item), {
+      target: "craft",
       success: true,
       title: data.title,
       craftDocId: docId,
@@ -1130,8 +1376,10 @@ export async function syncItemCraft(
       itemModified,
       // 读取失败（空串）时不传，避免空值覆盖既有基准
       ...(effectiveModified ? { craftNoteModified: effectiveModified } : {}),
-      craftContentHash: contentHash,
+      craftContentHash: rowVerifiedOrdinaryResume?.bodyHash ?? contentHash,
       craftOwnership,
+      paperSource: fullText?.selection,
+      paperMedia: fullText?.paper?.availableImages,
       ...(craftEnvelope ? { craftEnvelope } : {}),
       ...(newMarkerId ? { markerBlockId: newMarkerId } : {}),
     });
@@ -1152,9 +1400,12 @@ export async function syncItemCraft(
     result.error = msg;
     result.errorType = classifyCraftError(e);
     result.errorCode = e instanceof CraftError ? e.status || e.code : undefined;
+    result.outcome = getPendingCraftWrite(key) ? "unknown" : "failed";
     // 失败不传 itemModified/noteModified：保留既有增量基准
     recordSyncResult(mappingKeyFor(item), {
+      target: "craft",
       success: false,
+      outcome: result.outcome,
       title: result.title,
       error: msg,
       errorType: result.errorType,
@@ -1164,6 +1415,6 @@ export async function syncItemCraft(
     ztoolkit.log("Craft sync failed", item.key, msg);
     return result;
   } finally {
-    activeCraftWrites.delete(key);
+    endCraftWrite(key);
   }
 }

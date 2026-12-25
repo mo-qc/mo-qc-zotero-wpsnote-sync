@@ -5,6 +5,43 @@ import { getString } from "./locale";
 type PluginPrefsMap = _ZoteroTypes.Prefs["PluginPrefsMap"];
 
 const PREFS_PREFIX = config.prefsPrefix;
+export const WPS_CLOUD_ENDPOINT = "https://ainote.kdocs.cn/mcp-svc/mcp";
+let craftConfigurationRevision = 0;
+const craftConfigurationKeys: ReadonlyArray<keyof PluginPrefsMap> = [
+  "craftApiLink",
+  "craftApiToken",
+  "craftFolderId",
+  "craftArchiveByTag",
+  "craftLibraryEnabled",
+  "craftLibraryCollectionId",
+  "craftLibraryFields",
+  "syncTargetCraft",
+  "syncTargetWps",
+  "updateExisting",
+];
+let craftConfigurationObservers: symbol[] = [];
+
+export function getCraftConfigurationRevision(): number {
+  return craftConfigurationRevision;
+}
+
+export function startCraftConfigurationTracking(): void {
+  stopCraftConfigurationTracking();
+  craftConfigurationObservers = craftConfigurationKeys.map((key) =>
+    Zotero.Prefs.registerObserver(
+      `${PREFS_PREFIX}.${key}`,
+      () => craftConfigurationRevision++,
+      true,
+    ),
+  );
+}
+
+export function stopCraftConfigurationTracking(): void {
+  for (const observer of craftConfigurationObservers)
+    Zotero.Prefs.unregisterObserver(observer);
+  craftConfigurationObservers = [];
+  craftConfigurationRevision++;
+}
 
 /**
  * Get preference value.
@@ -25,7 +62,15 @@ export function setPref<K extends keyof PluginPrefsMap>(
   key: K,
   value: PluginPrefsMap[K],
 ) {
-  return Zotero.Prefs.set(`${PREFS_PREFIX}.${key}`, value, true);
+  const previous = getPref(key);
+  const result = Zotero.Prefs.set(`${PREFS_PREFIX}.${key}`, value, true);
+  if (
+    previous !== value &&
+    !craftConfigurationObservers.length &&
+    craftConfigurationKeys.includes(key)
+  )
+    craftConfigurationRevision++;
+  return result;
 }
 
 /**
@@ -114,7 +159,7 @@ export type SyncTarget = "wps" | "craft";
  * 同步目标多选：两个独立 bool pref（syncTargetWps / syncTargetCraft），
  * 可同时勾选 = 同一次同步推送到两个目标。
  * - 两个新 pref 均未初始化时按旧单选 syncTarget 迁移一次；
- * - 全部未勾选时保底返回 ["wps"]（不允许零目标）。
+ * - 全部未勾选时返回空列表。
  */
 export function getSyncTargets(): SyncTarget[] {
   const wpsRaw = getPref("syncTargetWps");
@@ -136,12 +181,24 @@ export function getSyncTargets(): SyncTarget[] {
   const targets: SyncTarget[] = [];
   if (wpsRaw) targets.push("wps");
   if (craftRaw) targets.push("craft");
-  return targets.length ? targets : ["wps"];
+  return targets;
+}
+
+/** Local preflight. Remote access is checked by the connection test and writer. */
+export function hasSyncConnection(target: SyncTarget): boolean {
+  if (target === "craft") {
+    const { link, token } = getCraftConfig();
+    return Boolean(link && token);
+  }
+  if (getPref("wpsConnectionSource") === "official")
+    return Boolean(getApiKey());
+  const raw = String(getPref("mcpConfigJson") || "").trim();
+  return Boolean((raw ? parseMcpConfigJson(raw) : getMcpConfig())?.apiKey);
 }
 
 /** 同步目标的人类可读标签（菜单/进度窗文案用；双语文案由 ftl 提供） */
-export function getSyncTargetsLabel(): string {
-  const targets = getSyncTargets();
+export function getSyncTargetsLabel(targets = getSyncTargets()): string {
+  if (!targets.length) return getString("menu-sync-settings");
   if (targets.length === 2) return getString("target-both");
   return targets[0] === "craft"
     ? getString("target-craft")
@@ -271,6 +328,12 @@ export function parseMcpConfigJson(json: string): McpConfig | null {
  * 读取 MCP 配置：优先使用 JSON 配置，否则回退到旧的分散偏好设置。
  */
 export function getMcpConfig(): McpConfig {
+  if (getPref("wpsConnectionSource") === "official")
+    return {
+      endpoint: WPS_CLOUD_ENDPOINT,
+      apiKey: getApiKey(),
+      interfaceType: "cloud",
+    };
   const interfaceType =
     (String(getPref("mcpInterfaceType") || "cloud") as "cloud" | "local") ||
     "cloud";

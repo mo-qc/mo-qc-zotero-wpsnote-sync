@@ -24,6 +24,17 @@ describe("htmlToWpsXml", function () {
     );
   });
 
+  it("keeps source headings below a note title while respecting target heading limits", function () {
+    const source = "<h1>Finding</h1><p>Text</p><h2>Method</h2>";
+    expect(htmlToWpsXml(source, { headingBase: 4 })).to.include(
+      "<h5>Method</h5>",
+    );
+    expect(
+      htmlToWpsXml(source, { headingBase: 4, craftCaptions: true }),
+    ).to.include("<h4>Method</h4>");
+    expect(htmlToWpsXml(source)).to.include("<h1>Finding</h1>");
+  });
+
   it("converts headings and lists", function () {
     expect(htmlToWpsXml("<h2>Title</h2>")).to.equal("<h2>Title</h2>");
     const list = htmlToWpsXml("<ul><li>one</li><li>two</li></ul>");

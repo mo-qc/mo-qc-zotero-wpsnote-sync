@@ -1,3 +1,4 @@
+import { computeContentHash } from "../utils/contentHash";
 /**
  * WPS 笔记 MCP HTTP 客户端。
  * 通过 JSON-RPC 2.0 与 https://ainote.kdocs.cn/mcp-svc/mcp 通信。
@@ -97,62 +98,58 @@ export interface McpClientOptions {
   retries?: number;
 }
 
-function parseMcpSseResponse(
-  text: string,
-  expectedId?: number | null,
-): McpJsonRpcEvent | undefined {
-  // 简单 SSE 解析：按 event/message 块拆分，取 data: 行
-  const events: McpJsonRpcEvent[] = [];
-  const lines = text.split(/\r?\n/);
-  let currentData = "";
+function parseRpcEvent(text: string, id: number): McpJsonRpcEvent | undefined {
+  try {
+    const value = JSON.parse(text) as McpJsonRpcEvent | null;
+    if (value?.id === id && ("result" in value || "error" in value))
+      return value;
+  } catch {
+    // A heartbeat or unrelated SSE event is not the response for this request.
+  }
+}
 
-  for (const line of lines) {
-    if (line.startsWith("data:")) {
-      currentData += (currentData ? "\n" : "") + line.slice(5).trimStart();
-    } else if (line.trim() === "" && currentData) {
-      try {
-        events.push(JSON.parse(currentData));
-      } catch {
-        ztoolkit.log("Failed to parse SSE data", currentData.slice(0, 200));
+async function readRpcResponse(response: Response, id: number) {
+  if (!response.headers.get("Content-Type")?.includes("text/event-stream"))
+    return parseRpcEvent(await response.text(), id);
+  const reader = response.body?.getReader() as unknown as
+    | ReadableStreamDefaultReader<Uint8Array>
+    | undefined;
+  if (!reader) return undefined;
+  const decoder = new TextDecoder("utf-8");
+  let buffer = "";
+  const event = (frame: string) =>
+    parseRpcEvent(
+      frame
+        .split(/\r?\n|\r/)
+        .filter((line) => line.startsWith("data:"))
+        .map((line) => line.slice(5).trimStart())
+        .join("\n"),
+      id,
+    );
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      buffer += decoder.decode(value, { stream: !done });
+      let separator: RegExpExecArray | null;
+      while ((separator = /\r?\n\r?\n|\r\r/.exec(buffer))) {
+        const reply = event(buffer.slice(0, separator.index));
+        if (reply) return reply;
+        buffer = buffer.slice(separator.index + separator[0].length);
       }
-      currentData = "";
+      if (done) return event(buffer);
     }
+  } finally {
+    void reader.cancel().catch(() => {});
   }
-  if (currentData) {
-    try {
-      events.push(JSON.parse(currentData));
-    } catch {
-      ztoolkit.log(
-        "Failed to parse trailing SSE data",
-        currentData.slice(0, 200),
-      );
-    }
-  }
+}
 
-  // 如果返回的是普通 JSON（非 SSE），也兼容
-  if (events.length === 0) {
-    try {
-      events.push(JSON.parse(text));
-    } catch {
-      // ignore
-    }
-  }
-
-  ztoolkit.log(
-    "MCP SSE events",
-    events.length,
-    events.map((e) => e.id),
-  );
-
-  if (expectedId === undefined || expectedId === null) {
-    // notification 不需要 id，返回最后一个事件；没有事件时返回 undefined
-    return events[events.length - 1];
-  }
-
-  // 只接受 id 精确匹配的响应。绝不能退回「第一个含 result/error 的事件」
-  // 或空对象：通知与其他请求的响应交错时会把别人的结果当成本次成功，
-  // 空响应则会让 batch_edit 等写操作被误判为已写入。
-  return events.find((e) => e.id === expectedId);
+export interface WpsRegionProgress {
+  markerId: string;
+  before: string;
+  inserted?: string;
+  oldIds: string[];
+  newIds?: string[];
+  complete?: string;
 }
 
 export class WpsMcpClient {
@@ -166,6 +163,7 @@ export class WpsMcpClient {
   private tools: string[] = [];
   private retries: number;
   private sessionId?: string;
+  private protocolVersion?: string;
 
   constructor(options: McpClientOptions) {
     this.endpoint = options.endpoint;
@@ -175,38 +173,36 @@ export class WpsMcpClient {
     this.retries = options.retries ?? 2;
   }
 
+  usesSameConnection(other: WpsMcpClient): boolean {
+    return (
+      this.endpoint === other.endpoint &&
+      this.interfaceType === other.interfaceType &&
+      this.apiKey === other.apiKey
+    );
+  }
+
   private buildHeaders(): Record<string, string> {
     const headers: Record<string, string> = {
       "Content-Type": "application/json",
+      Accept: "application/json, text/event-stream",
     };
     if (this.interfaceType === "local") {
-      // streamable_http 需要同时接受 JSON 与 SSE 响应，否则可能返回 406
-      headers["Accept"] = "application/json, text/event-stream";
-      headers["Authorization"] = `Bearer ${this.apiKey}`;
-      headers["API_KEY"] = this.apiKey;
-      if (this.sessionId) {
-        headers["Mcp-Session-Id"] = this.sessionId;
-      }
+      headers.Authorization = "Bearer " + this.apiKey;
+      headers.API_KEY = this.apiKey;
     } else {
       headers["X-API-Key"] = this.apiKey;
     }
+    if (this.sessionId) headers["Mcp-Session-Id"] = this.sessionId;
+    if (this.protocolVersion)
+      headers["MCP-Protocol-Version"] = this.protocolVersion;
     return headers;
   }
 
-  private getResponseHeader(xhr: any, name: string): string | null {
-    if (!xhr || typeof xhr.getResponseHeader !== "function") return null;
-    // HTTP 头大小写不敏感，但 getResponseHeader 某些实现区分大小写
-    const variants = [name, name.toLowerCase(), name.toUpperCase()];
-    const capitalized = name
-      .split("-")
-      .map((s) => s.charAt(0).toUpperCase() + s.slice(1).toLowerCase())
-      .join("-");
-    variants.push(capitalized);
-    for (const v of variants) {
-      const value = xhr.getResponseHeader(v);
-      if (value) return value;
-    }
-    return null;
+  private safeMessage(message: unknown): string {
+    let text = typeof message === "string" ? message : "";
+    for (const secret of [this.apiKey, this.sessionId])
+      if (secret) text = text.split(secret).join("[redacted]");
+    return text.slice(0, 200);
   }
 
   private nextId(): number {
@@ -215,79 +211,89 @@ export class WpsMcpClient {
 
   private async doRequest(
     method: string,
-    params?: any,
+    params?: Record<string, unknown>,
     id?: number | null,
-  ): Promise<any> {
-    const body: any = {
-      jsonrpc: "2.0",
-      method,
-    };
-    if (params !== undefined) {
-      body.params = params;
-    }
-    if (id !== undefined) {
-      body.id = id;
-    }
-
-    ztoolkit.log("MCP request", method, params);
-
-    const xhr = await Zotero.HTTP.request("POST", this.endpoint, {
-      body: JSON.stringify(body),
-      headers: this.buildHeaders(),
-      timeout: this.timeout,
-      successCodes: false, // 允许我们自行处理状态码
-    });
-
-    const text = xhr.responseText || "";
-    ztoolkit.log("MCP response", xhr.status, text.slice(0, 800));
-
-    if (xhr.status < 200 || xhr.status >= 300) {
-      throw new McpError({
-        code: xhr.status,
-        message: `MCP HTTP ${xhr.status}: ${text.slice(0, 200)}`,
-        isRetryable: xhr.status >= 500 || xhr.status === 429,
-        retryAfterMs: parseRetryAfterMs(
-          this.getResponseHeader(xhr, "Retry-After"),
-        ),
-      });
-    }
-
-    // WPS 笔记 MCP 使用 SSE 流返回，解析 data: 行
-    const parsed = parseMcpSseResponse(text, id);
-    if (!parsed) {
-      throw new McpError({
-        code: "EMPTY_RESPONSE",
-        message: "MCP response is empty or has no matching response id",
-        isRetryable: true,
-      });
-    }
-    // 有 id 的请求必须拿到 result 或 error 字段（result 允许为 null）。
-    // 否则只是收到了通知/半截流，不能当成调用成功。
+  ): Promise<unknown> {
+    const endpoint = new URL(this.endpoint);
+    const local = ["localhost", "127.0.0.1", "[::1]"].includes(
+      endpoint.hostname,
+    );
     if (
-      id !== undefined &&
-      id !== null &&
-      !("result" in parsed) &&
-      !("error" in parsed)
-    ) {
+      endpoint.protocol !== "https:" &&
+      !(local && endpoint.protocol === "http:")
+    )
       throw new McpError({
-        code: "BAD_RESPONSE",
-        message: "MCP response carries neither result nor error",
+        code: "UNSAFE_ENDPOINT",
+        message: "WPS MCP requires HTTPS or a local loopback address",
+      });
+    const Controller =
+      globalThis.AbortController ??
+      (
+        Zotero.getMainWindow() as unknown as {
+          AbortController: typeof AbortController;
+        }
+      ).AbortController;
+    const controller = new Controller();
+    const timer = setTimeout(() => controller.abort(), this.timeout);
+    try {
+      const response = await fetch(endpoint.href, {
+        method: "POST",
+        redirect: "error",
+        headers: this.buildHeaders(),
+        signal: controller.signal,
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          method,
+          params,
+          ...(id != null ? { id } : {}),
+        }),
+      });
+      if (!response.ok) {
+        void response.body?.cancel().catch(() => {});
+        const code =
+          response.status === 404 && this.sessionId
+            ? "SESSION_EXPIRED"
+            : response.status;
+        throw new McpError({
+          code,
+          message: "WPS MCP HTTP " + response.status,
+          isRetryable: response.status >= 500 || response.status === 429,
+          retryAfterMs: parseRetryAfterMs(response.headers.get("Retry-After")),
+        });
+      }
+      this.sessionId = response.headers.get("Mcp-Session-Id") || this.sessionId;
+      if (id == null) {
+        void response.body?.cancel().catch(() => {});
+        return;
+      }
+      const event = await readRpcResponse(response, id);
+      if (!event)
+        throw new McpError({
+          code: "EMPTY_RESPONSE",
+          message: "WPS MCP returned no response for this request",
+          isRetryable: true,
+        });
+      if (event.error) {
+        const code = event.error.code;
+        throw new McpError({
+          code,
+          message:
+            "WPS MCP " + code + ": " + this.safeMessage(event.error.message),
+        });
+      }
+      return event.result;
+    } catch (error) {
+      if (error instanceof McpError) throw error;
+      throw new McpError({
+        code: controller.signal.aborted ? "TIMEOUT" : "NETWORK",
+        message: controller.signal.aborted
+          ? "WPS MCP request timed out"
+          : "WPS MCP connection failed",
         isRetryable: true,
       });
+    } finally {
+      clearTimeout(timer);
     }
-    if (parsed.error) {
-      const code = parsed.error.code;
-      // JSON-RPC 标准错误码：-32768 ~ -32000 为协议/服务端错误，通常可重试
-      const isProtocolError =
-        typeof code === "number" && code <= -32000 && code >= -32768;
-      throw new McpError({
-        code,
-        message: `MCP error ${code}: ${parsed.error.message}`,
-        isRetryable: isProtocolError || code === -32000,
-      });
-    }
-
-    return parsed.result;
   }
 
   private async post(
@@ -335,112 +341,64 @@ export class WpsMcpClient {
     throw lastError;
   }
 
-  private async sendNotification(method: string, params?: any): Promise<void> {
-    const body: any = { jsonrpc: "2.0", method };
-    if (params !== undefined) {
-      body.params = params;
-    }
-
-    ztoolkit.log("MCP notification", method, params);
-
-    try {
-      await Zotero.HTTP.request("POST", this.endpoint, {
-        body: JSON.stringify(body),
-        headers: this.buildHeaders(),
-        timeout: this.timeout,
-        successCodes: false,
-      });
-    } catch (err: any) {
-      ztoolkit.log(
-        "MCP notification failed (non-critical)",
-        method,
-        err?.message || String(err),
-      );
-    }
-  }
-
   async initialize(): Promise<void> {
     if (this.initialized) return;
     if (this.initializingPromise) return this.initializingPromise;
 
     this.initializingPromise = (async () => {
       try {
-        const initId = this.nextId();
-        const initBody = {
-          jsonrpc: "2.0",
-          method: "initialize",
-          params: {
-            protocolVersion: "2024-11-05",
-            capabilities: {
-              tools: { listChanged: true },
-            },
+        const info = (await this.post(
+          "initialize",
+          {
+            protocolVersion: "2025-03-26",
+            capabilities: {},
             clientInfo: {
               name: "zotero-wpsnote-sync",
               version: addon.data.config.version || "0.1.0",
             },
           },
-          id: initId,
-        };
-
-        // initialize 需要直接访问原始 XHR，以读取 streamable_http 返回的 session ID
-        const xhr = await Zotero.HTTP.request("POST", this.endpoint, {
-          body: JSON.stringify(initBody),
-          headers: this.buildHeaders(),
-          timeout: this.timeout,
-          successCodes: false,
-        });
-
-        const text = xhr.responseText || "";
-        ztoolkit.log("MCP initialize response", xhr.status, text.slice(0, 800));
-
-        if (xhr.status < 200 || xhr.status >= 300) {
-          throw new McpError({
-            code: xhr.status,
-            message: `MCP initialize HTTP ${xhr.status}: ${text.slice(0, 200)}`,
-            isRetryable: xhr.status >= 500 || xhr.status === 429,
-          });
-        }
-
-        const sessionId = this.getResponseHeader(xhr, "Mcp-Session-Id");
-        if (sessionId) {
-          this.sessionId = sessionId;
-          ztoolkit.log(
-            "MCP session ID acquired",
-            sessionId.slice(0, 8) + "...",
-          );
-        }
-
-        const parsed = parseMcpSseResponse(text, initId);
-        if (!parsed) {
-          throw new McpError({
-            code: "EMPTY_RESPONSE",
-            message: "MCP initialize response is empty",
-            isRetryable: true,
-          });
-        }
-        if (parsed.error) {
-          throw new McpError({
-            code: parsed.error.code,
-            message: `MCP initialize error: ${parsed.error.message}`,
-            isRetryable: false,
-          });
-        }
-
-        ztoolkit.log("MCP initialized", parsed.result);
-
-        // 发送 initialized 通知（无 id），notification 不应期待响应
-        await this.sendNotification("notifications/initialized", undefined);
-
-        // 拉取工具列表
-        const toolsResult = (await this.post(
-          "tools/list",
-          undefined,
           this.nextId(),
-        )) as { tools?: { name?: string }[] };
-        this.tools = (toolsResult?.tools || []).map((t) => t.name as string);
-        ztoolkit.log("MCP tools", this.tools);
-
+        )) as { protocolVersion?: string };
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(info?.protocolVersion || ""))
+          throw new McpError({
+            code: "BAD_PROTOCOL",
+            message: "WPS MCP did not negotiate a protocol version",
+          });
+        this.protocolVersion = info.protocolVersion;
+        await this.doRequest("notifications/initialized");
+        const names = new Set<string>();
+        const seen = new Set<string>();
+        let cursor: string | undefined;
+        do {
+          const result = (await this.post(
+            "tools/list",
+            cursor ? { cursor } : undefined,
+            this.nextId(),
+          )) as {
+            tools?: { name?: string }[];
+            nextCursor?: string;
+          };
+          if (!Array.isArray(result?.tools))
+            throw new McpError({
+              code: "BAD_TOOL_LIST",
+              message: "WPS MCP did not return a valid tool list",
+            });
+          for (const { name } of result.tools)
+            if (typeof name === "string") names.add(name);
+          cursor = result.nextCursor;
+          if (cursor && (seen.has(cursor) || seen.size >= 50))
+            throw new McpError({
+              code: "BAD_TOOL_LIST",
+              message: "WPS MCP tool list did not advance",
+            });
+          if (cursor) seen.add(cursor);
+        } while (cursor);
+        this.tools = [...names];
         this.initialized = true;
+      } catch (error) {
+        this.sessionId = undefined;
+        this.protocolVersion = undefined;
+        throw error;
       } finally {
         this.initializingPromise = null;
       }
@@ -460,94 +418,65 @@ export class WpsMcpClient {
     this.initialized = false;
     this.initializingPromise = null;
     this.sessionId = undefined;
+    this.protocolVersion = undefined;
     this.tools = [];
   }
 
   private isSessionOrInitError(err: unknown): boolean {
-    const msg = String((err as any)?.message || "").toLowerCase();
-    const code = (err as any)?.code;
-    if (
-      code === "SESSION_EXPIRED" ||
-      code === "INVALID_SESSION" ||
-      code === "NOT_INITIALIZED" ||
-      code === "SESSION_NOT_FOUND"
-    ) {
-      return true;
-    }
     return (
-      msg.includes("session") ||
-      msg.includes("initialized") ||
-      msg.includes("not initialized") ||
-      msg.includes("initialize")
+      err instanceof McpError &&
+      [
+        "SESSION_EXPIRED",
+        "INVALID_SESSION",
+        "NOT_INITIALIZED",
+        "SESSION_NOT_FOUND",
+      ].includes(String(err.code))
     );
   }
 
   private parseToolResult(result: unknown): McpToolResult {
-    // WPS 笔记 MCP 返回的 result 中，业务数据在 content[].text 的 JSON 里，
-    // 新版同时提供 structuredContent；优先取 structuredContent，再解析 text。
-    // 本地 streamable_http 返回统一响应信封 { ok, code, data, ... }，需解包 data。
-    let parsed: unknown = result;
-    const resultObj =
+    const envelope =
       result && typeof result === "object"
         ? (result as {
+            isError?: boolean;
             structuredContent?: unknown;
             content?: { type?: string; text?: string }[];
           })
         : undefined;
-    if (resultObj) {
-      if (
-        resultObj.structuredContent &&
-        typeof resultObj.structuredContent === "object"
-      ) {
-        parsed = resultObj.structuredContent;
-      } else if (Array.isArray(resultObj.content)) {
-        for (const item of resultObj.content) {
-          if (item.type === "text" && typeof item.text === "string") {
-            try {
-              parsed = JSON.parse(item.text);
-              break;
-            } catch {
-              return { text: item.text } as McpToolResult;
-            }
-          }
-        }
+    const content = Array.isArray(envelope?.content)
+      ? envelope.content
+      : undefined;
+    const text = content?.find((part) => part.type === "text")?.text;
+    let parsed = envelope?.structuredContent ?? result;
+    if (envelope?.structuredContent === undefined && typeof text === "string") {
+      try {
+        parsed = JSON.parse(text);
+      } catch {
+        parsed = { text };
       }
     }
-
-    // 保留原始 content 数组：图片类工具（read_image）把数据放在 MCP 原生
-    // image content 项（{type:"image", mimeType, data}）里，不走 JSON text，
-    // 只认 text 会把图片丢掉（回流图片全灭的直接原因）
-    if (resultObj && Array.isArray(resultObj.content)) {
-      parsed = {
-        ...(parsed && typeof parsed === "object" ? parsed : {}),
-        __mcpContent: resultObj.content,
-      };
+    const business =
+      parsed && typeof parsed === "object"
+        ? (parsed as McpEnvelope)
+        : undefined;
+    if (envelope?.isError || business?.ok === false) {
+      const code = business?.code ?? "TOOL_ERROR";
+      throw new McpError({
+        code,
+        message:
+          "WPS MCP " +
+          code +
+          ": " +
+          this.safeMessage(business?.message || text),
+        isRetryable: ENVELOPE_RETRYABLE_CODES.has(Number(code)),
+      });
     }
-
-    // 解包统一响应信封
-    if (parsed && typeof parsed === "object" && "ok" in parsed) {
-      const envelope = parsed as McpEnvelope;
-      if (envelope.ok === false) {
-        const isRetryable =
-          envelope.code === 429 ||
-          envelope.code === 500 ||
-          envelope.code === 502 ||
-          envelope.code === 503 ||
-          envelope.code === 504;
-        throw new McpError({
-          code: envelope.code ?? "TOOL_ERROR",
-          message:
-            envelope.message ||
-            `MCP tool error ${envelope.code || ""}: ${JSON.stringify(envelope)}`,
-          isRetryable,
-        });
-      }
-      if (envelope.data !== undefined) {
-        parsed = envelope.data;
-      }
-    }
-
-    return (parsed as McpToolResult) || {};
+    if (business?.ok === true && business.data !== undefined)
+      parsed = business.data;
+    return {
+      ...(parsed && typeof parsed === "object" ? parsed : {}),
+      ...(content ? { __mcpContent: content } : {}),
+    };
   }
 
   async callTool(
@@ -612,9 +541,10 @@ export class WpsMcpClient {
     const res = await this.callTool("create_note", { title });
     const noteId = res.note_id;
     if (!noteId) {
-      throw new Error(
-        `create_note 失败：未返回 note_id，响应 ${JSON.stringify(res).slice(0, 200)}`,
-      );
+      throw new McpError({
+        code: "CREATE_UNCONFIRMED",
+        message: "WPS did not return an ID for the new note",
+      });
     }
     return {
       noteId: String(noteId),
@@ -625,9 +555,38 @@ export class WpsMcpClient {
   }
 
   async getNoteOutline(noteId: string): Promise<NoteOutline> {
-    return this.callTool("get_note_outline", {
-      note_id: noteId,
-    }) as Promise<NoteOutline>;
+    const blocks: NoteBlock[] = [];
+    const seen = new Set<string>();
+    let offset = 0;
+    for (let page = 0; page < 500; page++) {
+      const result = (await this.callTool("get_note_outline", {
+        note_id: noteId,
+        offset,
+        block_limit: 100,
+      })) as NoteOutline & {
+        truncated?: boolean;
+        pagination?: { has_more?: boolean; next_offset?: number };
+      };
+      if (!Array.isArray(result.blocks)) break;
+      for (const block of result.blocks) {
+        if (!block.id || seen.has(block.id))
+          throw new Error(
+            "WPS outline contains a repeated or missing block ID",
+          );
+        seen.add(block.id);
+        blocks.push(block);
+      }
+      if (!result.pagination?.has_more && !result.truncated) return { blocks };
+      const next = result.pagination?.next_offset;
+      if (
+        !result.pagination?.has_more ||
+        !Number.isSafeInteger(next) ||
+        next! <= offset
+      )
+        break;
+      offset = next!;
+    }
+    throw new Error("WPS outline is incomplete");
   }
 
   async editBlock(
@@ -694,15 +653,25 @@ export class WpsMcpClient {
 
   /** 分页读全整篇笔记 XML（长笔记跨多页；偏移以服务端 next_offset 为准，避免重复拼接） */
   async readNoteFull(noteId: string): Promise<string> {
-    const xmlParts: string[] = [];
+    return (await this.readNoteSnapshot(noteId)).content;
+  }
+
+  async readNoteSnapshot(
+    noteId: string,
+  ): Promise<{ title: string; content: string }> {
+    const pages: string[] = [];
+    let title = "";
     let offset = 0;
     for (let page = 0; page < 500; page++) {
-      const r = await this.readNote(noteId, offset, 100);
-      xmlParts.push(r.content);
-      if (!r.hasMore || r.nextOffset <= offset) break;
-      offset = r.nextOffset;
+      const result = await this.readNote(noteId, offset, 100);
+      if (!page) title = result.title;
+      pages.push(result.content);
+      if (!result.hasMore && !result.truncated)
+        return { title, content: pages.join("") };
+      if (!result.hasMore || result.nextOffset <= offset) break;
+      offset = result.nextOffset;
     }
-    return xmlParts.join("");
+    throw new Error("WPS note readback is incomplete");
   }
 
   /**
@@ -717,10 +686,16 @@ export class WpsMcpClient {
     noteId: string,
     newContentXml: string,
     markerPhrase: string,
-    markerXml: string,
+    _markerXml: string,
     outline?: NoteOutline,
-    requireMarker = false,
+    _requireMarker = false,
     beforeFirstWrite?: () => Promise<void>,
+    recovery?: {
+      previous?: WpsRegionProgress;
+      contentChanged?: boolean;
+      expectedMarkerId?: string;
+      save: (progress: WpsRegionProgress) => void;
+    },
   ): Promise<{
     markerBlockId: string;
     imageAnchorId: string;
@@ -742,10 +717,10 @@ export class WpsMcpClient {
     );
 
     if (
-      requireMarker &&
-      (!markerId ||
-        xml.indexOf(markerPhrase) !== xml.lastIndexOf(markerPhrase) ||
-        new Set(blocks.map((block) => block.id)).size !== blocks.length)
+      !markerId ||
+      (recovery?.expectedMarkerId && recovery.expectedMarkerId !== markerId) ||
+      xml.indexOf(markerPhrase) !== xml.lastIndexOf(markerPhrase) ||
+      new Set(blocks.map((block) => block.id)).size !== blocks.length
     ) {
       throw new Error("WPS reading note partition could not be verified");
     }
@@ -753,29 +728,106 @@ export class WpsMcpClient {
     if (markerId) {
       const idx = blocks.findIndex((b) => b.id === markerId);
       // marker 之前的 Zotero 区整段删除（50/批攒进一次 batchEdit）；marker 及用户区不动
-      const toDelete = blocks
-        .slice(0, idx)
-        .map((b) => b.id)
-        .filter(Boolean);
-      if (toDelete.length || newContentXml.trim()) await beforeFirstWrite?.();
-      if (toDelete.length) {
-        const operations: any[] = [];
-        const DELETE_BATCH_SIZE = 50;
-        for (let i = 0; i < toDelete.length; i += DELETE_BATCH_SIZE) {
-          operations.push({
-            op: "delete",
-            block_ids: toDelete.slice(i, i + DELETE_BATCH_SIZE),
-          });
+      const snapshot = computeContentHash(xml);
+      let previous = recovery?.previous;
+      if (previous && recovery?.contentChanged) {
+        const managedIds = blocks.slice(0, idx).map((block) => block.id);
+        if (
+          previous.markerId !== markerId ||
+          previous.inserted ||
+          previous.complete ||
+          previous.before !== snapshot ||
+          previous.oldIds.length !== managedIds.length ||
+          previous.oldIds.some((id, index) => id !== managedIds[index])
+        ) {
+          throw new Error(
+            "WPS_PENDING_WRITE: verify the previous write before changing the content",
+          );
         }
-        await this.batchEdit(noteId, operations);
+        previous = undefined;
       }
-      if (newContentXml.trim()) {
+      if (previous && previous.markerId !== markerId)
+        throw new Error("WPS_PENDING_WRITE: destination marker changed");
+      if (previous?.complete === snapshot)
+        return {
+          markerBlockId: markerId,
+          imageAnchorId: markerId,
+          imageAnchorPosition: "before",
+        };
+      const insertedProgress =
+        previous?.inserted === snapshot ? previous : undefined;
+      if (previous && !insertedProgress && previous.before !== snapshot)
+        throw new Error(
+          "WPS_PENDING_WRITE: remote update requires readback review",
+        );
+      const toDelete =
+        insertedProgress?.oldIds ??
+        blocks.slice(0, idx).map((block) => block.id);
+      const progress = previous ?? {
+        markerId,
+        before: snapshot,
+        oldIds: toDelete,
+      };
+      if (toDelete.length || newContentXml.trim()) await beforeFirstWrite?.();
+      if (!insertedProgress && newContentXml.trim()) {
+        recovery?.save(progress);
         await this.editBlock(noteId, "insert", {
           anchor_id: markerId,
           position: "before",
           content: newContentXml,
         });
+        const afterInsert = (await this.getNoteOutline(noteId))?.blocks || [];
+        const markerIndex = afterInsert.findIndex(
+          (block) => block.id === markerId,
+        );
+        const retainedIds = new Set(blocks.map((block) => block.id));
+        const unchanged = afterInsert.filter((block) =>
+          retainedIds.has(block.id),
+        );
+        if (
+          markerIndex <= idx ||
+          unchanged.length !== blocks.length ||
+          unchanged.some((block, index) => block.id !== blocks[index].id) ||
+          new Set(afterInsert.map((block) => block.id)).size !==
+            afterInsert.length ||
+          afterInsert
+            .slice(0, idx)
+            .some((block, index) => block.id !== blocks[index].id) ||
+          afterInsert.length - markerIndex !== blocks.length - idx
+        )
+          throw new Error("WPS inserted region could not be verified");
+        if (recovery) {
+          recovery.save({
+            ...progress,
+            inserted: computeContentHash(await this.readNoteFull(noteId)),
+            newIds: afterInsert
+              .slice(idx, markerIndex)
+              .map((block) => block.id),
+          });
+        }
       }
+      if (toDelete.length) {
+        const operations: Array<{ op: string; block_ids: string[] }> = [];
+        for (let i = 0; i < toDelete.length; i += 50) {
+          operations.push({
+            op: "delete",
+            block_ids: toDelete.slice(i, i + 50),
+          });
+        }
+        await this.batchEdit(noteId, operations);
+        const remaining = (await this.getNoteOutline(noteId))?.blocks || [];
+        const deletedIds = new Set(toDelete);
+        if (
+          !remaining.some((block) => block.id === markerId) ||
+          remaining.some((block) => deletedIds.has(block.id))
+        )
+          throw new Error("WPS old region cleanup could not be verified");
+      }
+      if (recovery)
+        recovery.save({
+          ...progress,
+          complete: computeContentHash(await this.readNoteFull(noteId)),
+        });
       return {
         markerBlockId: markerId,
         imageAnchorId: markerId,
@@ -783,23 +835,9 @@ export class WpsMcpClient {
       };
     }
 
-    // 回退：无 marker → 全量替换后独立 insert marker。
-    // 尾部拼接（content 追加）的 marker 会被 WPS 解析丢弃（真机复现：
-    // 写入时回读可见、随后消失），必须走 edit_block insert 独立块。
-    await this.replaceNoteContent(noteId, newContentXml, resolvedOutline);
-    const markerId2 = await this.appendMarkerBlock(
-      noteId,
-      markerXml,
-      markerPhrase,
+    throw new Error(
+      "WPS note has no verified marker; its content was preserved",
     );
-    if (!markerId2) {
-      throw new Error("分区重建后无法写入 marker 块");
-    }
-    return {
-      markerBlockId: markerId2,
-      imageAnchorId: markerId2,
-      imageAnchorPosition: "before",
-    };
   }
 
   /**
@@ -847,7 +885,9 @@ export class WpsMcpClient {
     if (this.hasTool("manage_note_tags")) {
       return this.callTool("manage_note_tags", {
         note_id: noteId,
-        add: tagNames,
+        ...(this.interfaceType === "cloud"
+          ? { add_tag_names: tagNames }
+          : { add: tagNames }),
       });
     }
     if (this.hasTool("add_note_tags")) {
@@ -866,14 +906,16 @@ export class WpsMcpClient {
     noteId: string,
   ): Promise<{ title: string; updateTime: number }> {
     const res = await this.callTool("get_note_info", { note_id: noteId });
-    const notes = (res as { notes?: Array<Record<string, any>> }).notes;
-    const note = Array.isArray(notes)
-      ? notes.find((n) => String(n.note_id) === String(noteId)) || notes[0]
-      : undefined;
+    const notes = (res as { notes?: Array<Record<string, unknown>> }).notes;
+    const candidates = Array.isArray(notes) ? notes : [res.note ?? res];
+    const note = candidates.find(
+      (candidate): candidate is Record<string, unknown> =>
+        !!candidate &&
+        typeof candidate === "object" &&
+        String(Reflect.get(candidate, "note_id") ?? "") === noteId,
+    );
     if (!note) {
-      throw new Error(
-        `get_note_info 未返回该笔记：${JSON.stringify(res).slice(0, 200)}`,
-      );
+      throw new Error("WPS did not return the requested note metadata");
     }
     return {
       title: String(note.title || ""),
@@ -941,53 +983,57 @@ export class WpsMcpClient {
     };
   }
 
-  /** 单页笔记列表（含 meta.has_more / next_token） */
   async listNotesPage(opts: {
     page?: number;
     pageSize?: number;
     limit?: number;
+    cursor?: string;
   }): Promise<{ notes: NoteSummary[]; hasMore: boolean; nextToken?: string }> {
-    const args: Record<string, unknown> = {};
-    if (opts.page !== undefined) args.page = opts.page;
-    if (opts.pageSize !== undefined) args.page_size = opts.pageSize;
-    if (opts.limit !== undefined) args.limit = opts.limit;
+    const args =
+      this.interfaceType === "cloud"
+        ? { limit: opts.limit ?? opts.pageSize, cursor: opts.cursor }
+        : { page: opts.page, page_size: opts.pageSize, limit: opts.limit };
     const res = (await this.callTool("list_notes", args)) as {
-      notes?: unknown[];
-      items?: unknown[];
+      notes?: NoteSummary[];
+      items?: NoteSummary[];
+      has_more?: boolean;
+      next_cursor?: string;
       meta?: { has_more?: boolean; next_token?: string };
     };
-    const list = res.notes || res.items || [];
+    const notes = res.notes ?? res.items;
+    if (!Array.isArray(notes))
+      throw new Error("WPS did not return a note list");
     return {
-      notes: Array.isArray(list) ? (list as NoteSummary[]) : [],
-      hasMore: Boolean(res.meta?.has_more),
-      nextToken: res.meta?.next_token,
+      notes,
+      hasMore: Boolean(res.has_more ?? res.meta?.has_more),
+      nextToken: res.next_cursor ?? res.meta?.next_token,
     };
   }
 
-  /**
-   * 列出全部正常状态的笔记（不含回收站），自动翻页。
-   * 单次 limit 可能被服务端截断（meta.has_more/truncated），
-   * 只拉一页会把未返回的笔记误判为「已删」→ 清映射后重复建笔记。
-   */
   async listNotes(limit = 1000): Promise<NoteSummary[]> {
-    const pageSize = Math.min(Math.max(limit, 20), 200);
-    const out: NoteSummary[] = [];
-    const seen = new Set<string>();
+    const pageSize = Math.min(Math.max(limit, 20), 100);
+    const notes = new Map<string, NoteSummary>();
+    const seenCursors = new Set<string>();
+    let cursor: string | undefined;
     for (let page = 1; page <= 200; page++) {
-      const r = await this.listNotesPage({ page, pageSize });
-      let added = 0;
-      for (const n of r.notes) {
-        const id = String(n.note_id || "");
-        if (id && seen.has(id)) continue;
-        if (id) seen.add(id);
-        out.push(n);
-        added++;
+      const result = await this.listNotesPage({ page, pageSize, cursor });
+      const before = notes.size;
+      for (const note of result.notes) {
+        const id = String(note.note_id || "");
+        if (id) notes.set(id, note);
       }
-      // 服务端不再返回新条目（分页参数被忽略）或已到末页
-      if (!r.hasMore || added === 0) break;
-      if (out.length >= limit) break;
+      if (!result.hasMore || notes.size >= limit)
+        return [...notes.values()].slice(0, limit);
+      if (this.interfaceType === "cloud") {
+        const next = result.nextToken;
+        if (!next || seenCursors.has(next)) break;
+        cursor = next;
+        seenCursors.add(next);
+      } else if (notes.size === before) {
+        break;
+      }
     }
-    return out;
+    throw new Error("WPS note listing did not finish");
   }
 
   /**
@@ -1024,7 +1070,12 @@ export class WpsMcpClient {
         resObj.data?.items ||
         resObj.data ||
         []
-      : resObj.items || resObj.data?.items || resObj.data || [];
+      : resObj.notes ||
+        resObj.items ||
+        resObj.data?.notes ||
+        resObj.data?.items ||
+        resObj.data ||
+        [];
     return Array.isArray(candidates) ? candidates : [];
   }
 

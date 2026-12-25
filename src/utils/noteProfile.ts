@@ -14,13 +14,18 @@ import {
   getCraftNoteUrl,
   getWpsContentHash,
   getCraftContentHash,
+  getTargetAttempt,
+  type TargetAttempt,
   type SyncMappingEntry,
 } from "../modules/syncMapping";
+
+import type { LibraryState } from "../modules/craftLibrary";
 
 /** 对齐状态：成功 / 失败 / 未生成（尚无成功记录） */
 export type NoteAlignStatus = "success" | "failed" | "pending";
 
 export interface NoteTargetProfile {
+  attempt?: TargetAttempt;
   /** WPS noteId 或 Craft documentId */
   id?: string;
   /** 目标笔记链接（Craft 侧独立字段，避免双目标互相覆盖） */
@@ -43,30 +48,52 @@ export interface NoteProfile {
   pullNoteId?: string;
   wps: NoteTargetProfile;
   craft: NoteTargetProfile;
+  craftLibrary?: LibraryState & { collectionId: string };
 }
 
 function toProfile(itemKey: string, entry: SyncMappingEntry): NoteProfile {
+  const wpsAttempt = getTargetAttempt(entry, "wps");
+  const craftAttempt = getTargetAttempt(entry, "craft");
+  const attempts = [wpsAttempt, craftAttempt].filter(
+    (attempt) => attempt !== undefined,
+  );
+  const failure = attempts
+    .filter((attempt) => !attempt.success)
+    .sort((a, b) => b.lastSync - a.lastSync)[0];
+  const hasTargetState = Boolean(
+    entry.targets || (entry.noteId && entry.craftDocId),
+  );
   return {
     itemKey,
     title: entry.title || "-",
-    status:
-      entry.lastSuccess === true
+    status: hasTargetState
+      ? failure
+        ? "failed"
+        : attempts.length
+          ? "success"
+          : "pending"
+      : entry.lastSuccess === true
         ? "success"
         : entry.lastSuccess === false
           ? "failed"
           : "pending",
     lastSync: entry.lastSync || 0,
-    lastError: entry.lastError,
-    lastErrorType: entry.lastErrorType,
-    lastErrorCode: entry.lastErrorCode,
+    lastError: hasTargetState ? failure?.error : entry.lastError,
+    lastErrorType: hasTargetState ? failure?.errorType : entry.lastErrorType,
+    lastErrorCode: hasTargetState ? failure?.errorCode : entry.lastErrorCode,
+    craftLibrary: Object.values(entry.craftLibraries ?? {}).sort(
+      (a, b) => (b.lastIndexSync ?? 0) - (a.lastIndexSync ?? 0),
+    )[0],
     itemModified: entry.itemModified,
     pullNoteId: entry.pullNoteId,
     wps: {
+      attempt: wpsAttempt,
       id: entry.noteId,
       url: entry.noteUrl,
       contentHash: getWpsContentHash(entry),
     },
     craft: {
+      attempt: craftAttempt,
       id: entry.craftDocId,
       url: getCraftNoteUrl(entry),
       contentHash: getCraftContentHash(entry),

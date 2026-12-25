@@ -16,7 +16,7 @@ import {
 } from "../../../utils/craftLayout";
 import { sanitizeHref } from "../../../utils/xmlHelpers";
 import { PARTITION_PHRASE } from "../../../utils/partition";
-import { splitLayoutSentences } from "./normalize";
+import { craftInlineToken, splitLayoutSentences } from "./normalize";
 import { defaultPresentationProfile } from "./profile";
 
 type CraftLayoutSource = Pick<
@@ -29,6 +29,73 @@ type CraftLayoutSource = Pick<
   | "userZoneBlockIds"
   | "reauthoringOverrides"
 >;
+
+const scientificText = (value: string) =>
+  value
+    .replace(/&lt;(\/?(?:sup|sub))&gt;/gi, "<$1>")
+    .replace(/<(sup|sub)>([^<>]*)<\/\1>/gi, (_, tag: string, body: string) => {
+      const chars = "0123456789+-=()";
+      const scripts =
+        tag.toLowerCase() === "sup" ? "⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻⁼⁽⁾" : "₀₁₂₃₄₅₆₇₈₉₊₋₌₍₎";
+      return /^[0-9+=()-]+$/.test(body)
+        ? Array.from(body, (c) => scripts[chars.indexOf(c)]).join("")
+        : body;
+    });
+
+function htmlTableToMarkdown(value: string): string {
+  const rows = [...value.matchAll(/<tr\b[^>]*>([\s\S]*?)<\/tr>/gi)];
+  const grid = rows.map(() => [] as string[]);
+  rows.forEach((row, y) => {
+    let x = 0;
+    for (const [, attrs, contents] of row[1].matchAll(
+      /<t[dh]\b([^>]*)>([\s\S]*?)<\/t[dh]>/gi,
+    )) {
+      while (grid[y][x] !== undefined) x++;
+      const width = Math.min(
+        100,
+        Number(/\bcolspan\s*=\s*["']?([1-9]\d*)/i.exec(attrs)?.[1] ?? 1),
+      );
+      const height = Math.min(
+        rows.length - y,
+        Number(/\browspan\s*=\s*["']?([1-9]\d*)/i.exec(attrs)?.[1] ?? 1),
+      );
+      const cell = scientificText(contents)
+        .replace(/<br\s*\/?>/gi, " ")
+        .replace(/<\/?[a-z][^>]*>/gi, "");
+      // MinerU 会把两个 EIS 表头拼进同一个 colspan 单元格。
+      const mergedHeader =
+        y === 0 && width === 2
+          ? /^(\$CPE_(?:\{d\}|d)\/\\Omega\^\{-1\}cm\^\{-2\}s\^(?:\{n\}|n))(R_(?:\{c\}|c)\/\\Omega\s*\\cdot\s*cm\^(?:\{2\}|2)\$)$/.exec(
+              cell.trim(),
+            )
+          : null;
+      const values = mergedHeader
+        ? [mergedHeader[1] + "$", "$" + mergedHeader[2]]
+        : [cell];
+      const escaped = values.map((value) =>
+        value
+          .split(/(\$[^$\r\n]+\$)/)
+          .map((part, i) => (i % 2 ? part : escapeCraftLayoutText(part)))
+          .join("")
+          .trim()
+          .replace(/\|/g, "\\|"),
+      );
+      for (let dy = 0; dy < height; dy++) {
+        for (let dx = 0; dx < width; dx++)
+          grid[y + dy][x + dx] = dy ? "" : (escaped[dx] ?? "");
+      }
+      x += width;
+    }
+  });
+  const width = Math.max(0, ...grid.map((row) => row.length));
+  if (!width) return "";
+  const line = (cells: string[]) => "| " + cells.join(" | ") + " |";
+  const result = grid.map((row) =>
+    line(Array.from({ length: width }, (_, i) => row[i] ?? "")),
+  );
+  result.splice(1, 0, line(Array<string>(width).fill("---")));
+  return result.join("\n");
+}
 
 /** Read-only draft. The writer supplies the envelope only after binding actual IDs. */
 export function buildCraftLayout(
@@ -55,6 +122,8 @@ export function buildCraftLayout(
       ...(valid ? pair : defaultPresentationProfile.palette[role]),
     );
   };
+  const plainText = (value: string) =>
+    escapeCraftLayoutText(value).replace(/(?<!\\)\\#(?=[\p{L}\p{N}])/gu, "#");
   const push = (
     role: string,
     markdown: string,
@@ -178,7 +247,7 @@ export function buildCraftLayout(
         if (group)
           push(
             "annotation_group",
-            `### ${escapeCraftLayoutText(group.group)} · ${group.count} 条`,
+            `### ${plainText(group.group)} · ${group.count} 条`,
             `${id}:group`,
           );
         const hex = source.annotationColor?.toLowerCase() ?? "";
@@ -247,12 +316,21 @@ export function buildCraftLayout(
               })
               .join("\n");
             const numbered = parts.length > 1;
-            push(
-              "annotation_text",
-              quote,
-              numbered ? `${id}:text:${index + 1}` : `${id}:text`,
-              source,
-              !shade,
+            const partId = numbered ? `${id}:text:${index + 1}` : `${id}:text`;
+            // Craft starts a new quote block after a quoted blank line.
+            const paragraphs = quote
+              .replace(/^(?:>\n)+|(?:\n>)+$/g, "")
+              .split(/\n(?:>\n)+/);
+            paragraphs.forEach((paragraph, paragraphIndex) =>
+              push(
+                "annotation_text",
+                paragraph,
+                paragraphIndex === 0
+                  ? partId
+                  : `${partId}:quote:${paragraphIndex + 1}`,
+                source,
+                !shade,
+              ),
             );
             if (numbered)
               push(
@@ -263,16 +341,77 @@ export function buildCraftLayout(
               );
           });
         }
-        if (source.annotationComment?.trim())
-          push(
-            "annotation_comment",
-            `<caption>💬 ${escapeCraftLayoutText(source.annotationComment)}</caption>`,
-            `${id}:comment`,
-            source,
+        if (source.annotationComment?.trim()) {
+          const comment = source.annotationComment.trim();
+          const lines = comment.split(/\r?\n/);
+          const separator = /^\|(?:\s*:?-{3,}:?\s*\|)+$/;
+          const tableStart = lines.findIndex(
+            (line, i) =>
+              /^\|[^<>]*\|$/.test(line) && separator.test(lines[i + 1] ?? ""),
           );
+          if (tableStart < 0) {
+            push(
+              "annotation_comment",
+              "<caption>💬 " + escapeCraftLayoutText(comment) + "</caption>",
+              id + ":comment",
+              source,
+            );
+          } else {
+            const columns = splitTableRow(lines[tableStart + 1]).length;
+            let end = tableStart;
+            while (
+              end < lines.length &&
+              /^\|[^<>]*\|$/.test(lines[end]) &&
+              splitTableRow(lines[end]).length === columns &&
+              !/[![\]\x60]/.test(lines[end])
+            )
+              end++;
+            if (end <= tableStart + 1) {
+              push(
+                "annotation_comment",
+                "<caption>💬 " + escapeCraftLayoutText(comment) + "</caption>",
+                id + ":comment",
+                source,
+              );
+            } else {
+              const intro = escapeCraftLayoutText(
+                lines.slice(0, tableStart).join("\n"),
+              );
+              push(
+                "annotation_comment",
+                "<caption>💬" + (intro ? " " + intro : "") + "</caption>",
+                id + ":comment",
+                source,
+              );
+              const table = push(
+                "table",
+                lines.slice(tableStart, end).join("\n"),
+                id + ":comment:table",
+                source,
+              );
+              if (table) {
+                table.needsSecondRequest = true;
+                table.postWrite = [
+                  {
+                    op: "put",
+                    payload: { tableFormatting: { headerRow: true } },
+                  },
+                ];
+              }
+              const rest = escapeCraftLayoutText(lines.slice(end).join("\n"));
+              if (rest)
+                push(
+                  "annotation_comment",
+                  "<caption>" + rest + "</caption>",
+                  id + ":comment:rest",
+                  source,
+                );
+            }
+          }
+        }
         push(
           "annotation_caption",
-          `<caption>📄 ${[locator, ...[source.annotationType, ...(source.annotationTags ?? [])].map((value) => escapeCraftLayoutText(value ?? "")).filter(Boolean)].join(" · ")}</caption>`,
+          `<caption>📄 ${[locator, ...[source.annotationType, ...(source.annotationTags ?? [])].map((value) => plainText(value ?? "")).filter(Boolean)].join(" · ")}</caption>`,
           `${id}:caption`,
           source,
         );
@@ -294,7 +433,11 @@ export function buildCraftLayout(
         );
         continue;
       }
-      const native = source.md?.trim() ?? "";
+      const original = source.md?.trim() ?? "";
+      const native =
+        source.kind === "table" && /^<table\b/i.test(original)
+          ? htmlTableToMarkdown(original)
+          : original;
       if (source.kind === "linkcard") {
         const match = /^\[([^\]\r\n]+)\]\(([^\s()<>]+)\)$/.exec(native);
         if (match) {
@@ -394,29 +537,94 @@ export function buildCraftLayout(
           entry.blockId === source.blockId && entry.slotId === slot.slotId,
       );
       if (source.kind === "paragraph" || source.kind === "quote") {
-        const parts = splitLayoutSentences(override?.text ?? source.text);
+        const parts = splitLayoutSentences(
+          scientificText(override?.text ?? source.text),
+        );
         parts.forEach((part, index) => {
-          const value = escapeCraftLayoutText(part);
+          const text = (segment: string) =>
+            plainText(segment.replace(/(?<!\\)\\\*/g, "*"));
+          const value = text(part);
           if (!value) return;
+          const paragraph = part
+            .trim()
+            .split(
+              new RegExp(
+                "(" + craftInlineToken.source + ")",
+                craftInlineToken.flags,
+              ),
+            )
+            .map((segment, i) => {
+              if (i % 2 && segment.startsWith("$") && !/[<>]/.test(segment))
+                return segment;
+              if (i % 2 && !segment.startsWith("$")) {
+                if (!/^https?:/i.test(segment) && segment.includes("@")) {
+                  const address = segment.replace(/\\_/g, "_");
+                  return "[" + address + "](mailto:" + address + ")";
+                }
+                const url = segment.replace(/^(https?:)[ \t]+/i, "$1");
+                const href = /^www\./i.test(url) ? "http://" + url : url;
+                return "[" + url + "](" + href + ")";
+              }
+              const escaped = text(segment);
+              return (
+                (escaped && /^\s/.test(segment) ? " " : "") +
+                escaped +
+                (/\s$/.test(segment) ? " " : "")
+              );
+            })
+            .join("");
           push(
             source.kind,
-            source.kind === "quote"
-              ? value
-                  .split(/\r?\n/)
-                  .map((line) => `> ${line}`)
-                  .join("\n")
-              : value,
+            source.kind === "quote" ? "> " + value : paragraph,
             parts.length > 1 ? `${id}:part:${index + 1}` : id,
             source,
           );
         });
         continue;
       }
-      const text = escapeCraftLayoutText(
-        source.kind === "heading"
-          ? (override?.text ?? source.text).replace(/^#{1,6}\s+/, "")
-          : (override?.text ?? source.text),
-      );
+      let label = override?.text ?? source.text;
+      if (source.kind === "heading") {
+        label = label.replace(/^#{1,6}\s+/, "");
+        const overlay =
+          /(?:\s*(?:<sup>|&lt;sup&gt;)[^<]*?(?:<\/sup>|&lt;\/sup&gt;))+\s*$/i.exec(
+            label,
+          );
+        if (overlay?.index) {
+          const original = label.slice(0, overlay.index).trim();
+          const duplicate = scientificText(overlay[0])
+            .trim()
+            .replace(/\s+/g, " ");
+          if (duplicate.length >= 8 && original.startsWith(duplicate))
+            label = original;
+        }
+      } else if (source.kind === "caption") {
+        label = scientificText(label);
+        const marker = /^(?:Figure|Fig\.?|Table)\s+\d+\.\s*/i.exec(label);
+        if (marker) {
+          const repeated = label.lastIndexOf(marker[0]);
+          if (repeated > 0) {
+            const normalize = (value: string) =>
+              value.replace(/[‐‑]/g, "-").replace(/\s+/g, " ").trim();
+            const prefix = normalize(label.slice(0, repeated)).replace(
+              /\.$/,
+              "",
+            );
+            const copy = label.slice(repeated);
+            if (normalize(copy).startsWith(prefix)) {
+              // Strip an overlapping tail only when it repeats the end of the copy.
+              const period = copy.lastIndexOf(".", copy.length - 2);
+              const tail = copy.slice(period + 1).trim();
+              label =
+                period >= 0 &&
+                tail &&
+                normalize(copy.slice(0, period + 1)).endsWith(tail)
+                  ? copy.slice(0, period + 1)
+                  : copy;
+            }
+          }
+        }
+      }
+      const text = escapeCraftLayoutText(scientificText(label));
       if (source.kind === "separator") push("separator", "***", id, source);
       else if (!text) continue;
       else if (source.kind === "caption")

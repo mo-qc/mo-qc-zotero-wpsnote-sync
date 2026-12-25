@@ -34,6 +34,66 @@ function escapeMdText(text: string): string {
   return text.replace(/\|/g, "\\|").replace(/\r?\n/g, " ");
 }
 
+const scriptCharacters = "0123456789+-−=()";
+const scriptDigits = {
+  sup: "⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻⁻⁼⁽⁾",
+  sub: "₀₁₂₃₄₅₆₇₈₉₊₋₋₌₍₎",
+};
+
+function formatScript(kind: "sup" | "sub", value: string): string {
+  const converted = Array.from(value, (char) => {
+    if (char === " ") return char;
+    const index = scriptCharacters.indexOf(char);
+    return index < 0 ? "" : scriptDigits[kind][index];
+  }).join("");
+  if (converted.length === value.length) return converted;
+  if (kind === "sup" && value === "n") return "ⁿ";
+  if (kind === "sup" && value === "i") return "ⁱ";
+  return kind === "sup" ? "^{" + value + "}" : "\\_{" + value + "}";
+}
+
+/**
+ * Annotation text can contain rich HTML outside the note DOM converter.
+ * Convert those tables and scripts while preserving literal code examples.
+ */
+export function normalizeCraftMarkdownForWrite(markdown: string): string {
+  if (!/<(?:sup|sub|table)\b/i.test(markdown)) return markdown;
+  const spans =
+    /(?<fence>^ {0,3}(?<fenceMark>`{3,}|~{3,})[^\n]*\n[\s\S]*?^ {0,3}\k<fenceMark>[ \t]*(?=\r?$)|^ {0,3}(?:`{3,}|~{3,})[^\n]*\n[\s\S]*$)|(?<code>(?<ticks>`+)[^\n]*?\k<ticks>)|(?<table><table\b[^>]*>[\s\S]*?<\/table\s*>)|<(?<kind>sup|sub)\b[^>]*>(?<expression>[^\n]*?)<\/\k<kind>\s*>/gim;
+  const parts: string[] = [];
+  let offset = 0;
+  for (const match of markdown.matchAll(spans)) {
+    const [raw] = match;
+    const { table, kind, expression } = match.groups!;
+    parts.push(markdown.slice(offset, match.index));
+    if (table) {
+      const markup = table.replace(
+        /<(sup|sub)\b[^>]*>([^\n]*?)<\/\1\s*>/gi,
+        (_, script: string, value: string) =>
+          formatScript(script.toLowerCase() === "sup" ? "sup" : "sub", value),
+      );
+      const doc = new DOMParser().parseFromString(markup, "text/html");
+      const node = doc.querySelector("table");
+      const caption = node?.caption;
+      const body = node && tableToMarkdown(node);
+      parts.push(
+        body
+          ? "\n\n" + (caption ? inlineWalk(caption).trim() + "\n\n" : "") + body
+          : raw,
+      );
+    } else if (kind) {
+      parts.push(
+        formatScript(kind.toLowerCase() === "sup" ? "sup" : "sub", expression),
+      );
+    } else {
+      parts.push(raw);
+    }
+    offset = match.index! + raw.length;
+  }
+  parts.push(markdown.slice(offset));
+  return parts.join("");
+}
+
 function inlineWalk(node: Node | null, keepNL = false): string {
   if (!node) return "";
   if (node.nodeType === 3) {
@@ -133,6 +193,8 @@ function inlineWalk(node: Node | null, keepNL = false): string {
       return text;
     }
     case "caption":
+    case "zws-caption":
+    case "figcaption":
       return `<caption>${kids()}</caption>`;
     case "tag":
       return formatCraftTag(kids());
@@ -150,22 +212,37 @@ export function formatCraftTag(rawWithHash: string): string {
 }
 
 function tableToMarkdown(el: Element): string {
-  const rows = Array.from(el.querySelectorAll("tr")) as HTMLTableRowElement[];
-  if (!rows.length) return "";
-  const lines: string[] = [];
-  rows.forEach((tr, idx) => {
-    const cells = (Array.from(tr.children) as HTMLElement[])
-      .filter((c) => ["td", "th"].includes(c.tagName.toLowerCase()))
-      .map((c) =>
-        escapeMdText(
-          fixCellHighlightSpacing(inlineWalk(sanitizeTableCell(c)).trim()),
-        ),
+  const rows = (
+    Array.from(el.querySelectorAll("tr")) as HTMLTableRowElement[]
+  ).filter((row) => row.closest("table") === el);
+  const grid = rows.map((): string[] => []);
+  for (const [rowIndex, row] of rows.entries()) {
+    let column = 0;
+    for (const cell of Array.from(row.cells) as HTMLTableCellElement[]) {
+      while (grid[rowIndex][column] !== undefined) column++;
+      const value = escapeMdText(
+        fixCellHighlightSpacing(inlineWalk(sanitizeTableCell(cell)).trim()),
       );
-    if (!cells.length) return;
-    lines.push(`| ${cells.join(" | ")} |`);
-    if (idx === 0) lines.push(`| ${cells.map(() => "---").join(" | ")} |`);
-  });
-  return lines.length ? `${lines.join("\n")}\n\n` : "";
+      grid[rowIndex][column] = value;
+      // Craft uses rectangular tables. Keep the text in the first cell of a
+      // merged range and represent its other positions as empty cells.
+      const lastRow = Math.min(rowIndex + (cell.rowSpan || 1), grid.length);
+      for (let y = rowIndex; y < lastRow; y++) {
+        for (let x = column; x < column + cell.colSpan; x++) grid[y][x] ??= "";
+      }
+      column += cell.colSpan;
+    }
+  }
+  const width = grid.reduce((max, row) => Math.max(row.length, max), 0);
+  if (!width) return "";
+  const render = (row: string[]) =>
+    "| " +
+    Array.from({ length: width }, (_, index) => row[index] ?? "").join(" | ") +
+    " |";
+  const [header, ...body] = grid.map(render);
+  return (
+    [header, render(Array(width).fill("---")), ...body].join("\n") + "\n\n"
+  );
 }
 
 /**
@@ -240,7 +317,12 @@ function renderList(
   });
 }
 
-function blockWalk(node: Node | null, out: string[], nested = false): void {
+function blockWalk(
+  node: Node | null,
+  out: string[],
+  nested: boolean,
+  headingDividers: boolean,
+): void {
   if (!node) return;
   if (node.nodeType === 3) {
     const text = (node.nodeValue || "").replace(/\s+/g, " ").trim();
@@ -263,7 +345,12 @@ function blockWalk(node: Node | null, out: string[], nested = false): void {
         nested ? Math.max(3, Number(tag[1])) : Number(tag[1]),
       );
       // h2 及以下章节前加轻分隔线（对齐 Craft 原生文档的分区节奏），文档开头不加
-      if (!nested && level >= 2 && out.some((s) => s.trim().length > 0)) {
+      if (
+        headingDividers &&
+        !nested &&
+        level >= 2 &&
+        out.some((s) => s.trim().length > 0)
+      ) {
         out.push("***\n\n");
       }
       out.push(`${"#".repeat(level)} ${inlineWalk(el).trim()}\n\n`);
@@ -308,7 +395,7 @@ function blockWalk(node: Node | null, out: string[], nested = false): void {
       return;
     }
     case "hr":
-      out.push("---\n\n");
+      out.push(headingDividers ? "---\n\n" : "***\n\n");
       return;
     case "table":
       out.push(tableToMarkdown(el));
@@ -320,7 +407,7 @@ function blockWalk(node: Node | null, out: string[], nested = false): void {
       // 旧行内上色逻辑会把 #tag 误包成高亮块
       const body: string[] = [];
       Array.from(el.childNodes).forEach((c) => {
-        if (c) blockWalk(c, body, nested);
+        if (c) blockWalk(c, body, nested, headingDividers);
       });
       const inner = body
         .join("")
@@ -391,7 +478,9 @@ function blockWalk(node: Node | null, out: string[], nested = false): void {
           return;
         }
       }
-      Array.from(el.childNodes).forEach((c) => blockWalk(c, out, nested));
+      Array.from(el.childNodes).forEach((c) =>
+        blockWalk(c, out, nested, headingDividers),
+      );
       return;
     }
     case "column":
@@ -400,7 +489,9 @@ function blockWalk(node: Node | null, out: string[], nested = false): void {
     case "article":
     case "pre": {
       // 孤立列/容器：顺序降级输出
-      Array.from(el.childNodes).forEach((c) => blockWalk(c, out, nested));
+      Array.from(el.childNodes).forEach((c) =>
+        blockWalk(c, out, nested, headingDividers),
+      );
       return;
     }
     case "ul":
@@ -430,15 +521,26 @@ function blockWalk(node: Node | null, out: string[], nested = false): void {
 }
 
 /** 将 buildNoteXml 产出的语义 XML 片段转换为 Craft Markdown */
-export function wpsXmlToCraftMarkdown(xml: string, nested = false): string {
+export function wpsXmlToCraftMarkdown(
+  xml: string,
+  nested = false,
+  headingDividers = true,
+): string {
   if (!xml || !xml.trim()) return "";
-  const wrapped = `<zws-root>${xml}</zws-root>`;
+  // The HTML parser discards a standalone HTML caption outside a table.
+  // WPS semantic XML also uses caption as a standalone block.
+  const markup = xml
+    .replace(/(<\/?)(caption)(?=[\s>])/gi, "$1zws-caption")
+    .replace(/<(latex|emoji|ainote|cloudfile)(\s[^<>]*?)?\/>/gi, "<$1$2></$1>");
+  const wrapped = `<zws-root>${markup}</zws-root>`;
   const parser = new DOMParser();
   const doc = parser.parseFromString(wrapped, "text/html");
   const root = doc.querySelector("zws-root") || (doc.body as Element | null);
   if (!root) return "";
   const out: string[] = [];
-  Array.from(root.childNodes).forEach((c) => blockWalk(c, out, nested));
+  Array.from(root.childNodes).forEach((c) =>
+    blockWalk(c, out, nested, headingDividers),
+  );
   return out
     .join("")
     .replace(/\n{3,}/g, "\n\n")

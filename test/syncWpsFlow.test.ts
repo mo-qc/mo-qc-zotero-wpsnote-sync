@@ -1,5 +1,5 @@
 import { expect } from "chai";
-import { WpsMcpClient } from "../src/modules/wpsMcpClient";
+import { McpError, WpsMcpClient } from "../src/modules/wpsMcpClient";
 import { syncItem } from "../src/modules/syncEngine";
 import {
   assertCommit,
@@ -74,6 +74,9 @@ describe("syncItem WPS state safety", function () {
   let calls: Record<string, number>;
 
   const STUBBED = [
+    "initialize",
+    "extractMarkerBlockId",
+    "readNoteFull",
     "listNotes",
     "searchNotes",
     "readNote",
@@ -99,6 +102,10 @@ describe("syncItem WPS state safety", function () {
             return [];
           case "readNote":
             return { title: "" };
+          case "readNoteFull":
+            return "<p id='b1'></p>";
+          case "extractMarkerBlockId":
+            return undefined;
           case "getNoteInfo":
             return { updateTime: "300" };
           case "createNote":
@@ -245,6 +252,59 @@ describe("syncItem WPS state safety", function () {
     expect(entry.lastSuccess).to.equal(false);
   });
 
+  it("does not replay a create whose result was lost", async function () {
+    const proto = WpsMcpClient.prototype as any;
+    proto.createNote = async () => {
+      calls.createNote = (calls.createNote || 0) + 1;
+      throw new Error("connection lost after create");
+    };
+    const item = makeItem("UNKNOWN1");
+    const first = await syncItem(item, { include: NO_CONTENT });
+    const second = await syncItem(item, { include: NO_CONTENT });
+    expect(first.outcome).to.equal("unknown");
+    expect(second.outcome).to.equal("unknown");
+    expect(calls.createNote).to.equal(1);
+  });
+
+  it("keeps the original association until a confirmed replacement finishes", async function () {
+    seedMappedEntry();
+    const proto = WpsMcpClient.prototype;
+    proto.readNote = async () => {
+      throw new McpError({ code: 4018000001, message: "Access rejected" });
+    };
+    const successOutline = proto.getNoteOutline;
+    const item = makeItem("ITEMKEY1");
+    const options = {
+      include: NO_CONTENT,
+      endpoint: "http://127.0.0.1:0/replacement",
+    };
+    const denied = await syncItem(item, {
+      ...options,
+      confirmWpsReplacement: async () => false,
+    });
+    expect(denied.errorCode).to.equal("WPS_DESTINATION_UNAVAILABLE");
+    expect(calls.createNote).to.equal(undefined);
+
+    proto.getNoteOutline = async () => {
+      throw new Error("Interrupted");
+    };
+    const interrupted = await syncItem(item, {
+      ...options,
+      confirmWpsReplacement: async () => true,
+    });
+    expect(interrupted.outcome).to.equal("unknown");
+    expect(getMappedEntry("ITEMKEY1")?.noteId).to.equal("N1");
+    expect(getMappedEntry("ITEMKEY1")?.wpsPending?.documentId).to.equal("N9");
+
+    proto.getNoteOutline = successOutline;
+    const resumed = await syncItem(item, options);
+    expect(resumed.success).to.equal(true);
+    expect(calls.createNote).to.equal(1);
+    expect(getMappedEntry("ITEMKEY1")?.noteId).to.equal("N9");
+    expect(getMappedEntry("ITEMKEY1")?.wpsPending).to.equal(undefined);
+    expect(item.getField("extra")).to.include("ZWS-Note-Id: N9");
+  });
+
   describe("审批链路首写前最后复核", function () {
     async function prepareGrant(
       item: any,
@@ -367,7 +427,8 @@ describe("syncItem WPS state safety", function () {
       let checks = 0;
       const grant = await prepareGrant(item, async () => {
         checks++;
-        if (checks >= 4) throw new Error("destination changed after create");
+        if (calls.createNote)
+          throw new Error("destination changed after create");
       });
       const result = await syncItem(item, {
         include: NO_CONTENT,

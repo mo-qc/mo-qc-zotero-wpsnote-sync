@@ -1,4 +1,5 @@
 import { expect } from "chai";
+import { CraftError } from "../src/modules/craftClient";
 
 (globalThis as any).Zotero = {
   Prefs: { get: () => undefined, set: () => {} },
@@ -98,6 +99,48 @@ describe("craft partition (P0)", function () {
   });
 
   describe("replaceDocumentContent (partitioned)", function () {
+    for (const partial of [false, true]) {
+      it(`checks Craft's remote state before falling back from a rejected PUT (partial: ${partial})`, async function () {
+        const user = { id: "user", markdown: "Private note" };
+        const blocks = [
+          { id: "a", markdown: "Retained paragraph" },
+          { id: "b", markdown: "Old paragraph" },
+          { id: MARKER_ID, markdown: MARKER_MD },
+          user,
+        ];
+        const client = {
+          ...makeClient(blocks),
+          async updateBlocks() {
+            if (partial) blocks[1] = { id: "b", markdown: "Remote edit" };
+            throw new CraftError(
+              "Parser rejected PUT",
+              400,
+              "MARKDOWN_PARSING_ERROR",
+            );
+          },
+        };
+        const update = replaceDocumentContent(
+          client as any,
+          "doc",
+          "Retained paragraph\n\nNew paragraph",
+          MARKER_ID,
+          false,
+          partitionFingerprint(blocks.slice(0, 2)),
+        );
+        if (partial) {
+          const error = await update.catch((error: unknown) => error);
+          expect(error).to.have.property("code", "CRAFT_OWNERSHIP_CONFLICT");
+          expect(client.calls.inserts).to.be.empty;
+          expect(client.calls.deletes).to.be.empty;
+        } else {
+          expect((await update).markerBlockId).to.equal(MARKER_ID);
+          expect(client.calls.inserts).to.have.length(1);
+          expect(client.calls.deletes).to.deep.equal([["a", "b"]]);
+        }
+        expect(blocks.at(-1)).to.equal(user);
+      });
+    }
+
     it("with marker by id: deletes only Zotero region, inserts before marker", async function () {
       const blocks: MockBlock[] = [
         { id: "old-a", markdown: "旧正文A" },
@@ -249,6 +292,40 @@ describe("craft partition (P0)", function () {
       }
       expect(client.calls.inserts).to.be.empty;
       expect(client.calls.deletes).to.be.empty;
+    });
+
+    it("replaces an edited region only after confirmation and keeps personal notes", async function () {
+      const blocks = [
+        { id: "old-a", markdown: "用户修改" },
+        { id: MARKER_ID, markdown: MARKER_MD },
+        { id: "user-note", markdown: "手写" },
+      ];
+      const actual = partitionFingerprint(blocks.slice(0, 1));
+      const client = makeClient(blocks);
+      let confirmed = 0;
+      const result = await replaceDocumentContent(
+        client as any,
+        "doc-1",
+        "新版正文",
+        MARKER_ID,
+        false,
+        "old fingerprint",
+        async (ownership) => {
+          expect(ownership).to.equal(actual);
+          expect(confirmed).to.equal(1);
+        },
+        true,
+        async () => {
+          confirmed++;
+          return true;
+        },
+      );
+      expect(result.markerBlockId).to.equal(MARKER_ID);
+      expect(blocks.map((block) => block.markdown)).to.deep.equal([
+        "新版正文",
+        MARKER_MD,
+        "手写",
+      ]);
     });
 
     it("empty markdown with marker: clears Zotero region only, keeps marker", async function () {

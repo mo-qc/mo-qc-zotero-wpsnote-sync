@@ -65,6 +65,8 @@ describe("library-scoped mapping identity", function () {
   });
 
   it("no longer treats group-library items as orphans during polling", async function () {
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = async () => new Response(null, { status: 403 });
     const lookups: Array<[number, string]> = [];
     globals = installTestGlobals({
       prefs: {
@@ -97,10 +99,14 @@ describe("library-scoped mapping identity", function () {
       },
     });
 
-    await initMappingPersistence();
-    await pollOnce();
-    expect(lookups[0]).to.deep.equal([2, "GROUPKEY"]);
-    // 旧实现固定查用户库 → 找不到 → 当孤儿删掉映射（群组库数据丢失）
-    expect(Object.keys(getAllMappings())).to.include("2:GROUPKEY");
+    try {
+      await initMappingPersistence();
+      await pollOnce();
+      expect(lookups[0]).to.deep.equal([2, "GROUPKEY"]);
+      // 旧实现固定查用户库 → 找不到 → 当孤儿删掉映射（群组库数据丢失）
+      expect(Object.keys(getAllMappings())).to.include("2:GROUPKEY");
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
   });
 });

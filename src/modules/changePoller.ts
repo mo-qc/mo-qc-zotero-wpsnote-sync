@@ -8,10 +8,12 @@ import { isQuietNow } from "./ui/quietMode";
 import { getPref, getCraftConfig } from "../utils/prefs";
 import {
   getAllMappings,
+  getTargetAttempt,
   getCraftBaseline,
   parseMappingKey,
 } from "./syncMapping";
-import { beginOperation, endOperation, getClient } from "./syncEngine";
+import { beginOperation, endOperation } from "./syncEngine";
+import { getClient } from "./sync/wpsDestination";
 import {
   getCraftClient,
   CraftError,
@@ -191,7 +193,6 @@ async function detectChanges(
   const mapping = getAllMappings();
   const entries = Object.entries(mapping).filter(
     ([, entry]) =>
-      entry.lastSuccess &&
       (entry.noteModified || entry.craftNoteModified) &&
       (entry.noteId || entry.craftDocId),
   );
@@ -228,7 +229,12 @@ async function detectChanges(
       const out: ChangedEntry[] = [];
       // Craft 分支：craft 基准（ISO；兼容旧数据的 ISO noteModified）
       const craftBase = getCraftBaseline(entry);
-      if (craftBase && entry.craftDocId && craftClient) {
+      if (
+        craftBase &&
+        entry.craftDocId &&
+        craftClient &&
+        getTargetAttempt(entry, "craft")?.success
+      ) {
         // 分区就绪：标记后的用户笔记区手改是预期行为（不属于"远端改动"，
         // 无需提醒回流）；标记前的 Zotero 区以 Zotero 为准，同样无需回流
         if (!entry.markerBlockId) {
@@ -282,6 +288,7 @@ async function detectChanges(
       // marker 前 Zotero 区以 Zotero 为准——与 Craft 分区就绪跳过检测对等。
       const wpsBase = String(entry.noteModified || "");
       if (
+        getTargetAttempt(entry, "wps")?.success &&
         wpsBase &&
         !/^\d{4}-\d{2}-\d{2}T/.test(wpsBase) &&
         entry.noteId &&

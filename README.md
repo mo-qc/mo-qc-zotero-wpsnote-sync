@@ -4,7 +4,7 @@
 
 A Zotero 10+ plugin that syncs literature items, notes, PDF links, and annotations to **WPS Notes** via the WPS MCP (Model Context Protocol) endpoint, with controlled two-way sync back into Zotero.
 
-[English](README.md) | [简体中文](doc/README-zhCN.md)
+[English](README.md) | [简体中文](doc/README-zhCN.md) | [Architecture](doc/HANDOFF.md)
 
 ## Features
 
@@ -12,22 +12,21 @@ A Zotero 10+ plugin that syncs literature items, notes, PDF links, and annotatio
 - **Rich content**: Syncs metadata, abstract, attachments, PDF annotations, child notes, and tags.
 - **Markdown support**: Annotations and notes are converted to WPS-compatible XML, including bold, italic, links, tables, nested lists (with `listLevel`), checklists, fenced code blocks (with language), blockquotes, inline/block LaTeX, and inline code.
 - **Local images**: Local attachment images are embedded as base64 data URIs when syncing notes; pulling a note back from WPS fetches image blocks via `read_image` and writes them as data URIs.
-- **Incremental sync**: Skips unchanged items by tracking Zotero modification times.
+- **Incremental sync**: Skips unchanged rendered content using a baseline for each destination.
 - **Conflict resolution**: Prompts to overwrite, skip, or create a copy when a synced item has changed.
-- **Deduplication**: Updates existing WPS notes via a local item-key → note-id mapping, with mapping-failure detection and rebuild.
+- **Deduplication**: Updates existing WPS notes via a local item-key → note-id mapping, with verification before updating a mapped destination.
 - **Sync history**: View the last sync status, WPS Note ID, and any errors.
 - **Cancellable progress**: The sync progress window can be closed to cancel the operation.
 - **Collection sync**: Sync an entire collection/folder at once.
 - **Customizable templates**: Uses a Mustache-like template engine for note title and body, with preset templates and a live preview rendered from the currently selected item.
 - **Controlled two-way sync**: A background poller detects WPS-side edits (by `update_time` baseline) and asks before pulling them back; manual "Pull from WPS" writes the note into Zotero as a child note, reusing the same child on repeated pulls (no duplicates).
-- **Trash-aware mapping**: If a synced note is deleted in WPS (moved to trash), the mapping and the redundant `ZWS-Note-Id` in the item's `extra` field are cleared and a fresh note is created on the next sync.
 - **Mapping self-healing**: The WPS note id is mirrored into the item's `extra` field, so the mapping survives storage wipes.
-- **MCP config validation**: A "Validate" button checks pasted MCP JSON (format + structure) and performs a real connection test before you save.
+- **WPS connection setup**: Enter a WPS cloud access key directly, or use custom MCP JSON for a local connector. Test the connection against the live note list.
 - **Rich semantic output**: Content is rendered with WPS-native blocks (highlight blocks, columns, tables, quotes, code blocks) rather than flattened text.
 - **Auto-sync triggers**: Sync by tag, or automatically re-sync an item a few seconds after its metadata/annotations/child notes change (child-note edits from AI tools are picked up too).
 - **Concurrency control**: Batch sync runs with a configurable worker count to stay within WPS rate limits.
 - **MCP Server endpoint**: The plugin serves a local MCP endpoint at `http://127.0.0.1:23119/wpsnote/mcp` (Streamable HTTP) so external AI clients (Claude, llm-for-zotero, ...) can read sync status, poll WPS changes, and — when explicitly enabled in preferences — trigger sync/pull. Write tools are off by default and also require a non-empty access token (a generate button is provided in preferences); only loopback `Host` headers are accepted, and Zotero 10's built-in browser-request blocking is left enabled.
-- **AI chat-driven sync**: Registers `wps_sync_status`, `wps_poll_changes`, `wps_sync_item`, and `wps_pull_note` as agent tools in llm-for-zotero, so you can ask your AI to sync or pull items conversationally (write actions require an in-chat confirmation card). Item keys may be passed as `libraryID:itemKey` for group libraries; `wps_poll_changes` is strictly read-only (no mapping cleanup, no dialogs).
+- **AI chat-driven sync**: Registers `wps_sync_status`, `wps_poll_changes`, `wps_sync_item`, and `wps_pull_note` as agent tools in llm-for-zotero, so you can ask your AI to sync or pull items conversationally (use the plugin for confirmed writes). Item keys may be passed as `libraryID:itemKey` for group libraries; `wps_poll_changes` is strictly read-only (no mapping cleanup, no dialogs).
 - **Durable mapping storage**: The item-key → note-id mapping is keyed by `libraryID:itemKey` and persisted to `zotero-wpsnote-sync-state.json` in the Zotero data directory (atomic writes + backup), so routine syncs no longer rewrite a large preference string; prefs keep only a fallback snapshot.
 - **Better Notes link conversion**: Child notes containing Better Notes `zotero://note/u/<KEY>/` links are rewritten to the target note's WPS URL; unmapped or dead links degrade to plain text.
 
@@ -36,7 +35,7 @@ A Zotero 10+ plugin that syncs literature items, notes, PDF links, and annotatio
 - Zotero 10+ (older 7.x code paths were removed; `strict_min_version` is `10.0`)
 - Node.js LTS (development / build only)
 - A WPS Notes MCP API key (cloud or local streamable_http endpoint) and/or a Craft API token
-- Optional: the llm-for-zotero plugin **3.9.22+** (AI analysis, and its MinerU Markdown for high-quality body text; verified against 3.9.22 on Zotero 10)
+- Optional: the llm-for-zotero plugin **3.9.22+** for companion analysis and supported transport commands
 
 ## Quick Start
 
@@ -52,24 +51,15 @@ A Zotero 10+ plugin that syncs literature items, notes, PDF links, and annotatio
 
    This will build the plugin, launch Zotero, and watch files for hot reload.
 
-2. Open **Edit → Preferences → Zotero → WPS/Craft Notes Sync → Process** and fill in
-   the WPS API key / endpoint and the Craft API link / token, then pick the sync
-   targets (WPS / Craft / both).
-3. Select items and use the **Literature Note** submenu in the right-click menu.
+2. Open **Tools → Note Sync Settings**. Enable Craft or WPS under **Destinations**, enter its connection details, and test the connection. The Craft folder picker lists folders available through your connection.
+3. Right-click a Zotero item or note and choose **Note Sync → Sync to…**. To sync a collection, right-click it in the library sidebar and confirm the item count and destination.
 
-### Daily use: the four-stage lifecycle
+### Daily sync
 
-The plugin is organized around one goal — turning a paper into a maintainable
-structured note:
-
-| Stage     | Entry points                                        | What happens                                                                                        |
-| --------- | --------------------------------------------------- | --------------------------------------------------------------------------------------------------- |
-| ① Draft   | Generate / update note, Rebuild note, AI Analysis ▸ | Template rendering + annotation aggregation, pushed to the targets; optional AI analysis child note |
-| ② Refine  | Keep editing in WPS / Craft                         | Notes are outsourced to WPS Notes / Craft documents                                                 |
-| ③ Align   | Pull back changes, Note Archive                     | Three-way conflict detection (Zotero / WPS / Craft) with incremental merge                          |
-| ④ Archive | MCP Server, external AI clients                     | External agents read sync status and (when explicitly enabled) trigger sync/pull via MCP            |
-
-Right-click a collection to generate / update notes for all of its items at once.
+1. Select Zotero items, child notes, or standalone notes and sync to your enabled destinations. Individually selected notes have their own mappings. If both a parent and a child note are selected, the parent document omits that note.
+2. Read and edit in Craft or WPS. The sync writer updates the verified managed region, leaving the area after its marker available for your edits.
+3. Pull edits into a separate Zotero snapshot. If you edited the prior snapshot locally, the plugin creates another copy. Select a snapshot explicitly to push it.
+4. Check each destination and the optional Craft index in Sync History. An index failure can be retried separately.
 
 ## Build
 
@@ -89,33 +79,40 @@ npm run test:contract   # analysis i18n key coverage, stale-key bans, prompt pla
 ## Configuration
 
 Open **Edit → Preferences → Zotero → WPS/Craft Notes Sync** in Zotero.
-The settings page follows the note lifecycle in four tabs:
+The settings tabs are **Destinations**, **Craft index**, **Note content**, **Automation**, and **Export & advanced**.
 
-### Draft (note content and AI)
+### Note content
 
-| Preference              | Description                                                        |
-| ----------------------- | ------------------------------------------------------------------ |
-| Sync content switches   | Abstract, attachments, PDF annotations, tags, child notes          |
-| Title / body templates  | Customize output using the template syntax below                   |
-| Reading preset          | Template preset (full, …)                                          |
-| Color semantic map      | Annotation colors → semantic tags                                  |
-| Analysis prompts        | Add / edit prompts, pick the default used by right-click quick run |
-| Open analysis workbench | Batch-tick papers, swap the prompt, watch per-paper progress       |
+| Preference             | Description                                               |
+| ---------------------- | --------------------------------------------------------- |
+| Sync content switches  | Abstract, attachments, PDF annotations, tags, child notes |
+| Title / body templates | Customize output using the template syntax below          |
+| Reading preset         | Template preset (full, …)                                 |
+| Color semantic map     | Annotation colors → semantic tags                         |
 
-### Process (targets and connections)
+### Destinations
 
-| Preference             | Description                                       |
-| ---------------------- | ------------------------------------------------- |
-| Sync targets           | WPS Notes / Craft documents / both                |
-| MCP interface          | Cloud MCP or local streamable_http                |
-| Endpoint / key         | WPS MCP endpoint and API key / local token        |
-| Craft API link / token | Craft access (token stored obfuscated)            |
-| Default tags           | Tags added to every synced note                   |
-| Sync concurrency       | Parallel workers for batch sync (recommended 1–5) |
-| Update existing notes  | Update instead of creating duplicates             |
-| Archive Craft by tag   | File Craft docs by the item's first tag           |
+| Preference             | Description                                                                    |
+| ---------------------- | ------------------------------------------------------------------------------ |
+| Sync targets           | WPS Notes / Craft documents / both                                             |
+| MCP interface          | Cloud MCP or local streamable_http                                             |
+| Endpoint / key         | WPS MCP endpoint and API key / local token                                     |
+| Craft API link / token | Craft access (token stored obfuscated)                                         |
+| Craft literature index | Optional Collection row per Zotero item; configured in the Craft index section |
+| Default tags           | Tags added to every synced note                                                |
+| Sync concurrency       | Parallel workers for batch sync (recommended 1–5)                              |
+| Update existing notes  | Update instead of creating duplicates                                          |
+| Archive Craft by tag   | File Craft docs by the item's first tag                                        |
 
-### Align (incremental, conflicts, automation)
+### Craft literature index (optional)
+
+Open **Craft index** in settings. Add, remove, rename or reorder columns and preview the result. Import or export the template as JSON to reuse the same design.
+
+Load the Craft document list, select a document by name, then choose **Create and activate**. Once the Collection and its columns are verified, future Craft syncs put the content into its row pages.
+
+To connect an existing Collection, expand **Connect an existing Collection**, read its fields, and set the Zotero identity column.
+
+### Automation
 
 | Preference           | Description                                                  |
 | -------------------- | ------------------------------------------------------------ |
@@ -124,7 +121,7 @@ The settings page follows the note lifecycle in four tabs:
 | Auto sync            | By tag / on modify / limited to selected libraries           |
 | Remote change poller | Detect WPS / Craft hand edits and prompt "Pull back changes" |
 
-### Archive (MCP exit)
+### Export & advanced
 
 | Preference       | Description                                                   |
 | ---------------- | ------------------------------------------------------------- |
@@ -166,27 +163,19 @@ Common variables include `title`, `authors`, `yearOrDate`, `publicationTitle`, `
 ├── addon/              # Static plugin assets (manifest, bootstrap, UI, locales)
 ├── src/                # TypeScript source
 │   ├── modules/        # Business modules (sync engine, MCP client, UI, etc.)
+│   │   ├── sync/       # Destination writers, recovery, readback, and results
+│   │   └── ui/         # Menus, preferences, dialogs, and sync notifications
 │   └── utils/          # Shared utilities (template engine, XML helpers, prefs)
 ├── test/               # Unit tests
 ├── typings/            # TypeScript declarations
 └── zotero-plugin.config.ts
 ```
 
-## AI Analysis
+See the [architecture and development guide](doc/HANDOFF.md) for entry points, troubleshooting paths, and matching tests.
 
-Turn a paper into a Markdown note through llm-for-zotero, and push the note to WPS / Craft.
+## LLM for Zotero and legacy drafts
 
-How it works:
-
-- **Analysis prompts you control**: Preferences → AI Analysis keeps a list of prompts (or skill text). Each entry is "tell the AI how to handle this paper" — pick **single-call** mode to send the body and the prompt to your llm-for-zotero model in one shot, or **agent** mode to hand the task to its `runTurn` when the job needs to read figures or run scripts. The first run seeds four presets (writing-craft breakdown, Chinese abstract, review comments, deep read); edit them, pick a different default, or replace them entirely.
-
-- **Body text first from MinerU Markdown**: the plugin reads llm-for-zotero's own artifact — `{data dir}/llm-for-zotero-mineru/{attachment id}/full.md` → the `[LLM for Zotero] MinerU cache ….zip` child attachment → PDF text via Zotero's PDF worker → the abstract. When no Markdown exists it quietly queues the PDF in llm-for-zotero's auto-parse queue, so the next run picks up Markdown without anyone waiting on a progress bar.
-
-- **Two entry points**: right-click an item → _AI Analyze This Paper_ runs the default prompt on the spot. For batches, or to swap the prompt for one run, open the **AI Analysis Workbench** (Preferences → AI Analysis → Open workbench, or the same submenu): tick papers, pick a prompt, hit Run, and watch per-paper progress with a stop button.
-
-- **Output as a child note**: the result is written as one `AI Analysis` child note per paper, updated in place on re-runs, then handed to the existing sync chain so it lands in WPS Notes / Craft alongside your annotations.
-
-- **Model config stays in llm-for-zotero**: single-call mode reads the model you already configured there (provider groups / last used), so switching models happens in one place.
+Configure prompts, process source material, and save Zotero notes in LLM for Zotero. Use this plugin to sync the saved notes. The item menu can open stored legacy PKO drafts for reading and copying as Markdown.
 
 ## Acknowledgments
 

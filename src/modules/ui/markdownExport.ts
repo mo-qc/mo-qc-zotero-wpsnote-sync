@@ -8,8 +8,10 @@ import {
 } from "../exportSuite";
 import { getSelectedItems } from "../zoteroItem";
 
-export async function exportMarkdownSelection(): Promise<void> {
-  const [item, extra] = getSelectedItems();
+export async function exportMarkdownSelection(
+  items = getSelectedItems(),
+): Promise<void> {
+  const [item, extra] = items;
   await exportMarkdownItem(extra ? undefined : item);
 }
 

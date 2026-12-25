@@ -355,19 +355,36 @@ export function renderCraftLayout(
     ["引用键", data.citeKey],
     ["Zotero", data.key],
   ].filter((row): row is [string, string] => Boolean(row[1]?.trim()));
-  const cell = (value: string) => text(value).replace(/\|/g, "&#124;");
+  const zoteroLink =
+    data.zoteroLink &&
+    /^zotero:\/\/select\/(?:library|groups\/\d+)\/items\/[A-Z0-9]{8}$/i.test(
+      data.zoteroLink,
+    )
+      ? data.zoteroLink
+      : undefined;
+  const detailValue = (label: string, value: string) =>
+    label === "Zotero" && zoteroLink
+      ? `[${text(value)}](${zoteroLink})`
+      : text(value);
   const bibliography =
     template?.detailsStyle === "list"
       ? details
-          .map(([label, value]) => `- **${label}** ${text(value)}`)
+          .map(
+            ([label, value]) => `- **${label}** ${detailValue(label, value)}`,
+          )
           .join("\n")
       : compact
-        ? quote(details.map(([label, value]) => `**${label}** ${text(value)}`))
+        ? quote(
+            details.map(
+              ([label, value]) => `**${label}** ${detailValue(label, value)}`,
+            ),
+          )
         : [
             "| 字段 | 内容 |",
             "| --- | --- |",
             ...details.map(
-              ([label, value]) => `| **${label}** | ${cell(value)} |`,
+              ([label, value]) =>
+                `| **${label}** | ${detailValue(label, value).replace(/\|/g, "&#124;")} |`,
             ),
           ].join("\n");
   section(

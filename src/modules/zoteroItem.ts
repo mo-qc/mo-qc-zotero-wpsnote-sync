@@ -1,3 +1,4 @@
+import { isMineruPackage } from "./analysis/paperBody";
 /**
  * 从 Zotero 中提取文献条目、子笔记与附件信息。
  */
@@ -378,6 +379,7 @@ export interface ExtractOptions {
   includeAnnotations?: boolean;
   includeTags?: boolean;
   includeNotes?: boolean;
+  excludeNoteIds?: readonly number[];
 }
 
 export function extractItemData(
@@ -410,7 +412,10 @@ export function extractItemData(
       : [];
 
   const notes: ZoteroNote[] = [];
-  if (opts.includeNotes && item.getNotes) {
+  if (item.isNote?.()) {
+    const content = String(item.getNote() || "");
+    notes.push({ title: "", content, images: extractNoteImages(content) });
+  } else if (opts.includeNotes && item.getNotes) {
     // 排除回流子笔记：它是同步产物的快照，回同步会造成内容套娃放大。
     // Craft-only 条目无 noteId，getMappedEntry 的 noteId 守卫会漏读——
     // 两个读取器都试（craft 守卫在前），否则排除失效、回流笔记被拼回正文
@@ -422,7 +427,7 @@ export function extractItemData(
     );
     const noteIds = item.getNotes();
     for (const noteId of noteIds) {
-      if (pullId && noteId === pullId) continue;
+      if (noteId === pullId || opts.excludeNoteIds?.includes(noteId)) continue;
       const noteItem = Zotero.Items.get(noteId);
       if (noteItem && noteItem.isNote()) {
         const note = noteItem.getNote ? noteItem.getNote() : "";
@@ -443,7 +448,7 @@ export function extractItemData(
     const attIds = item.getAttachments();
     for (const attId of attIds) {
       const att = Zotero.Items.get(attId);
-      if (!att) continue;
+      if (!att || isMineruPackage(att)) continue;
       const contentType = String(
         att.getField("contentType") || att.attachmentContentType || "",
       );
@@ -486,6 +491,8 @@ export function extractItemData(
     libraryID: item.libraryID,
     title: String(item.getField("title") || ""),
     itemType: Zotero.ItemTypes.getName(item.itemTypeID) || "document",
+    itemTypeLabel: Zotero.ItemTypes.getLocalizedString?.(item.itemTypeID),
+    addedDate: String(item.dateAdded || "").match(/^\d{4}-\d{2}-\d{2}/)?.[0],
     creators,
     date: date || undefined,
     year: extractYear(date),

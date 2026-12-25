@@ -1,3 +1,4 @@
+import { computeContentHash } from "../src/utils/contentHash";
 import { expect } from "chai";
 import {
   WpsMcpClient,
@@ -10,10 +11,12 @@ type Call = { name: string; args: Record<string, any> };
 
 function makeClient(
   handler: (name: string, args: Record<string, any>) => unknown,
+  interfaceType: "cloud" | "local" = "cloud",
 ) {
   const client = new WpsMcpClient({
     endpoint: "http://127.0.0.1:0/mcp",
     apiKey: "test",
+    interfaceType,
   });
   const calls: Call[] = [];
   (client as any).callTool = async (
@@ -27,6 +30,62 @@ function makeClient(
 }
 
 describe("WpsMcpClient", function () {
+  it("replaces a checkpointed region with new source content only if the insert never landed", async function () {
+    const ids = ["old", "marker", "personal"];
+    const phrase = "以下为我的笔记";
+    const before =
+      '<p id="old">old</p><p id="marker">' +
+      phrase +
+      '</p><p id="personal">keep</p>';
+    const after = before.replace(
+      '<p id="marker">',
+      '<p id="new">new</p><p id="marker">',
+    );
+    let xml = before;
+    const { client, calls } = makeClient((name) => {
+      if (name === "get_note_outline")
+        return { blocks: ids.map((id) => ({ id })) };
+      if (name === "read_note") return { content: xml };
+      if (name === "edit_block") {
+        ids.splice(1, 0, "new");
+        xml = after;
+        return {};
+      }
+      if (name === "batch_edit") {
+        ids.shift();
+        xml = after.replace('<p id="old">old</p>', "");
+        return {};
+      }
+      throw new Error(name);
+    });
+    const replace = (snapshot: string) =>
+      client.replaceZoteroRegion(
+        "same-note",
+        "<p>new</p>",
+        phrase,
+        "",
+        undefined,
+        true,
+        undefined,
+        {
+          previous: { markerId: "marker", before: snapshot, oldIds: ["old"] },
+          expectedMarkerId: "marker",
+          contentChanged: true,
+          save: () => {},
+        },
+      );
+    const error = await replace("different snapshot").catch(
+      (err: Error) => err,
+    );
+    expect(error).to.be.instanceOf(Error);
+    expect(calls.some((call) => call.name === "edit_block")).to.equal(false);
+    await replace(computeContentHash(before));
+    expect(ids).to.deep.equal(["new", "marker", "personal"]);
+    expect(
+      calls.find((call) => call.name === "edit_block")?.args.note_id,
+    ).to.equal("same-note");
+  });
+
   describe("readNote", function () {
     it("sends note_id / offset / block_limit", async function () {
       const { client, calls } = makeClient(() => ({
@@ -119,25 +178,52 @@ describe("WpsMcpClient", function () {
           meta: { has_more: false },
         },
       };
-      const { client, calls } = makeClient((_name, args) => pages[args.page]);
+      const { client, calls } = makeClient(
+        (_name, args) => pages[args.page],
+        "local",
+      );
 
       const notes = await client.listNotes(1000);
 
       expect(notes.map((n) => n.note_id)).to.deep.equal(["a", "b", "c"]);
       expect(calls).to.have.length(2);
-      expect(calls[0].args.page_size).to.equal(200);
+      expect(calls[0].args.page_size).to.equal(100);
     });
 
-    it("stops when the server ignores paging and repeats the same page", async function () {
-      const { client, calls } = makeClient(() => ({
-        notes: [{ note_id: "a" }],
-        meta: { has_more: true },
-      }));
+    it("uses the cloud cursor and top-level paging fields", async function () {
+      const { client, calls } = makeClient((_name, args) =>
+        args.cursor
+          ? { notes: [{ note_id: "later" }], has_more: false }
+          : {
+              notes: [{ note_id: "first" }],
+              has_more: true,
+              next_cursor: "next",
+            },
+      );
+      expect(
+        (await client.listNotes()).map((note) => note.note_id),
+      ).to.deep.equal(["first", "later"]);
+      expect(calls.map((call) => call.args.cursor)).to.deep.equal([
+        undefined,
+        "next",
+      ]);
+      expect(calls[0].args).not.to.have.property("page");
+    });
 
-      const notes = await client.listNotes(1000);
-
-      expect(notes.map((n) => n.note_id)).to.deep.equal(["a"]);
-      // 第二页全部是重复条目 → 立即停止，不会无限翻页
+    it("stops when a local server ignores paging and repeats the same page", async function () {
+      const { client, calls } = makeClient(
+        () => ({
+          notes: [{ note_id: "a" }],
+          meta: { has_more: true },
+        }),
+        "local",
+      );
+      try {
+        await client.listNotes(1000);
+        expect.fail("Expected an incomplete note listing");
+      } catch (error) {
+        expect(String(error)).to.include("did not finish");
+      }
       expect(calls).to.have.length(2);
     });
 
@@ -240,7 +326,9 @@ describe("WpsMcpClient", function () {
     let hadZtoolkit = false;
     let originalZtoolkit: any;
 
+    let originalFetch: typeof fetch;
     beforeEach(function () {
+      originalFetch = globalThis.fetch;
       hadZotero = "Zotero" in g;
       originalZotero = g.Zotero;
       hadZtoolkit = "ztoolkit" in g;
@@ -249,6 +337,7 @@ describe("WpsMcpClient", function () {
     });
 
     afterEach(function () {
+      globalThis.fetch = originalFetch;
       if (hadZotero) g.Zotero = originalZotero;
       else delete g.Zotero;
       if (hadZtoolkit) g.ztoolkit = originalZtoolkit;
@@ -256,9 +345,14 @@ describe("WpsMcpClient", function () {
     });
 
     function clientReturning(responseText: string) {
-      g.Zotero = {
-        HTTP: { request: async () => ({ status: 200, responseText }) },
-      };
+      globalThis.fetch = async () =>
+        new Response(responseText, {
+          headers: {
+            "Content-Type": responseText.startsWith("data:")
+              ? "text/event-stream"
+              : "application/json",
+          },
+        });
       return new WpsMcpClient({
         endpoint: "http://127.0.0.1:0/mcp",
         apiKey: "test",
@@ -297,7 +391,7 @@ describe("WpsMcpClient", function () {
       await expectCode(
         clientReturning('{"jsonrpc":"2.0","id":1}'),
         1,
-        "BAD_RESPONSE",
+        "EMPTY_RESPONSE",
       );
     });
 
@@ -305,6 +399,31 @@ describe("WpsMcpClient", function () {
       const client = clientReturning('{"jsonrpc":"2.0","id":7,"result":null}');
       const result = await (client as any).doRequest("tools/call", {}, 7);
       expect(result).to.equal(null);
+    });
+
+    it("closes an SSE response after receiving the matching event", async function () {
+      const client = clientReturning("");
+      let cancelled = false;
+      globalThis.fetch = async () =>
+        new Response(
+          new ReadableStream({
+            start(controller) {
+              controller.enqueue(
+                new TextEncoder().encode(
+                  'data: {"jsonrpc":"2.0","id":5,"result":{"ok":true}}\n\n',
+                ),
+              );
+            },
+            cancel() {
+              cancelled = true;
+            },
+          }),
+          { headers: { "Content-Type": "text/event-stream" } },
+        );
+      expect(
+        await (client as any).doRequest("tools/call", {}, 5),
+      ).to.deep.equal({ ok: true });
+      expect(cancelled).to.equal(true);
     });
 
     it("accepts a matching SSE response and ignores other ids", async function () {

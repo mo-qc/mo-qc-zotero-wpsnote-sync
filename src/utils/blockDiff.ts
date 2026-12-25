@@ -6,6 +6,27 @@
 export interface RemoteBlock {
   id: string;
   markdown: string;
+  type?: string;
+}
+
+export function isCraftPipeTable(markdown: string): boolean {
+  return /^\|[^\n]*\|\r?\n\|(?:[ \t]*:?-{3,}:?[ \t]*\|)+[ \t]*(?:\r?\n|$)/.test(
+    markdown,
+  );
+}
+
+export function isCraftFormulaReadback(
+  expected: string,
+  actual: string,
+): boolean {
+  const formula = /^\$\$([\s\S]+)\$\$$/
+    .exec(normalizeBlockMd(expected))?.[1]
+    ?.trim();
+  if (!formula) return false;
+  const native = /^`{3}math_formula[^\S\n]*\n([\s\S]+)\n`{3}$/
+    .exec(normalizeBlockMd(actual))?.[1]
+    ?.trim();
+  return native === formula || normalizeBlockMd(actual) === "$" + formula + "$";
 }
 
 export interface DiffPlan {
@@ -133,6 +154,14 @@ export function buildDiffPlan(
 
   const normRemote = remote.map((b) => normalizeBlockMd(b.markdown));
   const normRender = rendered.map((m) => normalizeBlockMd(m));
+  const matchesBlock = (remoteIndex: number, renderedIndex: number): boolean =>
+    (normRemote[remoteIndex] === normRender[renderedIndex] ||
+      isCraftFormulaReadback(
+        rendered[renderedIndex],
+        remote[remoteIndex].markdown,
+      )) &&
+    (!isCraftPipeTable(rendered[renderedIndex]) ||
+      remote[remoteIndex].type === "table");
 
   let i = 0; // remote 游标
   let j = 0; // rendered 游标
@@ -147,7 +176,11 @@ export function buildDiffPlan(
   };
 
   while (i < remote.length && j < normRender.length) {
-    if (normRemote[i] === normRender[j]) {
+    if (
+      (normRemote[i] === normRender[j] ||
+        isCraftFormulaReadback(rendered[j], remote[i].markdown)) &&
+      (!isCraftPipeTable(rendered[j]) || remote[i].type === "table")
+    ) {
       matches++;
       i++;
       j++;
@@ -158,7 +191,7 @@ export function buildDiffPlan(
     let foundInRemote = -1;
     const endR = Math.min(remote.length, i + 1 + SEARCH_WINDOW);
     for (let k = i + 1; k < endR; k++) {
-      if (normRemote[k] === normRender[j]) {
+      if (matchesBlock(k, j)) {
         foundInRemote = k;
         break;
       }
@@ -173,7 +206,7 @@ export function buildDiffPlan(
     let foundInRender = -1;
     const endD = Math.min(normRender.length, j + 1 + SEARCH_WINDOW);
     for (let k = j + 1; k < endD; k++) {
-      if (normRemote[i] === normRender[k]) {
+      if (matchesBlock(i, k)) {
         foundInRender = k;
         break;
       }
@@ -190,7 +223,11 @@ export function buildDiffPlan(
     // 双向都找不到 → 视为原地修改（保留 id，PUT 更新内容；不算真匹配）
     // PUT 要求 markdown 解析为单一块：含空行（callout/代码块内部多段）会 400，
     // 降级为删除原块 + 在原位后继块前插入
-    if (/\n[ \t]*\n/.test(rendered[j])) {
+    // 仅原生表格可以原地更新表格正文，保留 Craft 的表格排版。
+    if (
+      /\n[ \t]*\n/.test(rendered[j]) ||
+      isCraftPipeTable(rendered[j]) !== (remote[i].type === "table")
+    ) {
       markDelete(remote[i].id);
       plan.inserts.push({
         markdown: rendered[j],

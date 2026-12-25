@@ -210,35 +210,14 @@ if (process.argv.includes("--ui")) {
   ) {
     errors.push("missing persisted disclosure default");
   }
-  const onboarding = read("src/modules/ui/onboarding.ts");
   if (
-    !prefs.has("onboardingDone") ||
-    !onboarding.includes('"onboarding-skip"') ||
-    !onboarding.includes("openReadingPreview(item, false, true)")
+    !settingsShell.includes('id="zws-settings-history"') ||
+    !settingsShell.includes('preference="quietMode"') ||
+    read("src/hooks.ts").includes("showOnboarding(")
   ) {
     errors.push(
-      "first-run onboarding must support skip and a read-only example",
+      "settings must provide contextual help, history access, and quiet mode",
     );
-  }
-  const onboardingWrites = [
-    ...onboarding.matchAll(/\bsetPref\s*\(\s*(["'][^"']+["'])/g),
-  ].map((match) => match[1]);
-  if (
-    onboardingWrites.length !== 1 ||
-    onboardingWrites[0] !== '"onboardingDone"' ||
-    /\b(?:Zotero\.Prefs\.set|writeAnalysisNote|syncItemCraft)\s*\(/.test(
-      onboarding,
-    )
-  ) {
-    errors.push(
-      "onboarding must not write notes or preferences other than onboardingDone",
-    );
-  }
-  if (
-    !prefs.has("quietMode") ||
-    !settingsShell.includes('data-zws-pref="quietMode"')
-  ) {
-    errors.push("quiet mode must be configurable from settings");
   }
   const poller = read("src/modules/changePoller.ts");
   if (
@@ -275,7 +254,6 @@ if (process.argv.includes("--ui")) {
   }
   const hooks = read("src/hooks.ts");
   for (const cleanup of [
-    "closeOnboarding",
     "closeReadingPreview",
     "closeSyncHistoryWindow",
     "unregisterMenus",
@@ -285,32 +263,20 @@ if (process.argv.includes("--ui")) {
   }
   const menu = read("src/modules/ui/menu.ts");
   for (const entry of [
-    "zws-generate-note",
-    "zws-preview-note",
-    "zws-preview-annotations",
-    "zws-review-candidates",
+    "zws-read-legacy-draft",
     "zotero-wpsnote-sync-menuitem",
-    "zotero-wpsnote-sync-analysis-menuitem",
     "zotero-wpsnote-sync-pull-menuitem",
     "zws-export-copy",
   ]) {
-    if (!menu.includes(`"${entry}"`))
-      errors.push(`missing workflow menu entry: ${entry}`);
+    if (!menu.includes(JSON.stringify(entry)))
+      errors.push("missing sync menu entry: " + entry);
   }
   for (const entry of [
-    "zws-open-in",
-    "zws-craft-target-menuitem",
-    "zws-capability-report",
-    "zws-more",
+    "zotero-wpsnote-sync-analysis-menuitem",
+    "zotero-wpsnote-sync-analysis-workbench-menuitem",
   ]) {
-    if (menu.includes(`"${entry}"`))
-      errors.push(`removed menu entry is still registered: ${entry}`);
-  }
-  if (!menu.includes('"zotero-wpsnote-sync-analysis-menuitem"')) {
-    errors.push("missing quick analysis menu entry");
-  }
-  if (menu.includes('"zotero-wpsnote-sync-analysis-workbench-menuitem"')) {
-    errors.push("batch analysis workbench menu entry must not be registered");
+    if (menu.includes(JSON.stringify(entry)))
+      errors.push("retired analysis menu entry is still registered: " + entry);
   }
 }
 
@@ -376,6 +342,7 @@ for (const entry of readdirSync(join(root, "addon/content"), {
     read("src/modules/changePoller.ts"),
     read("src/modules/ui/onboarding.ts"),
     read("src/modules/preferenceScript.ts"),
+    read("src/modules/ui/connectionSettings.ts"),
   ]) {
     for (const [, id] of source.matchAll(
       /\b(?:bindUiAction|dispatchUiAction)\(\s*"([a-z-]+)"/g,
@@ -384,7 +351,7 @@ for (const entry of readdirSync(join(root, "addon/content"), {
         errors.push(`unregistered menu action: ${id}`);
     }
   }
-  for (const id of ["generate", "preview", "pull", "export"]) {
+  for (const id of ["sync", "preview", "pull", "export"]) {
     if (!new RegExp(`\\bbindUiAction\\(\\s*"${id}"`).test(menuSource)) {
       errors.push(`missing menu action binding: ${id}`);
     }
@@ -433,8 +400,8 @@ checkPkoBoundary("src/modules/pko");
     methods.join() !== "GET" ||
     /\b(?:POST|PUT|DELETE|PATCH|fetch)\b/.test(probe) ||
     !read("src/modules/craftSync.ts").includes("!canWriteCraft(capability)") ||
-    !/await probeCraftBoundary\(\s*(?:probeClient|client),\s*documentId \|\| undefined,?\s*\)/.test(
-      read("src/modules/preferenceScript.ts"),
+    !/await probeCraftBoundary\(\s*client\s*\)/.test(
+      read("src/modules/ui/connectionSettings.ts"),
     )
   ) {
     errors.push(

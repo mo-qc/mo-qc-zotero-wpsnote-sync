@@ -1,12 +1,7 @@
 /** 取回修改：从 WPS / Craft 拉取远端内容回流为子笔记 */
 import { saveZoteroHtml } from "../pko/render/zoteroHtml";
 import { getString } from "../../utils/locale";
-import {
-  getPref,
-  getCraftConfig,
-  getSyncTargets,
-  getMcpConfig,
-} from "../../utils/prefs";
+import { getCraftConfig, hasSyncConnection } from "../../utils/prefs";
 import {
   getMappedNote,
   getMappedEntry,
@@ -16,7 +11,8 @@ import {
   PULL_NOTE_MARK,
   mappingKeyFor,
 } from "../syncMapping";
-import { beginOperation, endOperation, getClient } from "../syncEngine";
+import { beginOperation, endOperation } from "../syncEngine";
+import { getClient } from "../sync/wpsDestination";
 import { semanticXmlToZoteroHtml } from "../../utils/semanticRender";
 import { craftMarkdownToZoteroHtml } from "../../utils/craftMarkdown";
 import { computeContentHash } from "../../utils/contentHash";
@@ -50,8 +46,9 @@ export async function resolveWpsImageSources(
   try {
     const tags = xml.match(/<img\b[^>]*>/gi) || [];
     const targets = tags
-      .map((tag) => ({
+      .map((tag, index) => ({
         tag,
+        index,
         id: tag.match(/\bid\s*=\s*["']([^"']*)["']/i)?.[1] || "",
       }))
       .filter(({ tag }) => !/\bsrc\s*=\s*["'](?:https?:|data:)/i.test(tag));
@@ -65,14 +62,17 @@ export async function resolveWpsImageSources(
         .filter((b) => String(b.type || "").toLowerCase() === "image" && b.id)
         .map((b) => b.id);
     }
-    const blockIdOf = (i: number) => targets[i].id || fallbackIds[i] || "";
+    const fallbackAligned =
+      fallbackIds.length === tags.length &&
+      targets.every(({ id, index }) => !id || id === fallbackIds[index]);
 
     // 单篇最多拉 30 张，避免超大笔记回流把界面卡死；同一块 id 只读一次
     const urlByIndex = new Map<number, string>();
     const urlByBlockId = new Map<string, string>();
     let readCount = 0;
     for (let i = 0; i < targets.length && readCount < 30; i++) {
-      const blockId = blockIdOf(i);
+      const { id, index } = targets[i];
+      const blockId = id || (fallbackAligned ? fallbackIds[index] : "");
       if (!blockId) continue;
       try {
         let url = urlByBlockId.get(blockId);
@@ -82,7 +82,7 @@ export async function resolveWpsImageSources(
           if (url) urlByBlockId.set(blockId, url);
         }
         if (url) {
-          urlByIndex.set(i, url);
+          urlByIndex.set(index, url);
           readCount++;
         }
       } catch (e: any) {
@@ -158,18 +158,8 @@ export async function pullFromWps(itemsArg?: Zotero.Item[]) {
       }
       try {
         const client = getClient();
-        // 分页读全（长笔记可能跨多页）：偏移以服务端 next_offset 为准，
-        // 避免按请求块数自增导致重复拼接（见 WpsMcpClient.readNote 注释）
-        let xml = "";
-        let noteTitle = "";
-        let offset = 0;
-        for (let page = 0; page < 500; page++) {
-          const r = await client.readNote(mapped.noteId, offset, 100);
-          if (page === 0) noteTitle = r.title;
-          xml += r.content;
-          if (!r.hasMore || r.nextOffset <= offset) break;
-          offset = r.nextOffset;
-        }
+        const { content: xml, title: noteTitle } =
+          await client.readNoteSnapshot(mapped.noteId);
         const html = semanticXmlToZoteroHtml(
           await resolveWpsImageSources(client, mapped.noteId, xml),
         );
@@ -178,7 +168,9 @@ export async function pullFromWps(itemsArg?: Zotero.Item[]) {
         // 复用上次回流写入的子笔记（存在且仍是本条目的子笔记时更新，
         // 否则新建），防止重复拉取导致子笔记无限堆积
         let child: Zotero.Item | undefined;
-        const prevPullId = getMappedEntry(mappingKeyFor(item))?.pullNoteId;
+        const key = mappingKeyFor(item);
+        const previous = getMappedEntry(key);
+        const prevPullId = previous?.pullNoteId;
         if (prevPullId) {
           try {
             const prev = await Zotero.Items.getAsync(Number(prevPullId));
@@ -186,7 +178,9 @@ export async function pullFromWps(itemsArg?: Zotero.Item[]) {
               prev &&
               !prev.deleted &&
               prev.isNote() &&
-              prev.parentID === item.id
+              (item.isNote?.() ? !prev.parentID : prev.parentID === item.id) &&
+              (previous?.wpsPullSource ?? mapped.noteId) === mapped.noteId &&
+              previous?.wpsPullHash === computeContentHash(prev.getNote())
             ) {
               child = prev;
             }
@@ -194,12 +188,21 @@ export async function pullFromWps(itemsArg?: Zotero.Item[]) {
             ztoolkit.log("Load previous pull note failed, will recreate", e);
           }
         }
+        if (getMappedNote(key)?.noteId !== mapped.noteId) {
+          throw new Error("回拉期间 WPS 关联已变化。");
+        }
         if (!child) {
           child = new Zotero.Item("note");
-          child.parentID = item.id;
+          child.libraryID = item.libraryID;
+          if (!item.isNote?.()) child.parentID = item.id;
         }
         await saveZoteroHtml(child, PULL_NOTE_MARK + html);
-        recordPullNoteId(mappingKeyFor(item), String(child.id));
+        recordPullNoteId(
+          key,
+          String(child.id),
+          undefined,
+          computeContentHash(child.getNote()),
+        );
 
         // 本地已拿到最新内容，更新改动检测基准，避免下次同步误报
         try {
@@ -346,10 +349,16 @@ export async function pullFromCraft(itemsArg?: Zotero.Item[]) {
           previous &&
           !previous.deleted &&
           previous.isNote() &&
-          previous.parentID === item.id &&
+          (item.isNote?.()
+            ? !previous.parentID
+            : previous.parentID === item.id) &&
+          (mapped.craftPullSource ?? mapped.craftDocId) === mapped.craftDocId &&
           mapped.craftPullHash === computeContentHash(previous.getNote());
         const child = canReplace ? previous : new Zotero.Item("note");
-        if (!canReplace) child.parentID = item.id;
+        if (!canReplace) {
+          child.libraryID = item.libraryID;
+          if (!item.isNote?.()) child.parentID = item.id;
+        }
         await saveZoteroHtml(
           child,
           PULL_NOTE_MARK + (warning ? `<p>${warning}</p>` : "") + html,
@@ -399,43 +408,41 @@ export async function pullFromCraft(itemsArg?: Zotero.Item[]) {
   );
 }
 
-/**
- * 取回远端修改（合并入口）：按已配置的目标依次从 WPS / Craft 拉取。
- * 用户视角只有一个动作「取回修改」，不再需要先分辨远端改动发生在哪个通道。
- * 只拉取已配置且已勾选的目标；一个目标失败不阻断另一个。
- */
+/** Pull each mapped destination into its own Zotero snapshot. */
 export async function pullFromAllTargets(
   itemsArg?: Zotero.Item[],
 ): Promise<void> {
-  const items = itemsArg?.length ? itemsArg : getSelectedItems();
-  if (!items.length) {
-    new ztoolkit.ProgressWindow(addon.data.config.addonName, {
-      closeOnClick: true,
-      closeTime: 4000,
-    })
-      .createLine({ text: getString("analysis-no-selection"), type: "fail" })
-      .show();
-    return;
-  }
-  const cfg = getCraftConfig();
-  const craftReady = Boolean(cfg.link && cfg.token);
-  // WPS 侧用 MCP 配置判定（云端 key / 本地 token / 完整 JSON 任一存在）
-  const mcp = getMcpConfig();
-  const wpsReady = Boolean(
-    mcp.apiKey || String(getPref("mcpConfigJson") || "").trim(),
+  const items = itemsArg ?? getSelectedItems();
+  const wps = items.filter(
+    (item) => getMappedEntry(mappingKeyFor(item))?.noteId,
   );
-  if (!wpsReady && !craftReady) {
+  const craft = items.filter(
+    (item) => getCraftMappedEntry(mappingKeyFor(item))?.craftDocId,
+  );
+  const readyWps = wps.length && hasSyncConnection("wps");
+  const readyCraft = craft.length && hasSyncConnection("craft");
+  if (
+    !items.length ||
+    (!readyWps && !readyCraft) ||
+    (wps.length && !readyWps) ||
+    (craft.length && !readyCraft)
+  ) {
     new ztoolkit.ProgressWindow(addon.data.config.addonName, {
       closeOnClick: true,
       closeTime: 5000,
     })
       .createLine({
-        text: getString("pull-remote-unconfigured"),
-        type: "fail",
+        text: getString(
+          !items.length
+            ? "err-no-selection"
+            : wps.length || craft.length
+              ? "pull-remote-unconfigured"
+              : "pull-no-mapping",
+        ),
+        type: "warning",
       })
       .show();
-    return;
   }
-  if (wpsReady) await pullFromWps(items);
-  if (craftReady) await pullFromCraft(items);
+  if (readyCraft) await pullFromCraft(craft);
+  if (readyWps) await pullFromWps(wps);
 }

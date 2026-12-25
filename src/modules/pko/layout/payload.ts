@@ -1,4 +1,5 @@
 import type { LayoutBlock } from "../../../types/layout";
+import type { CraftLibraryIntent } from "../../craftLibrary";
 import { PARTITION_PHRASE } from "../../../utils/partition";
 import { digestLayoutSurface } from "./digest";
 import type { layout } from "./index";
@@ -63,10 +64,30 @@ export async function prepareRemoteLayoutPayload(
 export function bindRemoteTarget<T extends { surface: string }>(
   body: T,
   targetId: string,
-): T & { targetId: string } {
+  craftLibrary?: CraftLibraryIntent,
+): T & { targetId: string; craftLibrary?: CraftLibraryIntent } {
   if (!isPreparedRemoteBody(body))
     throw new Error("Remote layout body was not prepared");
-  const bound = Object.freeze({ ...body, targetId: String(targetId || "") });
+  if (craftLibrary && body.surface !== "craft")
+    throw new Error("Craft library intent requires a Craft body");
+  const library =
+    craftLibrary &&
+    Object.freeze({
+      config: Object.freeze({
+        ...craftLibrary.config,
+        fields: Object.freeze({ ...craftLibrary.config.fields }),
+      }),
+      title: craftLibrary.title,
+      values: Object.freeze({ ...craftLibrary.values }),
+      ...(craftLibrary.tagNames
+        ? { tagNames: Object.freeze([...craftLibrary.tagNames]) }
+        : {}),
+    });
+  const bound = Object.freeze({
+    ...body,
+    targetId: String(targetId || ""),
+    ...(library ? { craftLibrary: library } : {}),
+  });
   preparedBodies.add(bound);
   return bound;
 }

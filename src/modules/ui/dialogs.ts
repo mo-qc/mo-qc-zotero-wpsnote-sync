@@ -1,60 +1,9 @@
-/** 结果提示与对话框：错误建议、冲突处理、删除映射确认 */
+/** Interactive conflict and mapping dialogs. */
 import { getString } from "../../utils/locale";
 import { applyNativeDialogStyles } from "../../utils/nativeStyles";
-import { showOperationStatus } from "./operationNotice";
-import type {
-  SyncResult,
-  ConflictKind,
-  ConflictResolution,
-} from "../syncTypes";
+import type { ConflictKind, ConflictResolution } from "../syncTypes";
 import { escapeHtml } from "./shared";
-function isCraftProtectionError(code?: number | string): boolean {
-  return (
-    code === "CRAFT_ANCHOR_REQUIRED" || code === "CRAFT_OWNERSHIP_CONFLICT"
-  );
-}
-
-export function errorTypeLabel(type?: string, code?: number | string): string {
-  if (isCraftProtectionError(code))
-    return getString("error-label-craft-protection") + " ";
-  const prefix =
-    {
-      network: getString("error-label-network"),
-      mcp: getString("error-label-mcp"),
-      image: getString("error-label-image"),
-    }[type || ""] || "";
-  const codeLabel = code !== undefined ? `(${code}) ` : "";
-  return (prefix ? prefix + " " : "") + codeLabel;
-}
-
-export function errorActionAdvice(
-  type?: string,
-  code?: number | string,
-): string {
-  if (isCraftProtectionError(code)) return getString("advice-craft-protection");
-  if (type === "network") {
-    return getString("advice-network");
-  }
-  if (type === "mcp") {
-    if (code === 401 || code === 403 || code === "UNAUTHORIZED") {
-      return getString("advice-mcp-auth");
-    }
-    if (code === 400 || code === "BAD_REQUEST") {
-      return getString("advice-mcp-request");
-    }
-    if (code === 429 || code === "RATE_LIMIT") {
-      return getString("advice-mcp-rate");
-    }
-    if (code === "INVALID_CONTENT") {
-      return getString("advice-mcp-content");
-    }
-    return getString("advice-mcp-generic");
-  }
-  if (type === "image") {
-    return getString("advice-image");
-  }
-  return getString("advice-archive");
-}
+export { errorActionAdvice, errorTypeLabel, showResults } from "./syncResults";
 
 export let conflictBatchChoice: ConflictResolution | null = null;
 
@@ -163,89 +112,6 @@ export function resetConflictBatchChoice() {
   conflictBatchChoice = null;
 }
 
-export function showResults(
-  results: SyncResult[],
-  win: Window | undefined = Zotero.getMainWindow(),
-  otherFailure = false,
-) {
-  if (!win || !results.length) return;
-  const details: string[] = [];
-  for (const target of ["wps", "craft"] as const) {
-    const outcomes = results.flatMap(
-      (result) =>
-        result.targetResults?.filter((entry) => entry.target === target) ?? [],
-    );
-    if (!outcomes.length) continue;
-    details.push(
-      getString("sync-status-target", {
-        args: {
-          target: target === "wps" ? "WPS" : "Craft",
-          ok: outcomes.filter((entry) => entry.success && !entry.partial)
-            .length,
-          fail: outcomes.filter(
-            (entry) =>
-              !entry.success &&
-              entry.outcome !== "unknown" &&
-              entry.outcome !== "not-attempted",
-          ).length,
-          partial: outcomes.filter((entry) => entry.success && entry.partial)
-            .length,
-        },
-      }),
-    );
-  }
-  const targetOutcomes = results.flatMap(
-    (result) => result.targetResults ?? [],
-  );
-  const unknown = targetOutcomes.filter(
-    (entry) => entry.outcome === "unknown",
-  ).length;
-  const skipped = targetOutcomes.filter(
-    (entry) => entry.outcome === "not-attempted",
-  ).length;
-  const reachable = targetOutcomes.filter(
-    (entry) => entry.outcome === "unknown" && entry.readback === "reachable",
-  ).length;
-  if (reachable)
-    details.push(
-      getString("sync-status-target-reachable", { args: { n: reachable } }),
-    );
-  if (unknown || skipped)
-    details.push(
-      getString("sync-status-unconfirmed", { args: { unknown, skipped } }),
-    );
-  if (
-    results.every(
-      (result) =>
-        result.success &&
-        result.targetResults?.length &&
-        result.targetResults.every((entry) => entry.unchanged),
-    )
-  ) {
-    details.push(getString("sync-status-no-writes"));
-  }
-  const incomplete = results.filter(
-    (r) =>
-      !r.success ||
-      r.partialWarning ||
-      r.targetResults?.some((entry) => !entry.success || entry.partial),
-  );
-  details.unshift(
-    getString("sync-done-partial", {
-      args: { ok: results.length - incomplete.length, fail: incomplete.length },
-    }),
-  );
-  const firstFailure = incomplete.find((r) => !r.success);
-  if (firstFailure && !unknown)
-    details.push(
-      errorActionAdvice(firstFailure.errorType, firstFailure.errorCode),
-    );
-  showOperationStatus(
-    win,
-    incomplete.length || otherFailure ? "failed" : "done",
-    details,
-  );
-}
 export async function confirmDelete(title: string): Promise<boolean> {
   const dialogData: {
     unloadLock?: { promise: Promise<void> };

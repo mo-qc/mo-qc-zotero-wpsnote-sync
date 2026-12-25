@@ -92,7 +92,7 @@ function decodeEntities(text: string): string {
 
 // WPS 支持的标签原样保留（转换幂等，二次处理不丢结构）；开/闭标签都要放行
 const WPS_KEEP =
-  /^<\/?(?:p|h[1-6]|table|tr|td|th|ul|ol|li|blockquote|hr|br|strong|em|code|a|latex|highlightBlock|columns|column|emoji|codeblock|span|sub|sup)\b/i;
+  /^<\/?(?:p|h[1-6]|table|tr|td|th|ul|ol|li|blockquote|hr|br|strong|em|code|a|latex|highlightBlock|columns|column|emoji|codeblock|caption|span|sub|sup)\b/i;
 
 /**
  * 行内转换：文本统一「解码 HTML 实体 → escapeXml」，a 标签成对收集后输出。
@@ -188,7 +188,10 @@ function convertTable(tableHtml: string): string {
   return outRows.length > 0 ? `<table>${outRows.join("")}</table>` : "";
 }
 
-export function htmlToWpsXml(html: string): string {
+export function htmlToWpsXml(
+  html: string,
+  options?: { craftCaptions?: boolean; headingBase?: 3 | 4 },
+): string {
   if (!html) return "";
   let s = String(html);
 
@@ -210,15 +213,31 @@ export function htmlToWpsXml(html: string): string {
     return `\n${codeBlockXml(langMatch ? langMatch[1] : "", code)}\n`;
   });
 
+  s = s.replace(
+    /<(figcaption|caption)\b[^>]*>([\s\S]*?)<\/\1>/gi,
+    (_, _tag, inner) => {
+      const text = convertInline(inner);
+      return options?.craftCaptions
+        ? "\n<caption>" + text + "</caption>\n"
+        : "\n<p><em>" + text + "</em></p>\n";
+    },
+  );
+
   // wrapper 标签就地剥掉（保留内容），让内部块级结构裸露
   s = s.replace(
     /<\/?(?:div|section|article|aside|header|footer|nav|figure|figcaption|main|span|font)\b[^>]*>/gi,
     "",
   );
 
-  // 标题
-  s = s.replace(/<h([1-6])\b[^>]*>([\s\S]*?)<\/h\1>/gi, (_, lv, inner) => {
-    const level = Math.min(Number(lv), 4);
+  const headings = /<h([1-6])\b[^>]*>([\s\S]*?)<\/h\1>/gi;
+  const base = options?.headingBase;
+  const firstLevel = base
+    ? Math.min(...Array.from(s.matchAll(headings), (match) => Number(match[1])))
+    : 0;
+  s = s.replace(headings, (_, lv, inner) => {
+    const level = base
+      ? Math.min(options?.craftCaptions ? 4 : 6, base + Number(lv) - firstLevel)
+      : Math.min(Number(lv), 4);
     return `\n<h${level}>${convertInline(inner)}</h${level}>\n`;
   });
 
@@ -279,7 +298,7 @@ export function htmlToWpsXml(html: string): string {
     const t = seg.trim();
     if (!t) continue;
     if (
-      /^<\/?(?:h[1-6]|table|tr|td|th|ul|ol|li|blockquote|hr|p|latex|highlightBlock|columns|codeblock|emoji)\b/i.test(
+      /^<\/?(?:h[1-6]|table|tr|td|th|ul|ol|li|blockquote|hr|p|latex|highlightBlock|columns|codeblock|caption|emoji)\b/i.test(
         t,
       )
     ) {

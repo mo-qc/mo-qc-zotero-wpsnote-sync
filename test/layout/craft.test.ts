@@ -144,6 +144,117 @@ describe("Craft layout plan", function () {
     assert.ok(captions.at(-1)?.markdown.includes("方法 · 复核"));
   });
 
+  it("prepares complete address targets and does not cut inline formulas", function () {
+    const { pko, tree } = fixture();
+    const prefix = "A. ".repeat(498);
+    pko.blocks.body = {
+      ...pko.blocks.body,
+      kind: "paragraph",
+      text:
+        prefix +
+        "Measured $-0.4 \\mathrm{V}$." +
+        " Contact ada\\_lee@example.org; https: //www.example.org/s1." +
+        " Author\\*",
+    };
+    const paragraphs = buildCraftLayout(tree, pko, defaultPresentationProfile)
+      .blocks.filter((block) => block.role === "paragraph")
+      .map((block) => block.markdown);
+    const joined = paragraphs.join("\n\n");
+    assert.ok(paragraphs.some((part) => part.includes("$-0.4 \\mathrm{V}$")));
+    assert.ok(
+      joined.includes("[ada_lee@example.org](mailto:ada_lee@example.org)"),
+    );
+    assert.ok(
+      joined.includes(
+        "[https://www.example.org/s1](https://www.example.org/s1).",
+      ),
+    );
+    assert.ok(joined.endsWith("Author\\*"));
+  });
+
+  it("renders MinerU HTML tables without shifting columns", function () {
+    const { pko, tree } = fixture();
+    pko.blocks.body = {
+      ...pko.blocks.body,
+      kind: "table",
+      md: '<table><tr><td colspan="2">cm<sup>2</sup></td><td>Value</td></tr><tr><td>A</td><td>B</td><td>9.2</td></tr></table>',
+    };
+    const { blocks } = buildCraftLayout(tree, pko, defaultPresentationProfile);
+    const table = blocks.find((block) => block.role === "table");
+    assert.equal(
+      table?.markdown,
+      "| cm² |  | Value |\n| --- | --- | --- |\n| A | B | 9.2 |",
+    );
+    assert.ok(table?.needsSecondRequest);
+  });
+
+  it("separates the merged EIS column labels without shifting data", function () {
+    const { pko, tree } = fixture();
+    pko.blocks.body = {
+      ...pko.blocks.body,
+      kind: "table",
+      md: String.raw`<table><tr><td>Sample</td><td colspan="2"> $CPE_d/\Omega^{-1}cm^{-2}s^nR_c/\Omega \cdot cm^2$ </td></tr><tr><td>316L SS</td><td>5.427</td><td>9728</td></tr></table>`,
+    };
+    const { blocks } = buildCraftLayout(tree, pko, defaultPresentationProfile);
+    assert.equal(
+      blocks.find((block) => block.role === "table")?.markdown,
+      [
+        String.raw`| Sample | $CPE_d/\Omega^{-1}cm^{-2}s^n$ | $R_c/\Omega \cdot cm^2$ |`,
+        "| --- | --- | --- |",
+        "| 316L SS | 5.427 | 9728 |",
+      ].join("\n"),
+    );
+  });
+
+  it("removes overlapping copies of a source caption", function () {
+    const { pko, tree } = fixture();
+    pko.blocks.body = {
+      ...pko.blocks.body,
+      kind: "caption",
+      text: "Table 2. Results for Ta‐Nb‐N in PEMFCTable 2. Results for Ta-Nb-N in PEMFC cathode environment.cathode environment.",
+    };
+    const { blocks } = buildCraftLayout(tree, pko, defaultPresentationProfile);
+    assert.equal(
+      blocks.find((block) => block.role === "caption")?.markdown,
+      "<caption>Table 2. Results for Ta-Nb-N in PEMFC cathode environment.</caption>",
+    );
+  });
+
+  it("retains an annotation comment table as a separate block", function () {
+    const { pko, tree } = fixture();
+    const md = "| 作者姓 | 研究内容 |\n| --- | --- |\n| 张 | 涂层 |";
+    pko.blocks.body = {
+      ...pko.blocks.body,
+      kind: "annotation",
+      annotationComment: "研究笔记\n\n" + md,
+    };
+    const { blocks } = buildCraftLayout(tree, pko, defaultPresentationProfile);
+    assert.equal(blocks.find((block) => block.role === "table")?.markdown, md);
+    assert.equal(
+      blocks.find((block) => block.role === "annotation_comment")?.markdown,
+      "<caption>💬 研究笔记</caption>",
+    );
+  });
+
+  it("emits separate Craft blocks for annotation paragraphs", function () {
+    const { pko, tree } = fixture();
+    pko.blocks.body = {
+      ...pko.blocks.body,
+      kind: "annotation",
+      text: "Original line.\nContinued.\n\n \n译文。",
+    };
+    const { blocks } = buildCraftLayout(tree, pko, defaultPresentationProfile);
+    const quotes = blocks.filter((block) => block.role === "annotation_text");
+    assert.equal(quotes.length, 2);
+    assert.match(quotes[0].markdown, /Original line\..*\n> .*Continued\./);
+    assert.match(quotes[1].markdown, /^> .*译文。/);
+    assert.equal(
+      quotes[0].idempotencyKey.replace(/:craft$/, ":quote:2:craft"),
+      quotes[1].idempotencyKey,
+    );
+    assert.equal(quotes[0].pkoBlockId, quotes[1].pkoBlockId);
+  });
+
   it("uses Zotero annotation colors and a readable group heading", function () {
     const { pko, tree } = fixture();
     pko.blocks.body = {

@@ -18,6 +18,7 @@ const storage: Record<string, any> = {};
 
 describe("noteProfile", function () {
   let recordSyncResult: typeof import("../src/modules/syncMapping").recordSyncResult;
+  let setCraftLibraryState: typeof import("../src/modules/syncMapping").setCraftLibraryState;
   let removeMappedNote: typeof import("../src/modules/syncMapping").removeMappedNote;
   let getNoteProfile: typeof import("../src/utils/noteProfile").getNoteProfile;
   let listNoteProfiles: typeof import("../src/utils/noteProfile").listNoteProfiles;
@@ -26,6 +27,7 @@ describe("noteProfile", function () {
   before(async function () {
     const mapping = await import("../src/modules/syncMapping");
     recordSyncResult = mapping.recordSyncResult;
+    setCraftLibraryState = mapping.setCraftLibraryState;
     removeMappedNote = mapping.removeMappedNote;
     const profile = await import("../src/utils/noteProfile");
     getNoteProfile = profile.getNoteProfile;
@@ -60,7 +62,7 @@ describe("noteProfile", function () {
     });
     const p = getNoteProfile("ITEM1");
     expect(p).to.not.equal(null);
-    expect(p!.status).to.equal("success");
+    expect(p!.status).to.equal("pending");
     expect(p!.title).to.equal("Paper One");
     expect(p!.wps).to.deep.include({
       id: "NOTE1",
@@ -74,6 +76,28 @@ describe("noteProfile", function () {
     });
     expect(isNoteGenerated(p!)).to.equal(true);
     expect(p!.itemModified).to.equal("2026-01-01T00:00:00.000Z");
+  });
+
+  it("retains the WPS failure after Craft succeeds", function () {
+    recordSyncResult("BOTH", {
+      target: "wps",
+      success: false,
+      outcome: "unknown",
+      error: "WPS readback unavailable",
+    });
+    recordSyncResult("BOTH", {
+      target: "craft",
+      success: true,
+      craftDocId: "CRAFT",
+      craftContentHash: "VERIFIED",
+    });
+
+    const profile = getNoteProfile("BOTH")!;
+    expect(profile.status).to.equal("failed");
+    expect(profile.wps.attempt?.outcome).to.equal("unknown");
+    expect(profile.wps.attempt?.error).to.equal("WPS readback unavailable");
+    expect(profile.craft.attempt?.outcome).to.equal("success");
+    expect(profile.craft.id).to.equal("CRAFT");
   });
 
   it("状态：失败与未生成", function () {
@@ -95,6 +119,62 @@ describe("noteProfile", function () {
       title: "Paper Three",
     });
     expect(getNoteProfile("ITEM3")!.status).to.equal("success");
+  });
+
+  async function setLibraryAt(
+    ...args: Parameters<typeof setCraftLibraryState>
+  ) {
+    const now = Date.now;
+    Date.now = () => args[3].lastIndexSync!;
+    try {
+      await setCraftLibraryState(...args);
+    } finally {
+      Date.now = now;
+    }
+  }
+
+  it("投影最近失败或未知的 Collection 索引，不掩盖正文成功", async function () {
+    recordSyncResult("LIBRARY", {
+      success: true,
+      title: "Indexed paper",
+      craftDocId: "DETAIL",
+      craftNoteUrl: "https://craft/DETAIL",
+    });
+    await setLibraryAt("LIBRARY", "older", "OLD", {
+      collectionItemId: "OLD-ROW",
+      lastIndexSync: 100,
+      outcome: "success",
+    });
+    await setLibraryAt("LIBRARY", "latest", "LATEST", {
+      collectionItemId: "ROW",
+      lastIndexSync: 200,
+      lastIndexError: "index failed",
+      outcome: "failed",
+    });
+    const profile = getNoteProfile("LIBRARY")!;
+    expect(profile.status).to.equal("success");
+    expect(profile.craft.id).to.equal("DETAIL");
+    expect(profile.craftLibrary?.collectionItemId).to.equal("ROW");
+    expect(profile.craftLibrary?.lastIndexError).to.equal("index failed");
+    await setLibraryAt("LIBRARY", "older", "UNKNOWN", {
+      lastIndexSync: 300,
+      outcome: "unknown",
+      lastIndexError: "read back first",
+    });
+    expect(listNoteProfiles()[0].craftLibrary?.outcome).to.equal("unknown");
+    expect(listNoteProfiles()[0].craftLibrary?.collectionId).to.equal(
+      "UNKNOWN",
+    );
+  });
+
+  it("只有 Collection 行时不视作已生成正文", async function () {
+    recordSyncResult("ROWONLY", { success: false, title: "No detail" });
+    await setLibraryAt("ROWONLY", "library", "COLLECTION", {
+      collectionItemId: "ROW",
+      lastIndexSync: 100,
+      outcome: "unknown",
+    });
+    expect(isNoteGenerated(getNoteProfile("ROWONLY")!)).to.equal(false);
   });
 
   it("listNoteProfiles 按最近同步倒序", function () {

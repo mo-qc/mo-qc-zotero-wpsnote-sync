@@ -1,4 +1,5 @@
 import { expect } from "chai";
+import { normalizeCraftMarkdownForWrite } from "../src/utils/craftMarkdown";
 import {
   renderCraftBody,
   renderCraftLayout,
@@ -22,6 +23,24 @@ const item: ZoteroItemData = {
 };
 
 describe("Craft layout and templates", function () {
+  it("converts rich-text scripts while preserving literal code and formulas", function () {
+    const source = [
+      "H<sub>2</sub>O, 10<sup>−2</sup>, reference<sup>13</sup>, x<sup>n</sup>.",
+      "Formula $E=mc^2$.",
+      "Inline `<sup>3</sup>`.",
+      "```html",
+      "H<sub>2</sub>O",
+      "```",
+    ].join("\n");
+    expect(normalizeCraftMarkdownForWrite(source)).to.equal(
+      source
+        .replace("H<sub>2</sub>O,", "H₂O,")
+        .replace("10<sup>−2</sup>", "10⁻²")
+        .replace("reference<sup>13</sup>", "reference¹³")
+        .replace("x<sup>n</sup>", "xⁿ"),
+    );
+  });
+
   describe("custom templates", function () {
     it("preserves legacy rendering until explicitly enabled", function () {
       const config = parseCraftTemplates("");
@@ -125,6 +144,19 @@ describe("Craft layout and templates", function () {
       }),
     ).not.to.include("zotero://open-pdf");
   });
+  it("renders a valid Zotero URI as a link in Craft document details", function () {
+    const md = renderCraftLayout({
+      ...item,
+      zoteroLink: "zotero://select/groups/23/items/QATEST01",
+    });
+    expect(md).to.include(
+      "| **Zotero** | [QATEST01](zotero://select/groups/23/items/QATEST01) |",
+    );
+    expect(
+      renderCraftLayout({ ...item, zoteroLink: "javascript:alert(1)" }),
+    ).not.to.include("javascript:");
+  });
+
   it("keeps one title and emits normalized tags and ordered sections", function () {
     const md = renderCraftLayout(item);
     expect(md.match(/^# /gm)).to.have.length(1);

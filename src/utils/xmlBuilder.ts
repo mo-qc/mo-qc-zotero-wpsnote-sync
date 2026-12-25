@@ -62,6 +62,8 @@ export interface ZoteroItemData {
   groupID?: number;
   title: string;
   itemType: string;
+  itemTypeLabel?: string;
+  addedDate?: string;
   creators: string[];
   date?: string;
   year?: string;

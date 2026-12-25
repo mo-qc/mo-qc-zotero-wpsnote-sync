@@ -3,14 +3,9 @@ import { createAbortController } from "./modules/ui/shared";
 import { refreshCraftCapability } from "./modules/pko/craftProbe";
 import { getString, initLocale } from "./utils/locale";
 import { createZToolkit } from "./utils/ztoolkit";
-import {
-  preparePaperKnowledge,
-  prepareReadOnlyPaperKnowledge,
-} from "./modules/pko";
+import { prepareReadOnlyPaperKnowledge } from "./modules/pko";
 import { pkoStore } from "./modules/pko/store";
-import { analyzeItemsQuick } from "./modules/analysis/workbench";
 import { exportMarkdown } from "./modules/exportSuite";
-import { loadAnalysisPrompts } from "./modules/analysis/prompts";
 import {
   registerMenus,
   unregisterMenus,
@@ -32,26 +27,23 @@ import {
   type ConflictResolution,
 } from "./modules/syncEngine";
 import { consumeSelfSaveEvent } from "./utils/selfSave";
-import {
-  closeReadingPreview,
-  openReadingPreview,
-} from "./modules/ui/previewWindow";
+import { closeReadingPreview } from "./modules/ui/previewWindow";
 import {
   startChangePoller,
   stopChangePoller,
   pollOnce,
 } from "./modules/changePoller";
 import { registerAgentTools, unregisterAgentTools } from "./modules/agentTools";
-import { registerBnEntry, unregisterBnEntry } from "./modules/betterNotesEntry";
 import { registerMcpServer, unregisterMcpServer } from "./modules/mcpServer";
-import {
-  closeOnboarding,
-  PREFERENCES_PANE_ID,
-  showOnboarding,
-} from "./modules/ui/onboarding";
+import { PREFERENCES_PANE_ID } from "./modules/ui/onboarding";
 import { registerPrefsScripts } from "./modules/preferenceScript";
 import { htmlToWpsXml } from "./utils/htmlToWps";
-import { getPref, isAutoSyncLibrary } from "./utils/prefs";
+import {
+  getPref,
+  isAutoSyncLibrary,
+  startCraftConfigurationTracking,
+  stopCraftConfigurationTracking,
+} from "./utils/prefs";
 import { operationLock } from "./utils/operationLock";
 import { createAutoSyncQueue } from "./utils/autoSyncQueue";
 import {
@@ -93,6 +85,7 @@ async function onStartup() {
   initLocale();
 
   registerPrefs();
+  startCraftConfigurationTracking();
   craftStartupProbe = createAbortController();
   void refreshCraftCapability(craftStartupProbe.signal).catch(() => undefined);
 
@@ -126,9 +119,11 @@ async function onStartup() {
   (addon.api as any).readNote = (noteId: string) =>
     getClient().readNote(noteId);
   (addon.api as any).syncItem = syncItemWithLock;
-  (addon.api as any).analyzeItems = (items?: Zotero.Item[]) =>
-    analyzeItemsQuick(items || []);
-  (addon.api as any).preparePaperKnowledge = preparePaperKnowledge;
+  const retiredAnalysis = async () => {
+    throw new Error("请使用 LLM for Zotero 生成并保存笔记，再使用本插件同步。");
+  };
+  (addon.api as any).analyzeItems = retiredAnalysis;
+  (addon.api as any).preparePaperKnowledge = retiredAnalysis;
   (addon.api as any).inspectPaperAnalysis = async (item: Zotero.Item) => {
     const { pko, preview } = await prepareReadOnlyPaperKnowledge(item);
     return {
@@ -146,7 +141,7 @@ async function onStartup() {
       })),
     };
   };
-  (addon.api as any).createPaperKnowledgeNote = openReadingPreview;
+  (addon.api as any).createPaperKnowledgeNote = retiredAnalysis;
   (addon.api as any).exportMarkdown = exportMarkdown;
   (addon.api as any).searchNotes = (query: string, limit?: number) =>
     getClient().searchNotes(query, limit);
@@ -173,11 +168,7 @@ async function onStartup() {
 
   // llm-for-zotero Agent 工具注册（对话式同步）+ 本插件 MCP Server（/wpsnote/mcp）
   registerAgentTools();
-  registerBnEntry();
   registerMcpServer();
-
-  // 预置分析指令：首次启动落库，之后完全以用户保存的为准
-  loadAnalysisPrompts();
 
   addon.data.initialized = true;
 }
@@ -194,8 +185,6 @@ async function onMainWindowLoad(win: _ZoteroTypes.MainWindow): Promise<void> {
 
   registerStyleSheet(win);
   registerMenus(win);
-  registerBnEntry();
-  showOnboarding(win);
 
   // 启动 WPS 改动轮询提醒（内部防多窗口重复启动）
   startChangePoller();
@@ -214,6 +203,7 @@ async function onMainWindowUnload(win: Window): Promise<void> {
 }
 
 async function onShutdown(): Promise<void> {
+  stopCraftConfigurationTracking();
   craftStartupProbe?.abort();
   craftStartupProbe = undefined;
   // 关闭前把尚未落盘的映射写入文件，并真正等待串行写链结束。
@@ -255,13 +245,11 @@ async function onShutdown(): Promise<void> {
   stopChangePoller();
 
   // 注销 llm-for-zotero 工具与本插件 MCP Server
-  unregisterBnEntry();
   unregisterAgentTools();
   unregisterMcpServer();
 
   // 终止活动操作并关闭窗口，避免插件更新/禁用后残留孤儿窗口
   addon.data.ui.operations.close();
-  closeOnboarding();
   closeReadingPreview();
   closeSyncHistoryWindow();
   const { closeCandidateWindows } =

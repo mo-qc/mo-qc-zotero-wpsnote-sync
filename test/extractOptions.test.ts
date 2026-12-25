@@ -66,6 +66,77 @@ describe("sync 共享工具", function () {
       });
     });
 
+    it("uses only the saved visual template for extraction and can fall back to legacy preferences", function () {
+      setMockPref("syncIncludeNotes", false);
+      const include = {
+        ...getDefaultExtractOptions(null),
+        includeNotes: true,
+        includeTags: false,
+      };
+      try {
+        setMockPref(
+          "readingTemplate",
+          JSON.stringify({
+            order: ["abstract", "annotations", "notes"],
+            include,
+          }),
+        );
+        expect(getDefaultExtractOptions()).to.deep.equal(include);
+        expect(getDefaultExtractOptions(null).includeNotes).to.equal(false);
+        setMockPref(
+          "readingTemplate",
+          JSON.stringify({
+            order: ["abstract", "notes", "notes"],
+            include,
+          }),
+        );
+        expect(getDefaultExtractOptions().includeNotes).to.equal(false);
+      } finally {
+        setMockPref("readingTemplate", undefined);
+      }
+    });
+
+    it("keeps the inherited layout and the other destination when saving or resetting one destination", async function () {
+      const {
+        readReadingTemplate,
+        hasDestinationReadingTemplate,
+        saveDestinationReadingTemplate,
+        destinationReadingStyles,
+      } = await import("../src/utils/readingTemplate");
+      const include = getDefaultExtractOptions(null);
+      const shared = {
+        order: ["notes", "abstract", "annotations"] as const,
+        include,
+      };
+      try {
+        setMockPref("readingTemplate", JSON.stringify(shared));
+        const inherited = readReadingTemplate("wps")!;
+        saveDestinationReadingTemplate("craft", {
+          ...inherited,
+          order: ["abstract", "notes", "annotations"],
+          include: { ...include, includeAnnotations: false },
+          styles: destinationReadingStyles("craft"),
+        });
+        expect(hasDestinationReadingTemplate("craft")).to.equal(true);
+        expect(readReadingTemplate("wps")).to.deep.equal(inherited);
+        saveDestinationReadingTemplate("wps", {
+          ...inherited,
+          styles: destinationReadingStyles("wps"),
+        });
+        expect(
+          getDefaultExtractOptions(readReadingTemplate("craft"))
+            .includeAnnotations,
+        ).to.equal(false);
+        saveDestinationReadingTemplate("craft");
+        expect(readReadingTemplate("craft")).to.deep.equal(inherited);
+        expect(readReadingTemplate("wps")?.styles?.annotations).to.equal(
+          "color",
+        );
+      } finally {
+        setMockPref("readingTemplate", undefined);
+      }
+    });
+
     it("非布尔值强制转布尔", function () {
       setMockPref("syncIncludeAttachments", 0);
       setMockPref("syncIncludeAnnotations", 1);

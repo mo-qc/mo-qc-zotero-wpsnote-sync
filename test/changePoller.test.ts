@@ -138,6 +138,8 @@ describe("changePoller read-only detection", function () {
   });
 
   it("keeps orphan mappings untouched in both external and scheduled polls", async function () {
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = async () => new Response(null, { status: 403 });
     globals = installTestGlobals({
       prefs: {
         mcpInterfaceType: "cloud",
@@ -168,6 +170,7 @@ describe("changePoller read-only detection", function () {
       await pollOnce();
       expect(Object.keys(getAllMappings())).to.include("1:GONEKEY1");
     } finally {
+      globalThis.fetch = originalFetch;
       removeMappedNote("1:GONEKEY1");
     }
   });

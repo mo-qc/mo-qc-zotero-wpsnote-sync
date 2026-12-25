@@ -1,20 +1,10 @@
 import { expect } from "chai";
-import {
-  bindCraftTemplateEditor,
-  getCraftTemplateDraft,
-  refreshCraftTemplatePreview,
-  renderCraftTemplateMarkdown,
-} from "../../src/modules/ui/craftTemplateEditor";
-import { parseCraftTemplates } from "../../src/utils/craftLayout";
+import { renderCraftTemplateMarkdown } from "../../src/modules/ui/craftTemplatePreview";
 
 class PreviewNode {
   readonly children: PreviewNode[] = [];
   readonly attributes = new Map<string, string>();
-  readonly commands = new Map<string, () => void>();
-  readonly classList = { add() {} };
   textContent = "";
-  id = "";
-  checked = false;
 
   constructor(readonly localName: string) {}
 
@@ -28,20 +18,6 @@ class PreviewNode {
 
   append(...nodes: PreviewNode[]) {
     this.children.push(...nodes);
-  }
-
-  replaceChildren(...nodes: PreviewNode[]) {
-    this.children.splice(0, this.children.length, ...nodes);
-  }
-
-  addEventListener(event: string, callback: () => void) {
-    this.commands.set(event, callback);
-  }
-
-  byId(id: string): PreviewNode | undefined {
-    return this.id === id
-      ? this
-      : this.children.map((child) => child.byId(id)).find(Boolean);
   }
 
   setAttribute(name: string, value: string) {
@@ -69,7 +45,7 @@ const documentStub = {
 };
 
 function render(markdown: string) {
-  const root = new PreviewNode("div", documentStub);
+  const root = new PreviewNode("div");
   renderCraftTemplateMarkdown(
     documentStub as unknown as Document,
     root as unknown as HTMLElement,
@@ -79,79 +55,6 @@ function render(markdown: string) {
 }
 
 describe("Craft template card preview", function () {
-  it("uses the existing JSON opt-in for the hint and preserves its save behavior", function () {
-    const mount = new PreviewNode("div");
-    mount.id = "zws-craft-template-editor";
-    const document = {
-      ...documentStub,
-      createXULElement: (tag: string) => new PreviewNode(tag),
-      getElementById: (id: string) => mount.byId(id),
-    } as unknown as Document;
-    const prefs = new Map<string, unknown>([
-      ["craftTemplatesJson", JSON.stringify(parseCraftTemplates(""))],
-    ]);
-    const writes: string[] = [];
-    const prefName = (key: string) => key.split(".").pop()!;
-    const global = globalThis as unknown as { Zotero?: unknown };
-    const original = global.Zotero;
-    global.Zotero = {
-      Prefs: {
-        get: (key: string) => prefs.get(prefName(key)),
-        set: (key: string, value: string) => {
-          writes.push(prefName(key));
-          prefs.set(prefName(key), value);
-        },
-      },
-    };
-    try {
-      const markdown = "# 文献标题\n\n<callout>摘要</callout>";
-      bindCraftTemplateEditor(document, () =>
-        refreshCraftTemplatePreview(document, markdown, "示例文献"),
-      );
-      const checkbox = mount.byId("zws-craft-template-enabled")!;
-      expect(checkbox.checked).to.be.false;
-      expect(mount.text).to.include("示例文献 · 模板草稿");
-      expect(mount.nodes("aside")).to.have.length(1);
-      expect(mount.nodes("details")).to.be.empty;
-      const sourceToggle = mount
-        .nodes("button")
-        .find((node) => node.attributes.has("aria-controls"))!;
-      const sourceRegion = mount.byId(
-        sourceToggle.attributes.get("aria-controls")!,
-      )!;
-      const source = mount.byId("zws-craft-template-markdown")!;
-      expect(sourceToggle.type).to.equal("button");
-      expect(sourceToggle.attributes.get("aria-expanded")).to.equal("false");
-      expect(sourceRegion.hidden).to.be.true;
-      expect(sourceRegion.children).to.include(source);
-      expect(source.value).to.equal(markdown);
-      sourceToggle.commands.get("click")!();
-      expect(sourceToggle.attributes.get("aria-expanded")).to.equal("true");
-      expect(sourceRegion.hidden).to.be.false;
-      expect(source.value).to.equal(markdown);
-      sourceToggle.commands.get("click")!();
-      expect(sourceToggle.attributes.get("aria-expanded")).to.equal("false");
-      expect(sourceRegion.hidden).to.be.true;
-      expect(source.value).to.equal(markdown);
-      expect(writes).to.be.empty;
-      checkbox.checked = true;
-      checkbox.commands.get("command")!();
-      expect(writes).to.be.empty;
-      expect(mount.text).to.include("实际显示以 Craft 为准");
-      expect(mount.nodes("aside")).to.have.length(1);
-      const draft = getCraftTemplateDraft(document)!;
-      expect(draft.enabled).to.be.true;
-      mount.byId("zws-craft-template-save")!.commands.get("command")!();
-      expect(writes).to.deep.equal(["craftTemplatesJson"]);
-      expect(JSON.parse(String(prefs.get("craftTemplatesJson")))).to.deep.equal(
-        draft,
-      );
-    } finally {
-      if (original === undefined) delete global.Zotero;
-      else global.Zotero = original;
-    }
-  });
-
   it("renders the document's sections and native Markdown blocks in order", function () {
     const root = render(
       [

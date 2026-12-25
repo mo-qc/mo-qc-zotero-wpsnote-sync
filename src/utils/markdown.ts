@@ -318,7 +318,7 @@ export function splitMarkdownByTable(md: string): {
  * 将 Markdown 文本转换为 WPS 笔记可识别的 XML block 序列。
  * 表格会被转换为 <table>，普通行会转为 <p>。
  */
-export function markdownToWpsXml(md: string): string {
+export function markdownToWpsXml(md: string, preserveHeadings = false): string {
   if (!md) return "";
   const blocks: string[] = [];
   const lines = normalizeForXml(md).split("\n");
@@ -348,6 +348,18 @@ export function markdownToWpsXml(md: string): string {
         i++;
       }
       blocks.push(codeBlockXml(fence.lang, codeLines.join("\n")));
+      continue;
+    }
+
+    const heading =
+      preserveHeadings &&
+      /^ {0,3}(#{1,6})[ \t]+(.+?)[ \t]*#*[ \t]*$/.exec(line);
+    if (heading) {
+      const tag = "h" + heading[1].length;
+      blocks.push(
+        "<" + tag + ">" + inlineMarkdownToXml(heading[2]) + "</" + tag + ">",
+      );
+      i++;
       continue;
     }
 

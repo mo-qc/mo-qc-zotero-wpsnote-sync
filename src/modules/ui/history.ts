@@ -1,25 +1,30 @@
 import { showOperationStatus } from "./operationNotice";
 import { dispatchUiAction } from "./dispatcher";
 /** 文献笔记档案窗口（列表 / 筛选 / 行内操作 / 重试） */
-import { exportItems } from "./markdownExport";
-import { hostExportFormats, supportsHostExport } from "../exportSuite";
+import { pullFromCraft, pullFromWps } from "./pull";
 import { getString } from "../../utils/locale";
 import { ZOTERO_NATIVE_CSS } from "../../utils/nativeStyles";
-import { getPref, getCraftConfig } from "../../utils/prefs";
+import {
+  getPref,
+  getCraftConfig,
+  getSyncTargets,
+  hasSyncConnection,
+  type SyncTarget,
+  getCraftConfigurationRevision,
+} from "../../utils/prefs";
 import {
   getAllMappings,
   getMappedEntry,
   getCraftMappedEntry,
   getCraftNoteUrl,
-  removeMappedNote,
+  clearTargetMapping,
+  setCraftTarget,
+  recordSyncResult,
+  checkpointMapping,
   updateNoteModified,
 } from "../syncMapping";
-import {
-  syncItem,
-  beginOperation,
-  endOperation,
-  getClient,
-} from "../syncEngine";
+import { syncItem, beginOperation, endOperation } from "../syncEngine";
+import { getClient } from "../sync/wpsDestination";
 import { runWithConcurrency } from "../../utils/concurrencyHelper";
 import { semanticXmlToZoteroHtml } from "../../utils/semanticRender";
 import { craftMarkdownToZoteroHtml } from "../../utils/craftMarkdown";
@@ -28,6 +33,9 @@ import {
   extractLastModified,
   type CraftBlock,
 } from "../craftClient";
+import { discardPendingCraftWrite } from "../sync/craftJournal";
+import { partitionFingerprint } from "../sync/craftPartition";
+import { PARTITION_PHRASE } from "../../utils/partition";
 import type { SyncResult } from "../syncTypes";
 import {
   escapeHtml,
@@ -37,7 +45,8 @@ import {
   parseDefaultTags,
 } from "./shared";
 import { listNoteProfiles } from "../../utils/noteProfile";
-import { showResults, confirmDelete, errorTypeLabel } from "./dialogs";
+import { showResults } from "./syncResults";
+import { openSyncSettings } from "./onboarding";
 // 缓存同步历史窗口，防止重复打开
 
 export function isWindowClosed(win: Window | null): boolean {
@@ -56,9 +65,14 @@ export function refreshSyncHistory() {
   );
   if (iframe) loadHistoryFrame(iframe);
 }
+import { getNoteProfile } from "../../utils/noteProfile";
+
 export const DEFAULT_RETRY_CONCURRENCY = 2;
 
-export async function retryFailedItems(itemKeys: string[]) {
+export async function retryFailedItems(
+  itemKeys: string[],
+  only?: SyncTarget | "index",
+) {
   const win = addon.data.ui.syncHistory ?? Zotero.getMainWindow();
   const popup = new ztoolkit.ProgressWindow(addon.data.config.addonName, {
     closeTime: -1,
@@ -99,7 +113,28 @@ export async function retryFailedItems(itemKeys: string[]) {
           };
         }
         try {
+          const profile = getNoteProfile(key);
+          const targets = getSyncTargets().filter((target) => {
+            if (!hasSyncConnection(target)) return false;
+            if (only) return target === (only === "index" ? "craft" : only);
+            const attempt = profile?.[target].attempt;
+            return (
+              attempt &&
+              !attempt.success &&
+              attempt.outcome !== "unknown" &&
+              attempt.outcome !== "not-attempted"
+            );
+          });
+          if (!targets.length)
+            return {
+              success: false,
+              itemKey: key,
+              title: profile?.title || item.key,
+              error: getString("history-sync-unavailable"),
+            };
           return await syncItem(item, {
+            targets,
+            indexCraft: targets.includes("craft"),
             addTags: parseDefaultTags(),
             updateExisting: true,
           });
@@ -142,6 +177,104 @@ export async function retryFailedItems(itemKeys: string[]) {
   }
 }
 
+async function rebindCraftFromHistory(itemKey: string) {
+  const win = Zotero.getMainWindow();
+  const label = getString("history-btn-rebind-craft");
+  if (!beginOperation("rebind-craft")) {
+    if (win) showOperationStatus(win, "failed", [getString("busy-another-op")]);
+    return;
+  }
+  try {
+    const input = { value: getCraftMappedEntry(itemKey)?.craftDocId || "" };
+    if (
+      !Services.prompt.prompt(
+        win,
+        label,
+        getString("history-rebind-craft-id"),
+        input,
+        null,
+        {},
+      )
+    )
+      return;
+    const docId = input.value.trim();
+    if (!/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(docId))
+      throw new Error(getString("history-rebind-craft-invalid"));
+    if (
+      Object.entries(getAllMappings()).some(
+        ([key, value]) =>
+          key !== itemKey &&
+          value.craftDocId?.toLowerCase() === docId.toLowerCase(),
+      )
+    )
+      throw new Error(getString("history-rebind-craft-owned"));
+
+    const revision = getCraftConfigurationRevision();
+    const cfg = getCraftConfig();
+    const client = getCraftClient(cfg.link, cfg.token);
+    const trash = await client.listDocuments({ location: "trash" });
+    if (trash.items.some((doc) => doc.id.toLowerCase() === docId.toLowerCase()))
+      throw new Error(getString("history-rebind-craft-invalid"));
+    const root = await client.fetchCompleteBlocks(docId, true);
+    const blocks = root.content || [];
+    const markers = blocks.filter((block) =>
+      (block.markdown || "").includes(PARTITION_PHRASE),
+    );
+    if (
+      root.type !== "page" ||
+      markers.length !== 1 ||
+      !root.metadata?.clickableLink
+    )
+      throw new Error(getString("history-rebind-craft-invalid"));
+    if (
+      !Services.prompt.confirm(
+        win,
+        label,
+        getString("history-rebind-craft-confirm", {
+          args: {
+            id: root.id,
+            title: (root.markdown || blocks[0]?.markdown || root.id).slice(
+              0,
+              80,
+            ),
+          },
+        }),
+      )
+    )
+      return;
+
+    if (revision !== getCraftConfigurationRevision())
+      throw new Error(getString("history-rebind-craft-invalid"));
+
+    const marker = markers[0];
+    clearTargetMapping(itemKey, "craft");
+    setCraftTarget(itemKey, root.id);
+    recordSyncResult(itemKey, {
+      target: "craft",
+      success: false,
+      outcome: "not-attempted",
+      craftDocId: root.id,
+      craftNoteUrl: root.metadata.clickableLink,
+      craftNoteModified: extractLastModified(root),
+      markerBlockId: marker.id,
+      craftOwnership: partitionFingerprint(
+        blocks.slice(0, blocks.indexOf(marker)),
+      ),
+    });
+    checkpointMapping();
+    discardPendingCraftWrite(itemKey);
+    refreshSyncHistory();
+    if (win) showOperationStatus(win, "done");
+  } catch (error) {
+    if (win)
+      showOperationStatus(win, "failed", [
+        error instanceof Error ? error.message : String(error),
+      ]);
+  } finally {
+    endOperation();
+  }
+}
+
 export function bindHistoryActions(iframe: HTMLIFrameElement): () => void {
   // Zotero 10 的 XUL 文档用 innerHTML 解析时会丢弃 input/button 等表单控件，
   // 因此历史窗口内容写在 HTML iframe 文档里，事件也绑定在 iframe 上
@@ -176,42 +309,36 @@ export function bindHistoryActions(iframe: HTMLIFrameElement): () => void {
         if (noteUrl) {
           openUrlSafely(noteUrl);
         }
-      } else if (action === "export-copy") {
-        const format = target.dataset.exportFormat;
-        if (
-          format !== "md" &&
-          format !== "docx" &&
-          format !== "mm" &&
-          format !== "tex"
-        )
-          return;
-        target.closest("details")?.removeAttribute("open");
+      } else if (action === "rebind-craft") {
+        void dispatchUiAction("sync", () => rebindCraftFromHistory(itemKey));
+      } else if (action === "pull-craft" || action === "pull-wps") {
         const item = findItemByKey(itemKey);
-        void exportItems(item ? [item] : [], format);
-      } else if (action === "retry") {
-        void dispatchUiAction("sync", async () => {
-          await retryFailedItems([itemKey]);
-        });
-      } else if (action === "clear-mapping") {
-        (async () => {
-          try {
-            const entry = getAllMappings()[itemKey];
-            const confirmed = await confirmDelete(entry?.title || itemKey);
-            if (!confirmed) return;
-            removeMappedNote(itemKey);
-            refreshSyncHistory();
-          } catch (e: any) {
-            ztoolkit.log(
-              "Clear mapping failed",
-              itemKey,
-              e?.message || String(e),
-            );
-          }
-        })();
+        if (!item) return;
+        const pull = action === "pull-craft" ? pullFromCraft : pullFromWps;
+        void dispatchUiAction("pull", () => pull([item]));
+      } else if (
+        action === "retry-craft" ||
+        action === "retry-wps" ||
+        action === "retry-index"
+      ) {
+        const target =
+          action === "retry-craft"
+            ? "craft"
+            : action === "retry-wps"
+              ? "wps"
+              : "index";
+        void dispatchUiAction("sync", () =>
+          retryFailedItems([itemKey], target),
+        );
       }
     });
   });
 
+  const settings = doc.getElementById("zws-history-settings");
+  if (settings)
+    addListener(settings, "click", () => {
+      void openSyncSettings();
+    });
   // 刷新按钮
   const refreshBtn = doc.getElementById("zws-history-refresh");
   if (refreshBtn) {
@@ -228,7 +355,7 @@ export function bindHistoryActions(iframe: HTMLIFrameElement): () => void {
       doc
         .querySelectorAll<HTMLElement>("[data-history-row]")
         .forEach((row: HTMLElement) => {
-          if (row.dataset.status === "failed") {
+          if (row.dataset.retryable === "true") {
             const key = row.dataset.itemKey;
             if (key) failedKeys.push(key);
           }
@@ -265,6 +392,7 @@ export function bindHistoryActions(iframe: HTMLIFrameElement): () => void {
       const filter = target.dataset.historyFilter || "all";
       doc.querySelectorAll("[data-history-filter]").forEach((btn: Element) => {
         btn.classList.toggle("active", btn === target);
+        btn.setAttribute("aria-pressed", String(btn === target));
       });
       (win as any).__zwsHistoryFilter = filter;
       applyHistoryFilter(
@@ -291,19 +419,18 @@ export function bindHistoryActions(iframe: HTMLIFrameElement): () => void {
 export function applyHistoryFilter(win: Window, keyword: string) {
   const filter = (win as any).__zwsHistoryFilter || "all";
   const lower = keyword.toLowerCase();
+  let visible = 0;
   win.document
     .querySelectorAll<HTMLElement>("[data-history-row]")
     .forEach((row: HTMLElement) => {
-      const status = row.dataset.status || "";
-      const text = (row.dataset.searchText || "").toLowerCase();
-      const statusMatch =
-        filter === "all" ||
-        (filter === "success" && status === "success") ||
-        (filter === "failed" && status === "failed") ||
-        (filter === "pending" && status === "pending");
-      const keywordMatch = !lower || text.includes(lower);
-      row.style.display = statusMatch && keywordMatch ? "" : "none";
+      const show =
+        (filter === "all" || filter === row.dataset.status) &&
+        (row.dataset.searchText || "").toLowerCase().includes(lower);
+      row.hidden = !show;
+      if (show) visible++;
     });
+  const empty = win.document.getElementById("zws-history-no-matches");
+  empty?.toggleAttribute("hidden", Boolean(visible));
 }
 
 export function closeSyncHistoryWindow() {
@@ -319,132 +446,152 @@ export function closeSyncHistoryWindow() {
 }
 
 function renderHistoryDocument() {
-  // 状态读取统一走 note profile（itemKey 为主键的聚合视图，见 utils/noteProfile）
   const profiles = listNoteProfiles();
-  // 双目标条目的 ID 列要放下 WPS + Craft 两个 id；显示时截断、完整值放
-  // title 与搜索文本，避免长 UUID 撑破表格造成横向滚动 / 操作列被裁切。
-  const shortId = (value: string) =>
-    value.length > 16 ? `${value.slice(0, 14)}…` : value;
-
-  const exportLabel = escapeHtml(getString("menu-export-copy"));
-  const formats = [
-    "md" as const,
-    ...hostExportFormats.filter(supportsHostExport),
-  ];
-  const formatLabels = {
-    md: "Markdown",
-    docx: "DOCX",
-    mm: "FreeMind",
-    tex: "LaTeX",
-  };
-
+  const enabled = getSyncTargets().filter(hasSyncConnection);
+  let retryCount = 0;
   const rows = profiles
     .map((profile) => {
-      const { itemKey, wps, craft } = profile;
-      const isSuccess = profile.status === "success";
-      const isFailed = profile.status === "failed";
-      const status = profile.status;
-      const statusClass =
-        status === "success"
-          ? "zws-status-success"
-          : status === "failed"
-            ? "zws-status-error"
-            : "zws-status-pending";
-      const statusText = isSuccess
-        ? getString("history-status-synced")
-        : isFailed
-          ? getString("history-status-failed")
-          : getString("history-status-none");
-      const title = profile.title;
-      const noteId = wps.id || "-";
-      const error = profile.lastError || "";
-      const errorType = profile.lastErrorType || "";
-      const errorCode = profile.lastErrorCode;
-      const noteUrl = wps.url || "";
-      const craftDocId = craft.id || "";
-      const craftUrl = craft.url || "";
-      // 双目标条目在同一列分列展示 WPS / Craft：Craft 链接可点击直达，
-      // 不再因为两边共用 noteUrl 字段而丢失其中一个。
-      const craftLine = craftDocId
-        ? craftUrl
-          ? `<button type="button" class="zws-history-link" data-history-action="open-note" data-item-key="${escapeHtml(itemKey)}" data-note-url="${escapeHtml(craftUrl)}" title="${escapeHtml(craftDocId)}">Craft: ${escapeHtml(shortId(craftDocId))} ↗</button>`
-          : `<span class="zws-history-secondary" title="${escapeHtml(craftDocId)}">Craft: ${escapeHtml(shortId(craftDocId))}</span>`
-        : "";
-      const noteIdTitle = craftDocId
-        ? `WPS: ${wps.id || "-"} / Craft: ${craftDocId}`
-        : noteId;
-      const noteIdCell = craftLine
-        ? `${wps.id ? `WPS: ${escapeHtml(shortId(noteId))}` : "-"}<br>${craftLine}`
-        : escapeHtml(shortId(noteId));
-      const searchText = `${title} ${itemKey} ${noteId} ${craftDocId} ${statusText} ${error}`;
-      const openBtn = noteUrl
-        ? `<button data-history-action="open-note" data-item-key="${escapeHtml(itemKey)}" data-note-url="${escapeHtml(noteUrl)}" class="zws-history-btn">${getString("history-open-note")}</button>`
-        : `<button class="zws-history-btn" disabled>${getString("history-open-note")}</button>`;
-      return `<tr data-history-row data-status="${status}" data-item-key="${escapeHtml(itemKey)}" data-search-text="${escapeHtml(searchText)}">
-<td class="zws-history-cell zws-history-title">${escapeHtml(title)}</td>
-<td class="zws-history-cell zws-history-mono">${escapeHtml(itemKey)}</td>
-<td class="zws-history-cell zws-history-mono">${formatSyncTime(profile.lastSync)}</td>
-<td class="zws-history-cell"><span class="zws-history-status ${statusClass}"><span aria-hidden="true">●</span> ${statusText}</span></td>
-<td class="zws-history-cell zws-history-mono zws-history-ids" title="${escapeHtml(noteIdTitle)}">${noteIdCell}</td>
-<td class="zws-history-cell zws-history-error" title="${escapeHtml(error)}">${errorTypeLabel(errorType, errorCode)}${escapeHtml(error.slice(0, 80))}</td>
-<td class="zws-history-cell zws-history-actions">
-${openBtn}<details><summary class="zws-history-btn">${exportLabel}</summary><div class="zws-history-export-options">${formats.map((format) => `<button type="button" data-history-action="export-copy" data-export-format="${format}" data-item-key="${escapeHtml(itemKey)}" class="zws-history-btn">${formatLabels[format]}</button>`).join("")}</div></details><button data-history-action="retry" data-item-key="${escapeHtml(itemKey)}" class="zws-history-btn zws-history-btn-primary">${getString("history-btn-retry")}</button><button data-history-action="clear-mapping" data-item-key="${escapeHtml(itemKey)}" class="zws-history-btn zws-history-btn-danger">${getString("history-btn-clear-mapping")}</button>
-</td>
-</tr>`;
+      const key = escapeHtml(profile.itemKey);
+      const action = (name: string, label: string, extra = "") =>
+        `<button type="button" class="zws-history-btn" data-history-action="${name}" data-item-key="${key}" ${extra}>${escapeHtml(label)}</button>`;
+      const status = (outcome: string | undefined) => {
+        const code =
+          outcome === "success"
+            ? "history-status-synced"
+            : outcome === "failed"
+              ? "history-status-failed"
+              : outcome === "unknown"
+                ? "history-needs-review"
+                : "history-status-none";
+        return `<span class="zws-tag" data-outcome="${outcome ?? "not-attempted"}">${escapeHtml(getString(code))}</span>`;
+      };
+      let retryable = false;
+      const targets = (["craft", "wps"] as const).flatMap((target) => {
+        const { attempt, id, url } = profile[target];
+        if (!attempt && !id) return [];
+        const name = target === "craft" ? "Craft" : getString("target-wps");
+        const ready = enabled.includes(target);
+        const outcome =
+          attempt?.outcome ??
+          (attempt ? (attempt.success ? "success" : "failed") : undefined);
+        retryable ||= Boolean(ready && outcome === "failed");
+        const buttons = [
+          url
+            ? action(
+                "open-note",
+                getString("history-open-note"),
+                `data-note-url="${escapeHtml(url)}"`,
+              )
+            : "",
+          id && hasSyncConnection(target)
+            ? action("pull-" + target, getString("history-pull-snapshot"))
+            : "",
+          ready && attempt && !attempt.success
+            ? action(
+                "retry-" + target,
+                getString(
+                  outcome === "unknown"
+                    ? "history-check-write"
+                    : outcome === "not-attempted"
+                      ? "history-sync-now"
+                      : "history-btn-retry",
+                ),
+              )
+            : "",
+        ];
+        return [
+          `<div class="zws-target-row">
+        <div class="zws-target-heading"><strong>${escapeHtml(name)}</strong>${status(outcome)}</div>
+        <div class="zws-history-actions">${buttons.join("")}</div>
+        ${attempt?.error ? `<p class="zws-target-detail">${escapeHtml(attempt.error)}</p>` : ""}
+      </div>`,
+        ];
+      });
+      const index = profile.craftLibrary;
+      const indexAttention = index && index.outcome !== "success";
+      if (retryable) retryCount++;
+      const rowStatus =
+        profile.status === "failed" || indexAttention
+          ? "failed"
+          : profile.status;
+      const search = [
+        profile.title,
+        profile.itemKey,
+        profile.craft.id,
+        profile.wps.id,
+        profile.craft.attempt?.error,
+        profile.wps.attempt?.error,
+        index?.lastIndexError,
+      ].join(" ");
+      return `<article class="zws-sync-record" data-history-row data-status="${rowStatus}" data-retryable="${retryable}" data-item-key="${key}" data-search-text="${escapeHtml(search)}">
+      <header><h2>${escapeHtml(profile.title)}</h2>${profile.lastSync ? `<small>${formatSyncTime(profile.lastSync)}</small>` : ""}</header>
+      ${targets.join("")}
+      ${
+        index
+          ? `<div class="zws-target-row">
+        <div class="zws-target-heading"><strong>${getString("history-craft-index")}</strong>${status(index.outcome)}</div>
+        ${indexAttention && enabled.includes("craft") ? `<div class="zws-history-actions">${action("retry-index", getString(index.outcome === "unknown" ? "history-check-write" : "history-btn-retry"))}</div>` : ""}
+        ${index.lastIndexError ? `<p class="zws-target-detail">${escapeHtml(index.lastIndexError)}</p>` : ""}
+      </div>`
+          : ""
+      }
+      ${!targets.length && profile.lastError ? `<p class="zws-target-detail">${escapeHtml(profile.lastError)}</p>` : ""}
+      <details class="zws-record-details">
+        <summary>${getString("history-more-details")}</summary>
+        <p>Zotero · ${key}</p>
+        ${profile.craft.id ? `<p>Craft · ${escapeHtml(profile.craft.id)}</p>` : ""}
+        ${profile.wps.id ? `<p>WPS · ${escapeHtml(profile.wps.id)}</p>` : ""}
+        ${index?.collectionItemId ? `<p>Collection · ${escapeHtml(index.collectionItemId)}</p>` : ""}
+        ${hasSyncConnection("craft") ? action("rebind-craft", getString("history-btn-rebind-craft")) : ""}
+      </details>
+    </article>`;
     })
     .join("");
+  const filters = [
+    ["all", "history-filter-all"],
+    ["failed", "history-needs-attention"],
+    ["success", "history-status-synced"],
+  ] as const;
 
-  const failedCount = profiles.filter((p) => p.status === "failed").length;
-
-  return `
-<!doctype html>
-<html>
-<head>
-<meta charset="utf-8" />
-<style>
+  return `<!doctype html>
+<html><head><meta charset="utf-8" /><style>
 ${ZOTERO_NATIVE_CSS}
-html, body { height: 100%; margin: 0; background: var(--zws-page-bg); }
-body { overflow: auto; }
-.zws-history-export-options { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
-</style>
-</head>
+html, body { margin: 0; background: var(--zws-page-bg); }
+</style></head>
 <body>
-<div class="zws-history-window">
-  <div class="zws-history-banner">${getString("history-banner")}</div>
+<main class="zws-history-window">
+  <header class="zws-history-intro">
+    <h1>${getString("sync-history-title")}</h1>
+    <p>${getString("history-banner")}</p>
+    <button id="zws-history-settings" class="zws-history-btn">${getString("menu-sync-settings")}</button>
+  </header>
   <div class="zws-history-toolbar">
-    <input id="zws-history-search" class="zws-history-search" type="text" placeholder="${getString("history-search-placeholder")}"/>
+    <input id="zws-history-search" class="zws-history-search" type="search" aria-label="${escapeHtml(getString("history-search-placeholder"))}" placeholder="${escapeHtml(getString("history-search-placeholder"))}"/>
     <div class="zws-history-filter-group">
-      <button class="zws-history-filter active" data-history-filter="all">${getString("history-filter-all")}</button>
-      <button class="zws-history-filter" data-history-filter="success">${getString("history-status-synced")}</button>
-      <button class="zws-history-filter" data-history-filter="failed">${getString("history-status-failed")}</button>
-      <button class="zws-history-filter" data-history-filter="pending">${getString("history-status-none")}</button>
+      ${filters.map(([choice, label]) => `<button class="zws-history-filter ${choice === "all" ? "active" : ""}" aria-pressed="${choice === "all"}" data-history-filter="${choice}">${getString(label)}</button>`).join("")}
     </div>
-    <button id="zws-history-retry-failed" class="zws-history-btn zws-history-btn-primary">${getString("history-retry-failed-btn", { args: { n: failedCount } })}</button>
+    ${retryCount ? `<button id="zws-history-retry-failed" class="zws-history-btn zws-history-btn-primary">${getString("history-retry-failed-btn", { args: { n: retryCount } })}</button>` : ""}
     <button id="zws-history-refresh" class="zws-history-btn">${getString("history-refresh")}</button>
   </div>
-  <table class="zws-history-table">
-    <thead>
-      <tr>
-        <th>${getString("history-th-title")}</th>
-        <th>${getString("history-th-key")}</th>
-        <th>${getString("history-th-time")}</th>
-        <th>${getString("history-th-status")}</th>
-        <th>${getString("history-th-target")}</th>
-        <th>${getString("history-th-error")}</th>
-        <th>${getString("history-th-actions")}</th>
-      </tr>
-    </thead>
-    <tbody>
-      ${rows || `<tr><td colspan="7" class="zws-history-empty">${getString("history-empty")}</td></tr>`}
-    </tbody>
-  </table>
-</div>
-</body>
-</html>`;
+  <div class="zws-record-list">${rows}</div>
+  ${
+    rows
+      ? `<p class="zws-history-empty" id="zws-history-no-matches" hidden>${getString("history-no-matches")}</p>`
+      : `<p class="zws-history-empty">${getString("history-empty")}</p>`
+  }
+</main>
+</body></html>`;
 }
 
 function loadHistoryFrame(iframe: HTMLIFrameElement) {
   const previous = iframe.contentDocument;
+  const previousWindow = iframe.contentWindow;
+  const filter =
+    (previousWindow as (Window & { __zwsHistoryFilter?: string }) | null)
+      ?.__zwsHistoryFilter || "all";
+  const search =
+    (previous?.getElementById("zws-history-search") as HTMLInputElement | null)
+      ?.value || "";
   iframe.srcdoc = renderHistoryDocument();
   let attempts = 0;
   const bind = () => {
@@ -455,6 +602,22 @@ function loadHistoryFrame(iframe: HTMLIFrameElement) {
       current?.getElementById("zws-history-refresh")
     ) {
       bindHistoryActions(iframe);
+      const win = iframe.contentWindow;
+      const input = current.getElementById(
+        "zws-history-search",
+      ) as HTMLInputElement | null;
+      if (!win || !input) return;
+      input.value = search;
+      (win as Window & { __zwsHistoryFilter?: string }).__zwsHistoryFilter =
+        filter;
+      for (const button of current.querySelectorAll<HTMLElement>(
+        "[data-history-filter]",
+      )) {
+        const active = button.dataset.historyFilter === filter;
+        button.classList.toggle("active", active);
+        button.setAttribute("aria-pressed", String(active));
+      }
+      applyHistoryFilter(win, search.trim());
     } else if (++attempts < 100) {
       setTimeout(bind, 50);
     }
@@ -503,10 +666,8 @@ export function openSyncHistory() {
       },
     })
     .open(getString("sync-history-title"), {
-      // 7 列 + 操作列 4 个按钮的 min-content 约 1080px；ID 列现在可能
-      // 同时显示 WPS / Craft 两行，额外留出余量避免操作按钮被裁。
-      width: 1200,
-      height: 540,
+      width: 820,
+      height: 560,
       centerscreen: true,
       resizable: true,
     });

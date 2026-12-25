@@ -7,13 +7,6 @@ import {
 } from "../../src/modules/ui/menu";
 import { pkoStore } from "../../src/modules/pko/store";
 
-function reviewState(n: number, history = false) {
-  return {
-    candidates: Array.from({ length: n }, () => ({ decision: "pending" })),
-    versions: history ? [{ reason: "finalized" }] : [],
-  } as NonNullable<Awaited<ReturnType<typeof pkoStore.readOnly>>>;
-}
-
 class FakeElement {
   readonly attributes = new Map<string, string>();
   readonly children: FakeElement[] = [];
@@ -103,18 +96,6 @@ class FakeDocument {
   }
 }
 
-function deferred<T>() {
-  let resolve!: (value: T) => void;
-  const promise = new Promise<T>((done) => {
-    resolve = done;
-  });
-  return { promise, resolve };
-}
-
-async function settle() {
-  for (let i = 0; i < 8; i++) await new Promise((done) => setImmediate(done));
-}
-
 describe("menu lifecycle", function () {
   const g = globalThis as any;
   let win: Window;
@@ -127,6 +108,7 @@ describe("menu lifecycle", function () {
       addon: g.addon,
       ztoolkit: g.ztoolkit,
       Zotero: g.Zotero,
+      Services: g.Services,
     };
     originalCount = pkoStore.readOnly;
     selected = [];
@@ -178,36 +160,31 @@ describe("menu lifecycle", function () {
     g.addon = original.addon;
     g.ztoolkit = original.ztoolkit;
     g.Zotero = original.Zotero;
+    g.Services = original.Services;
   });
 
-  it("keeps five primary entries and moves legacy actions into More", function () {
+  it("exposes sync, pull, export and the read-only legacy entry", function () {
     registerMenus(win);
     const document = win.document as unknown as FakeDocument;
     const popup = document.getElementById("zotero-wpsnote-sync-submenu-popup")!;
     expect(popup.children.map((child) => child.id)).to.deep.equal([
-      "zws-generate-note",
-      "zws-preview-note",
-      "zws-preview-annotations",
-      "zws-review-candidates",
       "zotero-wpsnote-sync-menuitem",
-      "zotero-wpsnote-sync-force-menuitem",
-      "zotero-wpsnote-sync-analysis-menuitem",
-      "zotero-wpsnote-sync-menu-sep-pull",
       "zotero-wpsnote-sync-pull-menuitem",
       "zws-export-copy",
+      "zws-sync-tools-divider",
+      "zws-item-history",
+      "zws-sync-tools",
     ]);
     const contains = (node: FakeElement, id: string): boolean =>
       node.id === id || node.children.some((child) => contains(child, id));
-    const quick = document.getElementById(
-      "zotero-wpsnote-sync-analysis-menuitem",
-    )!;
-    expect(quick.parent?.id).to.equal(popup.id);
-    expect(quick.tag).to.equal("menuitem");
+    expect(
+      document.getElementById("zotero-wpsnote-sync-analysis-menuitem"),
+    ).to.equal(null);
     expect(
       popup.children
         .filter((child) => child.tag === "menu")
         .map((child) => child.id),
-    ).to.deep.equal(["zws-export-copy"]);
+    ).to.deep.equal(["zws-export-copy", "zws-sync-tools"]);
     const exportPopup = document.getElementById("zws-export-copy-popup")!;
     expect(exportPopup.children.map((child) => child.id)).to.deep.equal([
       "zotero-wpsnote-sync-export-markdown-menuitem",
@@ -218,7 +195,6 @@ describe("menu lifecycle", function () {
     const workflowIds = [
       "zotero-wpsnote-sync-menuitem",
       "zotero-wpsnote-sync-force-menuitem",
-      "zotero-wpsnote-sync-analysis-menuitem",
       "zotero-wpsnote-sync-pull-menuitem",
       "zotero-wpsnote-sync-export-markdown-menuitem",
     ];
@@ -248,6 +224,42 @@ describe("menu lifecycle", function () {
     );
   });
 
+  it("confirms the collection count even when a single article is selected", function () {
+    selected = [
+      { key: "SELECTED", isRegularItem: () => true },
+    ] as Zotero.Item[];
+    const collectionItems = [
+      { key: "FIRST", isRegularItem: () => true },
+      { key: "SECOND", isRegularItem: () => true },
+    ];
+    (win as any).ZoteroPane = {
+      window: win,
+      getSelectedItems: () => selected,
+      getSelectedCollection: () => ({ getChildItems: () => collectionItems }),
+    };
+    const previousGet = g.Zotero.Prefs.get;
+    g.Zotero.Prefs.get = (key: string) =>
+      key.endsWith("wpsMcpApiKey") ? "test-key" : previousGet(key);
+    const prompts: string[] = [];
+    g.Services = {
+      prompt: {
+        confirm: (_win: unknown, _title: string, message: string) => {
+          prompts.push(message);
+          return false;
+        },
+      },
+    };
+    registerMenus(win);
+    const document = win.document as unknown as FakeDocument;
+    document
+      .getElementById("zotero-wpsnote-sync-collection-menuitem")!
+      .dispatch("command");
+    expect(prompts).to.have.length(1);
+    expect(prompts[0])
+      .to.include("menu-sync-collection-confirm")
+      .and.include('"n":2');
+  });
+
   it("resolves the pane from the menu's own window", function () {
     const pane = { getSelectedItems: () => [] } as ReturnType<
       typeof Zotero.getActiveZoteroPane
@@ -257,81 +269,18 @@ describe("menu lifecycle", function () {
     expect(getMenuZoteroPane({} as Window)).to.equal(undefined);
   });
 
-  it("shows the candidate badge only for a positive pending count", async function () {
-    selected = [
-      {
-        id: 7,
-        key: "ITEMKEY1",
-        libraryID: 1,
-        isRegularItem: () => true,
-      } as Zotero.Item,
-    ];
-    registerMenus(win);
-    const document = win.document as unknown as FakeDocument;
-    const popup = document.getElementById("zotero-wpsnote-sync-submenu-popup")!;
-    const candidates = document.getElementById("zws-review-candidates")!;
-    pkoStore.readOnly = async () => reviewState(3);
-    popup.dispatch("popupshowing");
-    await settle();
-    expect(candidates.hasAttribute("hidden")).to.equal(false);
-    expect(candidates.getAttribute("label")).to.include('"n":3');
-    pkoStore.readOnly = async () => reviewState(0);
-    popup.dispatch("popupshowing");
-    await settle();
-    expect(candidates.hasAttribute("hidden")).to.equal(true);
-    pkoStore.readOnly = async () => reviewState(0, true);
-    popup.dispatch("popupshowing");
-    await settle();
-    expect(candidates.hasAttribute("hidden")).to.equal(false);
-    expect(candidates.getAttribute("label")).to.include(
-      "candidate-history-title",
-    );
-  });
-
-  it("ignores a candidate result from an earlier menu opening", async function () {
-    selected = [
-      {
-        id: 7,
-        key: "ITEMKEY1",
-        libraryID: 1,
-        isRegularItem: () => true,
-      } as Zotero.Item,
-    ];
-    const first = deferred<number>();
-    const second = deferred<number>();
-    const counts = [first.promise, second.promise];
-    pkoStore.readOnly = async () => reviewState(await counts.shift()!);
-    registerMenus(win);
-    const document = win.document as unknown as FakeDocument;
-    const popup = document.getElementById("zotero-wpsnote-sync-submenu-popup")!;
-    const candidates = document.getElementById("zws-review-candidates")!;
-    popup.dispatch("popupshowing");
-    popup.dispatch("popuphiding");
-    popup.dispatch("popupshowing");
-    second.resolve(0);
-    await settle();
-    first.resolve(3);
-    await settle();
-    expect(candidates.hasAttribute("hidden")).to.equal(true);
-  });
-
-  it("disables preview entries and skips candidate reads without one item", async function () {
+  it("does not read or change legacy drafts when opening the ordinary sync menu", function () {
     let reads = 0;
     pkoStore.readOnly = async () => {
       reads++;
-      return reviewState(1);
+      return undefined;
     };
     registerMenus(win);
     const document = win.document as unknown as FakeDocument;
-    const popup = document.getElementById("zotero-wpsnote-sync-submenu-popup")!;
-    popup.dispatch("popupshowing");
-    await settle();
-    expect(
-      document.getElementById("zws-generate-note")!.hasAttribute("disabled"),
-    ).to.equal(true);
-    expect(
-      document.getElementById("zws-preview-note")!.hasAttribute("disabled"),
-    ).to.equal(true);
+    document
+      .getElementById("zotero-wpsnote-sync-submenu-popup")!
+      .dispatch("popupshowing");
+    expect(document.getElementById("zws-review-candidates")).to.equal(null);
     expect(reads).to.equal(0);
   });
 

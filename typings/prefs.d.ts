@@ -9,6 +9,7 @@ declare namespace _ZoteroTypes {
     PluginPrefsMap: {
       "mcpInterfaceType": string;
       "mcpConfigJson": string;
+      "wpsConnectionSource": string;
       "wpsMcpEndpoint": string;
       "wpsMcpApiKey": string;
       "localMcpUrl": string;
@@ -47,8 +48,14 @@ declare namespace _ZoteroTypes {
       "craftApiLink": string;
       "craftApiToken": string;
       "craftFolderId": string;
+      "craftLibraryEnabled": boolean;
+      "craftLibraryCollectionId": string;
+      "craftLibraryFields": string;
+      "craftIndexTemplate": string;
+      "craftIndexCreation": string;
       "colorSemanticMap": string;
       "readingPreset": string;
+      "readingTemplate": string;
       "craftArchiveByTag": boolean;
       "pkoAutoQueue": boolean;
       "onboardingDone": boolean;

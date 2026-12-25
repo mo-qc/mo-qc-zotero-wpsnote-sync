@@ -1,26 +1,136 @@
-import { showOperationStatus } from "./operationNotice";
-/** 成稿主线：生成 / 更新笔记 */
+import { findPaperSources } from "../syncPaper";
+import { removeOperationStatus, showOperationStatus } from "./operationNotice";
+/** Manual synchronization with a fixed selection and visible target. */
 import { getString } from "../../utils/locale";
-import { getPref, getSyncTargetsLabel } from "../../utils/prefs";
+import {
+  getPref,
+  getSyncTargets,
+  getSyncTargetsLabel,
+  hasSyncConnection,
+  type SyncTarget,
+} from "../../utils/prefs";
+import { getSelectedItems, getSelectedCollectionItems } from "../zoteroItem";
+import { openSyncSettings } from "./onboarding";
 import { syncSelectedItems } from "../syncEngine";
 import { parseDefaultTags } from "./shared";
-import { reviewExistingSync } from "./existingSyncReview";
-import {
-  promptConflict,
-  resetConflictBatchChoice,
-  showResults,
-} from "./dialogs";
+import { promptConflict, resetConflictBatchChoice } from "./dialogs";
+import { showResults } from "./syncResults";
 export async function runSync(
   force = false,
   pane?: ReturnType<typeof Zotero.getActiveZoteroPane> | null,
+  scope?: "items" | "collection",
+  targetOnly?: SyncTarget,
+  choosePaper = false,
 ) {
+  const win =
+    pane === undefined
+      ? Zotero.getMainWindow()
+      : (pane?.window ?? Zotero.getMainWindow());
+  const selected = getSelectedItems(pane);
+  const fromCollection = scope === "collection" || (!scope && !selected.length);
+  const items = (
+    fromCollection ? getSelectedCollectionItems(pane) : selected
+  ).filter(
+    (item) => !item.deleted && (item.isRegularItem?.() || item.isNote?.()),
+  );
+  if (!items.length) {
+    if (win)
+      showOperationStatus(win, "failed", [
+        getString(
+          fromCollection ? "menu-sync-empty-collection" : "err-no-selection",
+        ),
+      ]);
+    return;
+  }
+
+  const enabled = getSyncTargets().filter(
+    (target) => !targetOnly || target === targetOnly,
+  );
+  const targets = enabled.filter(hasSyncConnection);
+  if (!targets.length) {
+    if (
+      Services.prompt.confirm(
+        win,
+        getString("menu-sync-settings"),
+        getString("menu-sync-setup-needed"),
+      )
+    )
+      await openSyncSettings();
+    return;
+  }
+  const target = getSyncTargetsLabel(targets);
+  if (
+    targets.length !== enabled.length &&
+    !Services.prompt.confirm(
+      win,
+      getString("menu-sync-setup-needed-title"),
+      getString("menu-sync-some-unconfigured", { args: { target } }),
+    )
+  )
+    return;
+  if (
+    fromCollection &&
+    !Services.prompt.confirm(
+      win,
+      getString("menu-sync-collection-to-wpsnote", { args: { target } }),
+      getString("menu-sync-collection-confirm", {
+        args: { n: items.length, target },
+      }),
+    )
+  )
+    return;
+
+  let paperSource: string | null | undefined;
+  if (choosePaper) {
+    if (items.length !== 1 || !items[0].isRegularItem?.()) {
+      if (win)
+        showOperationStatus(win, "failed", [
+          getString("pref-paper-preview-select"),
+        ]);
+      return;
+    }
+    const found = await findPaperSources(items[0]);
+    const choices = [
+      ...new Map(found.map((source) => [source.key, source])).values(),
+    ];
+    const labels = [
+      ...choices.map((source) => source.label),
+      getString("pref-paper-remove"),
+    ];
+    const choice = { value: 0 };
+    if (
+      !Services.prompt.select(
+        win,
+        getString("pref-paper-manual"),
+        getString("pref-paper-picker-help"),
+        labels,
+        choice,
+      )
+    )
+      return;
+    paperSource = choices[choice.value]?.key ?? null;
+  }
+
   const registry = addon.data.ui.operations;
   const controller = registry.begin();
   if (!controller) return;
   let cancelled = false;
-  // 成稿管线：锁定本次生成的选择集，笔记落地后可选接续 AI 深化（同一批文献）
-  const win =
-    pane === undefined ? Zotero.getMainWindow() : pane?.window || undefined;
+  const notice = (
+    status: "pending" | "failed" | "cancelled",
+    message:
+      | "sync-begin"
+      | "operation-sync-review"
+      | "operation-sync-incomplete"
+      | "operation-sync-cancelled",
+  ) => {
+    if (win)
+      showOperationStatus(
+        win,
+        status,
+        [],
+        getString(message, { args: { target } }),
+      );
+  };
 
   let popup: InstanceType<typeof ztoolkit.ProgressWindow> | undefined;
   const onShutdown = () => {
@@ -30,22 +140,24 @@ export async function runSync(
   controller.signal.addEventListener("abort", onShutdown, { once: true });
 
   try {
+    notice("pending", "sync-begin");
     const progressPopup = new ztoolkit.ProgressWindow(
       addon.data.config.addonName,
       {
         closeOnClick: false,
         closeTime: -1,
       },
-    )
+    );
+    popup = progressPopup;
+    progressPopup
       .createLine({
         text: getString("sync-begin", {
-          args: { target: getSyncTargetsLabel() },
+          args: { target },
         }),
         type: "default",
         progress: 0,
       })
       .show();
-    popup = progressPopup;
 
     // 关闭进度窗口视为取消同步
     const onPopupUnload = () => {
@@ -57,20 +169,33 @@ export async function runSync(
     try {
       const results = await syncSelectedItems({
         pane,
+        items,
+        targets,
         addTags: parseDefaultTags(),
-        updateExisting: Boolean(getPref("updateExisting")),
+        updateExisting: force || Boolean(getPref("updateExisting")),
+        confirmCraftOverwrite: async (title) =>
+          Services.prompt.confirm(
+            win,
+            getString("craft-overwrite-synced-title"),
+            getString("craft-overwrite-synced-message", { args: { title } }),
+          ),
+        confirmCraftRecovery: async (title) =>
+          Services.prompt.confirm(
+            win,
+            getString("craft-overwrite-synced-title"),
+            getString("craft-recover-synced-message", { args: { title } }),
+          ),
+        confirmWpsReplacement: async (title) =>
+          Services.prompt.confirm(
+            win,
+            getString("wps-replace-destination-title"),
+            getString("wps-replace-destination-message", { args: { title } }),
+          ),
         incrementalSync: force ? false : Boolean(getPref("incrementalSync")),
         promptOnConflict: Boolean(getPref("promptOnConflict")),
         signal: controller.signal,
-        reviewItem: async (item) => {
-          const review = await reviewExistingSync(item, controller.signal);
-          if (!review) {
-            cancelled = true;
-            controller.abort();
-            progressPopup.close();
-          }
-          return review;
-        },
+        indexCraft: true,
+        paperSource,
         onProgress: (current, total, title) => {
           if (cancelled) return;
           const percent = Math.round((current / total) * 100);
@@ -87,15 +212,31 @@ export async function runSync(
       });
 
       if (cancelled || controller.signal.aborted || !addon.data.alive) return;
-      showResults(results, win);
-    } catch {
+      if (results.length) showResults(results, win, false, target);
+      else if (win) removeOperationStatus(win);
+    } catch (error) {
+      const name = error instanceof Error ? error.name : typeof error;
+      const code =
+        error &&
+        typeof error === "object" &&
+        "code" in error &&
+        typeof error.code === "string" &&
+        /^[A-Z0-9_-]{1,48}$/.test(error.code)
+          ? ` code=${error.code}`
+          : "";
+      (typeof Services === "undefined"
+        ? undefined
+        : Services.console
+      )?.logStringMessage(`[zws-sync-trace] run-sync.failed ${name}${code}`);
       if (cancelled || controller.signal.aborted || !addon.data.alive) return;
-      if (win) showOperationStatus(win, "failed");
+      notice("failed", "operation-sync-incomplete");
     } finally {
       resetConflictBatchChoice();
       (popup.win as any)?.removeEventListener?.("unload", onPopupUnload);
     }
   } finally {
+    if (cancelled || controller.signal.aborted)
+      notice("cancelled", "operation-sync-cancelled");
     controller.signal.removeEventListener("abort", onShutdown);
     popup?.close();
     registry.finish(controller);

@@ -33,6 +33,10 @@ export function bindPreferenceTabs(doc: Document): void {
       const active = panel.dataset.panel === tab.dataset.tab;
       panel.classList.toggle("active", active);
       panel.hidden = !active;
+      if (active && doc.defaultView)
+        panel.dispatchEvent(
+          new doc.defaultView.Event("zws-settings-activated"),
+        );
     }
   }
   for (const [index, tab] of tabs.entries()) {

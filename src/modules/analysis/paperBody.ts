@@ -57,6 +57,13 @@ export interface PaperBodyOptions {
   onProgress?: (message: string) => void;
 }
 
+export function isMineruPackage(attachment: Zotero.Item): boolean {
+  return (
+    MINERU_PACKAGE_NAME.test(String(attachment.attachmentFilename || "")) ||
+    MINERU_PACKAGE_TITLE.test(String(attachment.getField("title") || ""))
+  );
+}
+
 function dataDir(): string {
   return String((Zotero as any).DataDirectory?.dir || "");
 }
@@ -155,14 +162,7 @@ async function readPackageMarkdown(
   for (const id of ids || []) {
     const attachment = Zotero.Items.get(id);
     if (!attachment) continue;
-    const filename = String(attachment.attachmentFilename || "");
-    const title = String(attachment.getField("title") || "");
-    if (
-      !MINERU_PACKAGE_NAME.test(filename) &&
-      !MINERU_PACKAGE_TITLE.test(title)
-    ) {
-      continue;
-    }
+    if (!isMineruPackage(attachment)) continue;
     const path = await attachment.getFilePathAsync();
     if (!path) continue;
     const text = readZipEntryText(path, "full.md");

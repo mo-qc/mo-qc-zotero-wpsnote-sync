@@ -24,10 +24,33 @@ import { getPref, getColorSemanticMap } from "./prefs";
 
 export { getDefaultTitleTemplate, getDefaultBodyTemplate };
 
+const wpsAnnotationPalette = new Map([
+  ["#ffd400", ["#FAF1E6", "#FEC794", "#FBF5B3"]],
+  ["#f19837", ["#FAF1E6", "#FEC794", "#F8D7B7"]],
+  ["#ff6666", ["#FAE6E6", "#F2A7A7", "#F7C7D3"]],
+  ["#e56eee", ["#FAE6E6", "#F2A7A7", "#F7C7D3"]],
+  ["#5fb236", ["#E6FAEB", "#AFE3BB", "#DFF0C4"]],
+  ["#2ea8e5", ["#E6EEFA", "#98C1FF", "#D9EEFB"]],
+  ["#a28ae5", ["#F5EBFA", "#E5B5FD", "#E6D6F0"]],
+]);
 function enrichAnnotation(a: ZoteroAnnotation) {
   const commentSplit = a.comment ? splitMarkdownByTable(a.comment) : null;
+  const [readingCardBackground, readingCardBorder] = wpsAnnotationPalette.get(
+    a.color?.toLowerCase() || "",
+  ) ?? ["#E6EEFA", "#98C1FF"];
+  const anchor = a.pdfAnchor;
+  const pdfSection = anchor?.groupId ? `groups/${anchor.groupId}` : "library";
+  const pdfLink =
+    anchor &&
+    link(
+      `zotero://open-pdf/${pdfSection}/items/${anchor.attachmentKey}?page=${anchor.pageIndex + 1}&annotation=${encodeURIComponent(a.key)}`,
+      isChineseLocale() ? "定位原文" : "Open at source",
+    );
   return {
     ...a,
+    readingCardBackground,
+    readingCardBorder,
+    pdfLink,
     typeLabel: annotationTypeLabel(a.type),
     textParagraph: a.text ? paragraph(a.text) : "",
     commentParagraph: a.comment ? paragraph(a.comment) : "",
@@ -146,19 +169,26 @@ function annotationColorName(color?: string): string {
   return names[(color || "").toLowerCase()] || "";
 }
 
-function groupAnnotationsByPage(
-  annotations: ZoteroAnnotation[],
-): { pageLabel: string; items: ZoteroAnnotation[] }[] {
-  const groups = new Map<string, ZoteroAnnotation[]>();
+function groupAnnotationsByPage(annotations: ZoteroAnnotation[]) {
+  const groups = new Map<
+    string,
+    {
+      attachmentKey?: string;
+      pageLabel: string;
+      items: ZoteroAnnotation[];
+    }
+  >();
   for (const ann of annotations) {
-    const list = groups.get(ann.pageLabel) || [];
-    list.push(ann);
-    groups.set(ann.pageLabel, list);
+    const attachmentKey = ann.pdfAnchor?.attachmentKey;
+    const groupKey = JSON.stringify([attachmentKey ?? "", ann.pageLabel]);
+    let group = groups.get(groupKey);
+    if (!group) {
+      group = { attachmentKey, pageLabel: ann.pageLabel, items: [] };
+      groups.set(groupKey, group);
+    }
+    group.items.push(ann);
   }
-  return Array.from(groups.entries()).map(([pageLabel, items]) => ({
-    pageLabel,
-    items,
-  }));
+  return [...groups.values()];
 }
 
 function groupAnnotationsByColor(
@@ -466,6 +496,22 @@ export function renderItemTemplate(
     attachments: item.attachments.map((a) => ({
       ...a,
       isPDF: a.isPDF || a.contentType === "application/pdf",
+      attachmentLink:
+        link(
+          a.isPDF
+            ? item.groupID
+              ? `zotero://open-pdf/groups/${item.groupID}/items/${a.key}`
+              : item.libraryID === 1 || item.libraryID === undefined
+                ? `zotero://open-pdf/library/items/${a.key}`
+                : a.url || ""
+            : a.url ||
+                (item.groupID
+                  ? `zotero://select/groups/${item.groupID}/items/${a.key}`
+                  : item.libraryID === 1 || item.libraryID === undefined
+                    ? `zotero://select/library/items/${a.key}`
+                    : ""),
+          a.title,
+        ) || escapeXml(a.title),
       zoteroOpenLink: link(
         item.zoteroLink &&
           /^zotero:\/\/open-pdf\/(?:library|groups\/\d+)\/items\//.test(
@@ -492,17 +538,40 @@ export function renderItemTemplate(
     noteCount: item.notes.length,
   };
   defineLazy(enriched, "notes", () =>
-    item.notes.map((n) => ({
-      ...n,
-      plainText: n.content
-        .replace(/<br\s*\/?>/gi, "\n")
-        .replace(/<\/p>/gi, "\n")
-        .replace(/<[^>]+>/g, "")
-        .replace(/&nbsp;/g, " "),
-      contentParagraph: htmlToWpsXml(n.content),
-      hasImages: Array.isArray(n.images) && n.images.length > 0,
-      imageCount: Array.isArray(n.images) ? n.images.length : 0,
-    })),
+    item.notes.map((n) => {
+      const title = n.title?.trim().replace(/\s+/g, " ");
+      const firstHeading = n.content.match(
+        /^\s*(?:<(?:div|section)\b[^>]*>\s*)*<h[1-6]\b[^>]*>([^<]*)<\/h[1-6]>/i,
+      )?.[1];
+      const readingTitle =
+        title && firstHeading?.trim().replace(/\s+/g, " ") !== escapeXml(title)
+          ? n.title
+          : "";
+      return {
+        ...n,
+        readingTitle,
+        plainText: n.content
+          .replace(/<br\s*\/?>/gi, "\n")
+          .replace(/<\/p>/gi, "\n")
+          .replace(/<[^>]+>/g, "")
+          .replace(/&nbsp;/g, " "),
+        contentParagraph: htmlToWpsXml(n.content),
+        get craftContentParagraph() {
+          return htmlToWpsXml(n.content, { craftCaptions: true });
+        },
+        get wpsReadingNote() {
+          return htmlToWpsXml(n.content, { headingBase: readingTitle ? 4 : 3 });
+        },
+        get craftReadingNote() {
+          return htmlToWpsXml(n.content, {
+            craftCaptions: true,
+            headingBase: readingTitle ? 4 : 3,
+          });
+        },
+        hasImages: Array.isArray(n.images) && n.images.length > 0,
+        imageCount: Array.isArray(n.images) ? n.images.length : 0,
+      };
+    }),
   );
   defineLazy(enriched, "annotations", () =>
     item.annotations.map((a) => ({
@@ -510,24 +579,27 @@ export function renderItemTemplate(
       seq: seqOf(a),
     })),
   );
-  defineLazy(enriched, "annotationGroups", () =>
-    groupAnnotationsByPage(item.annotations).map((g) => ({
+  defineLazy(enriched, "annotationGroups", () => {
+    const groups = groupAnnotationsByPage(item.annotations);
+    const multipleAttachments =
+      new Set(groups.map((group) => group.attachmentKey).filter(Boolean)).size >
+      1;
+    const titles = multipleAttachments
+      ? new Map(
+          item.attachments.map((attachment) => [
+            attachment.key,
+            attachment.title,
+          ]),
+        )
+      : new Map<string, string>();
+    return groups.map((g) => ({
       pageLabel: g.pageLabel,
-      items: g.items.map((a) => ({
-        ...enrichOnce(a),
-        seq: seqOf(a),
-      })),
-    })),
-  );
-  const wpsAnnotationPalette = new Map([
-    ["#ffd400", ["#FAF1E6", "#FEC794", "#FBF5B3"]],
-    ["#f19837", ["#FAF1E6", "#FEC794", "#F8D7B7"]],
-    ["#ff6666", ["#FAE6E6", "#F2A7A7", "#F7C7D3"]],
-    ["#e56eee", ["#FAE6E6", "#F2A7A7", "#F7C7D3"]],
-    ["#5fb236", ["#E6FAEB", "#AFE3BB", "#DFF0C4"]],
-    ["#2ea8e5", ["#E6EEFA", "#98C1FF", "#D9EEFB"]],
-    ["#a28ae5", ["#F5EBFA", "#E5B5FD", "#E6D6F0"]],
-  ]);
+      attachmentTitle: g.attachmentKey
+        ? titles.get(g.attachmentKey)
+        : undefined,
+      items: g.items.map((a) => ({ ...enrichOnce(a), seq: seqOf(a) })),
+    }));
+  });
   defineLazy(enriched, "annotationGroupsByColor", () =>
     groupAnnotationsByColor(item.annotations).map((g) => ({
       wpsGroupColor:

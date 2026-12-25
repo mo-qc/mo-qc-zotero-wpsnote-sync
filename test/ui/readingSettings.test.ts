@@ -41,7 +41,10 @@ describe("reading settings binding", function () {
     let closeCount = 0;
     let promptCount = 0;
     let choice = 1;
-    const win = Object.assign(new EventTarget(), { close: () => closeCount++ });
+    const win = Object.assign(new EventTarget(), {
+      Event,
+      close: () => closeCount++,
+    });
     const body = new Control();
     const command = new Control();
     globals.Services = {

@@ -46,7 +46,123 @@ function makeClient(): CraftClient {
   return new CraftClient({ link: "https://example.test/api/v1", token: "t" });
 }
 
-describe("craftClient rate-limit pacing", function () {
+describe("craftClient", function () {
+  const g = globalThis as any;
+  let originalFetch: typeof fetch;
+  let calls: Array<{ url: string; init: RequestInit }>;
+  const response = { items: [{ id: "collection-result" }], extra: true };
+  const id = "collection/中文 ?#%";
+  const base = "https://example.test/api/v1";
+  let itemsPath: string;
+
+  beforeEach(function () {
+    itemsPath = `${base}/collections/${encodeURIComponent(id)}/items`;
+    originalFetch = g.fetch;
+    calls = [];
+    g.fetch = async (url: string, init: RequestInit) => {
+      calls.push({ url, init });
+      return new Response(JSON.stringify(response), { status: 200 });
+    };
+  });
+
+  afterEach(function () {
+    g.fetch = originalFetch;
+  });
+
+  function expectRequest(method: string, url: string, body?: unknown) {
+    expect(calls).to.have.length(1);
+    expect(calls[0].url).to.equal(url);
+    expect(calls[0].init.method).to.equal(method);
+    expect(calls[0].init.body).to.equal(
+      body === undefined ? undefined : JSON.stringify(body),
+    );
+  }
+
+  it("lists collections without a query or body", async function () {
+    expect(await makeClient().listCollections()).to.deep.equal(response);
+    expectRequest("GET", `${base}/collections`);
+  });
+
+  it("reads schema format with an encoded collection ID", async function () {
+    expect(await makeClient().getCollectionSchema(id)).to.deep.equal(response);
+    expectRequest(
+      "GET",
+      `${base}/collections/${encodeURIComponent(id)}/schema?format=schema`,
+    );
+  });
+
+  it("lists shallow items with an encoded collection ID", async function () {
+    expect(await makeClient().listCollectionItems(id)).to.deep.equal(response);
+    expectRequest("GET", `${itemsPath}?maxDepth=0`);
+  });
+
+  it("adds items with exactly the supplied properties", async function () {
+    const items = [{ title: "Title", properties: { tags: ["tag"], count: 2 } }];
+    expect(await makeClient().addCollectionItems(id, items)).to.deep.equal(
+      response,
+    );
+    expectRequest("POST", itemsPath, { items });
+  });
+
+  it("uses the Collection schema's content key for the title", async function () {
+    const items = [{ title: "A paper", properties: { zotero_: "1:ABC" } }];
+    await makeClient().addCollectionItems(id, items, "_8");
+    expectRequest("POST", itemsPath, {
+      items: [{ _8: "A paper", properties: { zotero_: "1:ABC" } }],
+    });
+    calls.length = 0;
+    await makeClient().updateCollectionItems(
+      id,
+      [{ ...items[0], id: "row" }],
+      "_8",
+    );
+    expectRequest("PUT", itemsPath, {
+      itemsToUpdate: [
+        { id: "row", _8: "A paper", properties: { zotero_: "1:ABC" } },
+      ],
+    });
+  });
+
+  it("updates items while keeping titles optional", async function () {
+    const itemsToUpdate = [
+      { id: "item/1", properties: { count: 3 } },
+      { id: "item/2", title: "Renamed", properties: { checked: true } },
+    ];
+    expect(
+      await makeClient().updateCollectionItems(id, itemsToUpdate),
+    ).to.deep.equal(response);
+    expectRequest("PUT", itemsPath, { itemsToUpdate });
+  });
+
+  it("creates a collection at the end of the supplied page", async function () {
+    const schema = { name: "Papers", properties: [{ key: "status" }] };
+    const pageId = "page/中文 ?#%";
+    expect(await makeClient().createCollection(schema, pageId)).to.deep.equal(
+      response,
+    );
+    expectRequest("POST", `${base}/collections`, {
+      schema,
+      position: { position: "end", pageId },
+    });
+  });
+
+  for (const operation of ["add", "create"] as const) {
+    it(`does not replay ${operation} after a transport failure`, async function () {
+      g.fetch = async (url: string, init: RequestInit) => {
+        calls.push({ url, init });
+        throw new TypeError("Connection interrupted");
+      };
+      const client = makeClient();
+      const pending =
+        operation === "add"
+          ? client.addCollectionItems(id, [{ title: "Title", properties: {} }])
+          : client.createCollection({}, "page");
+      const error = await pending.catch((e: unknown) => e);
+      expect(error).to.have.property("code", "OUTCOME_UNKNOWN");
+      expect(calls).to.have.length(1);
+    });
+  }
+
   describe("parseNumericHeader", function () {
     it("returns null for missing / empty / non-numeric values", function () {
       expect(parseNumericHeader(null)).to.equal(null);
