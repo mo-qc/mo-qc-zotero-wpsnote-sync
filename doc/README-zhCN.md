@@ -1,12 +1,12 @@
 # Zotero → WPS/Craft 笔记同步
 
-[![zotero target version](https://img.shields.io/badge/Zotero-10%2B-green?style=flat-square&logo=zotero&logoColor=CC2936)](https://www.zotero.org)
+[![zotero target version](https://img.shields.io/badge/Zotero-10%20%7C%2011-green?style=flat-square&logo=zotero&logoColor=CC2936)](https://www.zotero.org)
 
-一个 Zotero 10+ 插件，通过 WPS MCP（Model Context Protocol）接口将文献条目、子笔记、PDF 链接和批注同步到 **WPS 笔记**，并支持受控双向回流。
+适用于 Zotero 10 和 11 的插件，可将文献条目、子笔记、PDF 链接和批注同步到 **WPS 笔记**与 **Craft**，并支持受控回流。
 
 [English](../README.md) | [简体中文](./README-zhCN.md)
 
-> 维护者与开发 Agent 请先阅读[当前开发交接入口](./development/START-HERE.md)，再据此交接指南确认源码状态、阶段证据及真机验证边界。
+> 维护者与开发 Agent 请先阅读[当前开发交接入口](./HANDOFF.md)，再据此交接指南确认源码状态、阶段证据及真机验证边界。
 
 ## 功能
 
@@ -28,13 +28,13 @@
 - **语义富文本输出**：内容按 WPS 原生块渲染（高亮块、分栏、表格、引用、代码块），而非拍平纯文本。
 - **自动同步触发**：按标签自动同步；元数据/批注/子笔记修改后数秒内自动重新同步（AI 工具写入的子笔记改动也能触发）。
 - **并发控制**：批量同步支持可配置并发数，避免触发 WPS 限流。
-- **MCP Server 对外端点**：插件在本机 `http://127.0.0.1:23119/wpsnote/mcp`（Streamable HTTP）提供 MCP 端点，供 Claude、llm-for-zotero 等外部 AI 客户端读取同步状态、检出 WPS 改动，并在设置中显式开启后触发同步/回流。写工具默认关闭，且必须配置非空访问令牌（设置页提供一键生成）；仅接受回环 Host 头，并保留 Zotero 10 内置的浏览器请求拦截。
+- **MCP Server 对外端点**：插件在本机 `http://127.0.0.1:23119/wpsnote/mcp`（Streamable HTTP）提供 MCP 端点，供 Claude、llm-for-zotero 等外部 AI 客户端读取同步状态、检出 WPS 改动，并在设置中显式开启后触发同步/回流。写工具默认关闭，且必须配置非空访问令牌（设置页提供一键生成）；仅接受回环 Host 头，并保留 Zotero 内置的浏览器请求拦截。
 - **AI 对话式同步**：向 llm-for-zotero 注册 `wps_sync_status`、`wps_poll_changes`、`wps_sync_item`、`wps_pull_note` 四个 agent 工具，可在对话中让 AI 代为同步或回流（需要确认的写操作在插件界面执行）。注册以对方 `listTools()` 为准并自动对账补注册。条目 key 支持 `libraryID:itemKey` 形式以覆盖群组库；`wps_poll_changes` 为严格只读（不清映射、不弹窗）。
 - **Better Notes 笔记链接转换**：子笔记中的 Better Notes `zotero://note/u/<KEY>/` 链接自动改写为目标笔记的 WPS 可点击链接；未同步或死链降级为纯文本。
 
 ## 环境要求
 
-- Zotero 10+（strict_min_version 为 10.0；已在 Zotero 10 上验证）
+- Zotero 10.0 或 11.x
 - Node.js LTS（仅开发 / 构建需要）
 - WPS 笔记 MCP API Key（云端或本地 streamable_http 端点）和/或 Craft API Token
 - 可选：llm-for-zotero 插件 **3.9.22+** 用于分析及辅助同步指令

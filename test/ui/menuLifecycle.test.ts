@@ -1,301 +1,181 @@
 import { expect } from "chai";
-import {
-  getMenuZoteroPane,
-  menuRegistrations,
-  registerMenus,
-  unregisterMenus,
-} from "../../src/modules/ui/menu";
+import { registerMenus, unregisterMenus } from "../../src/modules/ui/menu";
 import { pkoStore } from "../../src/modules/pko/store";
 
-class FakeElement {
-  readonly attributes = new Map<string, string>();
-  readonly children: FakeElement[] = [];
-  readonly listeners = new Map<string, Array<(event: Event) => void>>();
-  connected = true;
-  get isConnected() {
-    return this.connected;
-  }
+type LibraryContext = _ZoteroTypes.MenuManager.LibraryMenuContext & {
+  collectionTreeRows?: unknown[];
+};
+type MenuData = _ZoteroTypes.MenuManager.MenuData<LibraryContext>;
 
-  constructor(
-    readonly tag: string,
-    id: string,
-  ) {
-    this.id = id;
-  }
-
-  id: string;
-
-  setAttribute(name: string, value: string) {
-    if (name === "id") this.id = String(value);
-    this.attributes.set(name, String(value));
-  }
-  getAttribute(name: string) {
-    return this.attributes.get(name) ?? null;
-  }
-  hasAttribute(name: string) {
-    return this.attributes.has(name);
-  }
-  removeAttribute(name: string) {
-    this.attributes.delete(name);
-  }
-  toggleAttribute(name: string, force?: boolean) {
-    const enabled = force ?? !this.hasAttribute(name);
-    if (enabled) this.setAttribute(name, "");
-    else this.removeAttribute(name);
-    return enabled;
-  }
-  appendChild(child: FakeElement) {
-    child.parent = this;
-    this.children.push(child);
-    return child;
-  }
-  remove() {
-    this.connected = false;
-    this.parent?.children.splice(this.parent.children.indexOf(this), 1);
-  }
-  parent: FakeElement | null = null;
-  addEventListener(type: string, listener: (event: Event) => void) {
-    this.listeners.set(type, [...(this.listeners.get(type) || []), listener]);
-  }
-  removeEventListener(type: string, listener: (event: Event) => void) {
-    this.listeners.set(
-      type,
-      (this.listeners.get(type) || []).filter((entry) => entry !== listener),
-    );
-  }
-  dispatch(type: string) {
-    const event = { type, target: this } as unknown as Event;
-    for (const listener of this.listeners.get(type) || []) listener(event);
-  }
-}
-
-class FakeDocument {
-  readonly roots = new Map<string, FakeElement>();
-
-  constructor(ids: string[]) {
-    for (const id of ids) this.roots.set(id, new FakeElement("menupopup", id));
-  }
-  createXULElement(tag: string) {
-    return new FakeElement(tag, "") as unknown as Element;
-  }
-  getElementById(id: string): FakeElement | null {
-    if (this.roots.has(id)) return this.roots.get(id)!;
-    const visit = (node: FakeElement): FakeElement | null => {
-      for (const child of node.children) {
-        if (child.id === id) return child;
-        const found = visit(child);
-        if (found) return found;
-      }
-      return null;
-    };
-    for (const root of this.roots.values()) {
-      const found = visit(root);
-      if (found) return found;
-    }
-    return null;
-  }
-}
-
-describe("menu lifecycle", function () {
+describe("Zotero menu lifecycle", function () {
   const g = globalThis as any;
-  let win: Window;
-  let selected: Zotero.Item[];
+  const menus = new Map<string, { menuID: string; menus: MenuData[] }>();
+  const win = {} as Window;
   let original: Record<string, unknown>;
-  let originalCount: typeof pkoStore.readOnly;
+  let originalReadOnly: typeof pkoStore.readOnly;
+
+  function show(menu: MenuData, context: Partial<LibraryContext> = {}) {
+    const element = {
+      id: "",
+      setAttribute() {},
+      ownerDocument: { defaultView: win },
+    };
+    const rendered = {
+      menuElem: element,
+      setEnabled() {},
+      setVisible() {},
+      ...context,
+    } as unknown as LibraryContext;
+    menu.onShowing?.({} as Event, rendered);
+    return rendered;
+  }
 
   beforeEach(function () {
-    original = {
-      addon: g.addon,
-      ztoolkit: g.ztoolkit,
-      Zotero: g.Zotero,
-      Services: g.Services,
-    };
-    originalCount = pkoStore.readOnly;
-    selected = [];
-    const document = new FakeDocument([
-      "zotero-itemmenu",
-      "zotero-collectionmenu",
-      "menu_ToolsPopup",
-    ]);
-    win = { document } as unknown as Window;
+    original = { addon: g.addon, Zotero: g.Zotero, Services: g.Services };
+    originalReadOnly = pkoStore.readOnly;
     g.addon = {
       data: {
-        alive: true,
-        config: { addonRef: "zoterowpsnotesync" },
-        ui: {},
+        config: { addonID: "test@example.org", addonRef: "zoterowpsnotesync" },
         locale: {
           current: {
-            formatMessagesSync: (
-              messages: Array<{ id: string; args?: unknown }>,
-            ) =>
-              messages.map(({ id, args }) => ({
-                value: `${id}:${JSON.stringify(args || {})}`,
-                attributes: null,
-              })),
+            formatMessagesSync: (messages: object[]) =>
+              messages.map((message) => ({ value: JSON.stringify(message) })),
           },
         },
       },
     };
-    g.ztoolkit = { log: () => undefined };
     g.Zotero = {
       Prefs: {
+        set: () => true,
         get: (key: string) =>
           key.endsWith("syncTargetWps")
             ? true
-            : key.endsWith("syncTargetCraft")
-              ? false
+            : key.endsWith("wpsMcpApiKey")
+              ? "test-key"
               : undefined,
-        set: () => true,
       },
       Libraries: { userLibraryID: 1 },
-      Groups: { getGroupIDFromLibraryID: () => 2 },
-      getMainWindows: () => [win],
-      getActiveZoteroPane: () => ({ getSelectedItems: () => selected }),
+      getActiveZoteroPane() {
+        throw new Error("menu must use its own selection");
+      },
+      MenuManager: {
+        registerMenu(options: {
+          target: string;
+          menuID: string;
+          menus: MenuData[];
+        }) {
+          expect(menus.has(options.target)).to.equal(false);
+          menus.set(options.target, options);
+          return options.menuID;
+        },
+        unregisterMenu(id: string) {
+          const target = [...menus].find(
+            ([, options]) => options.menuID === id,
+          )?.[0];
+          return Boolean(target && menus.delete(target));
+        },
+      },
     };
   });
 
   afterEach(function () {
     unregisterMenus();
-    pkoStore.readOnly = originalCount;
-    g.addon = original.addon;
-    g.ztoolkit = original.ztoolkit;
-    g.Zotero = original.Zotero;
-    g.Services = original.Services;
+    pkoStore.readOnly = originalReadOnly;
+    Object.assign(g, original);
   });
 
-  it("exposes sync, pull, export and the read-only legacy entry", function () {
-    registerMenus(win);
-    const document = win.document as unknown as FakeDocument;
-    const popup = document.getElementById("zotero-wpsnote-sync-submenu-popup")!;
-    expect(popup.children.map((child) => child.id)).to.deep.equal([
-      "zotero-wpsnote-sync-menuitem",
-      "zotero-wpsnote-sync-pull-menuitem",
-      "zws-export-copy",
-      "zws-sync-tools-divider",
-      "zws-item-history",
-      "zws-sync-tools",
+  it("registers the native item, collection and tools menus once and unregisters all of them", function () {
+    registerMenus();
+    registerMenus();
+    expect([...menus.keys()]).to.deep.equal([
+      "main/library/item",
+      "main/library/collection",
+      "main/menubar/tools",
     ]);
-    const contains = (node: FakeElement, id: string): boolean =>
-      node.id === id || node.children.some((child) => contains(child, id));
-    expect(
-      document.getElementById("zotero-wpsnote-sync-analysis-menuitem"),
-    ).to.equal(null);
-    expect(
-      popup.children
-        .filter((child) => child.tag === "menu")
-        .map((child) => child.id),
-    ).to.deep.equal(["zws-export-copy", "zws-sync-tools"]);
-    const exportPopup = document.getElementById("zws-export-copy-popup")!;
-    expect(exportPopup.children.map((child) => child.id)).to.deep.equal([
-      "zotero-wpsnote-sync-export-markdown-menuitem",
-      "zws-export-docx",
-      "zws-export-mm",
-      "zws-export-tex",
-    ]);
-    const workflowIds = [
+    const ids = (entries: MenuData[]): string[] =>
+      entries.flatMap((entry) => [
+        show(entry).menuElem.id,
+        ...ids(entry.menus ?? []),
+      ]);
+    const itemIds = ids(menus.get("main/library/item")!.menus);
+    expect(itemIds).to.include.members([
       "zotero-wpsnote-sync-menuitem",
       "zotero-wpsnote-sync-force-menuitem",
       "zotero-wpsnote-sync-pull-menuitem",
-      "zotero-wpsnote-sync-export-markdown-menuitem",
-    ];
-    for (const id of workflowIds) {
-      expect(contains(popup, id), id).to.equal(true);
-    }
-    for (const id of [
-      "zws-open-in",
-      "zws-more",
-      "zws-craft-target-menuitem",
-      "zws-capability-report",
-    ]) {
-      expect(contains(popup, id), id).to.equal(false);
-    }
-    expect(
-      document.getElementById(
-        "zotero-wpsnote-sync-analysis-workbench-menuitem",
-      ),
-    ).to.equal(null);
-    const itemMenu = document.getElementById("zotero-itemmenu")!;
-    const tools = document.getElementById("menu_ToolsPopup")!;
-    expect(contains(itemMenu, "zotero-wpsnote-sync-archive-menuitem")).to.equal(
-      false,
+      "zws-export-copy",
+      "zws-export-docx",
+      "zws-export-mm",
+      "zws-export-tex",
+      "zws-read-legacy-draft",
+    ]);
+    expect(itemIds).not.to.include("zotero-wpsnote-sync-analysis-menuitem");
+    expect(ids(menus.get("main/menubar/tools")!.menus)).to.include(
+      "zotero-wpsnote-sync-history-menuitem",
     );
-    expect(contains(tools, "zotero-wpsnote-sync-history-menuitem")).to.equal(
-      true,
-    );
+    unregisterMenus();
+    expect(menus.size).to.equal(0);
   });
 
-  it("confirms the collection count even when a single article is selected", function () {
-    selected = [
-      { key: "SELECTED", isRegularItem: () => true },
-    ] as Zotero.Item[];
-    const collectionItems = [
-      { key: "FIRST", isRegularItem: () => true },
-      { key: "SECOND", isRegularItem: () => true },
+  it("confirms the collection from the menu context with the originating window", function () {
+    const collectionTreeRows = [
+      {
+        isCollection: () => true,
+        ref: {
+          getChildItems: () => [
+            { isRegularItem: () => true },
+            { isRegularItem: () => true },
+          ],
+        },
+      },
     ];
-    (win as any).ZoteroPane = {
-      window: win,
-      getSelectedItems: () => selected,
-      getSelectedCollection: () => ({ getChildItems: () => collectionItems }),
-    };
-    const previousGet = g.Zotero.Prefs.get;
-    g.Zotero.Prefs.get = (key: string) =>
-      key.endsWith("wpsMcpApiKey") ? "test-key" : previousGet(key);
-    const prompts: string[] = [];
+    const prompts: unknown[][] = [];
     g.Services = {
       prompt: {
-        confirm: (_win: unknown, _title: string, message: string) => {
-          prompts.push(message);
+        confirm: (...args: unknown[]) => {
+          prompts.push(args);
           return false;
         },
       },
     };
-    registerMenus(win);
-    const document = win.document as unknown as FakeDocument;
-    document
-      .getElementById("zotero-wpsnote-sync-collection-menuitem")!
-      .dispatch("command");
+    registerMenus();
+    const submenu = menus.get("main/library/collection")!.menus[0];
+    const command = submenu.menus![0];
+    const context = show(command, { collectionTreeRows });
+    command.onCommand?.({} as Event, context);
     expect(prompts).to.have.length(1);
-    expect(prompts[0])
+    expect(prompts[0][0]).to.equal(win);
+    expect(prompts[0][2])
       .to.include("menu-sync-collection-confirm")
       .and.include('"n":2');
+    command.onCommand?.({} as Event, {
+      ...context,
+      collectionTreeRows: [...collectionTreeRows, ...collectionTreeRows],
+    });
+    expect(prompts).to.have.length(1);
   });
 
-  it("resolves the pane from the menu's own window", function () {
-    const pane = { getSelectedItems: () => [] } as ReturnType<
-      typeof Zotero.getActiveZoteroPane
-    >;
-    (win as any).ZoteroPane = pane;
-    expect(getMenuZoteroPane(win)).to.equal(pane);
-    expect(getMenuZoteroPane({} as Window)).to.equal(undefined);
-  });
-
-  it("does not read or change legacy drafts when opening the ordinary sync menu", function () {
-    let reads = 0;
-    pkoStore.readOnly = async () => {
-      reads++;
+  it("reads a legacy draft only after its command, using the originating tab's item", async function () {
+    const keys: string[] = [];
+    pkoStore.readOnly = async (key) => {
+      keys.push(key);
       return undefined;
     };
-    registerMenus(win);
-    const document = win.document as unknown as FakeDocument;
-    document
-      .getElementById("zotero-wpsnote-sync-submenu-popup")!
-      .dispatch("popupshowing");
-    expect(document.getElementById("zws-review-candidates")).to.equal(null);
-    expect(reads).to.equal(0);
-  });
-
-  it("unregisters every menu node and leaves no stale registration", function () {
-    registerMenus(win);
-    expect(menuRegistrations.length).to.be.greaterThan(0);
-    const registered = [...menuRegistrations];
-    unregisterMenus(win);
-    expect(menuRegistrations).to.deep.equal([]);
-    const document = win.document as unknown as FakeDocument;
-    for (const registration of registered) {
-      expect(
-        document.getElementById(registration.id),
-        registration.id,
-      ).to.equal(null);
-    }
+    registerMenus();
+    const root = menus.get("main/library/item")!.menus[0];
+    const more = root.menus!.find(
+      (menu) => show(menu).menuElem.id === "zws-sync-tools",
+    )!;
+    const draft = more.menus!.find(
+      (menu) => show(menu).menuElem.id === "zws-read-legacy-draft",
+    )!;
+    const item = {
+      libraryID: 1,
+      key: "TABITEM1",
+      isRegularItem: () => true,
+    } as Zotero.Item;
+    const context = show(draft, { items: [item] });
+    expect(keys).to.deep.equal([]);
+    draft.onCommand?.({} as Event, context);
+    expect(keys).to.deep.equal(["1:TABITEM1"]);
   });
 });

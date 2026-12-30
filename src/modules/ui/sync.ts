@@ -28,9 +28,29 @@ export async function runSync(
       : (pane?.window ?? Zotero.getMainWindow());
   const selected = getSelectedItems(pane);
   const fromCollection = scope === "collection" || (!scope && !selected.length);
-  const items = (
-    fromCollection ? getSelectedCollectionItems(pane) : selected
-  ).filter(
+  return runSyncForSelection(
+    fromCollection ? getSelectedCollectionItems(pane) : selected,
+    win,
+    { force, fromCollection, targetOnly, choosePaper },
+  );
+}
+
+export async function runSyncForSelection(
+  selection: readonly Zotero.Item[],
+  win: Window | null,
+  {
+    force = false,
+    fromCollection = false,
+    targetOnly,
+    choosePaper = false,
+  }: {
+    force?: boolean;
+    fromCollection?: boolean;
+    targetOnly?: SyncTarget;
+    choosePaper?: boolean;
+  } = {},
+) {
+  const items = selection.filter(
     (item) => !item.deleted && (item.isRegularItem?.() || item.isNote?.()),
   );
   if (!items.length) {
@@ -168,7 +188,6 @@ export async function runSync(
     resetConflictBatchChoice();
     try {
       const results = await syncSelectedItems({
-        pane,
         items,
         targets,
         addTags: parseDefaultTags(),
@@ -212,7 +231,7 @@ export async function runSync(
       });
 
       if (cancelled || controller.signal.aborted || !addon.data.alive) return;
-      if (results.length) showResults(results, win, false, target);
+      if (results.length) showResults(results, win ?? undefined, false, target);
       else if (win) removeOperationStatus(win);
     } catch (error) {
       const name = error instanceof Error ? error.name : typeof error;

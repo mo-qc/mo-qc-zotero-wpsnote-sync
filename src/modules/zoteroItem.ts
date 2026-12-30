@@ -363,7 +363,12 @@ export function getSelectedCollectionItems(
   const zoteroPane = pane === undefined ? Zotero.getActiveZoteroPane() : pane;
   if (!zoteroPane) return [];
   const collection = zoteroPane.getSelectedCollection?.();
-  if (!collection) return [];
+  return collection ? getCollectionItems(collection) : [];
+}
+
+export function getCollectionItems(
+  collection: Zotero.Collection,
+): Zotero.Item[] {
   try {
     return (collection.getChildItems?.() || []).filter((item: Zotero.Item) =>
       item.isRegularItem?.(),

@@ -257,15 +257,6 @@ describe("window lifecycle", function () {
         lastIndexError: "index <failed>",
       });
       openSyncHistory();
-      const iframe = {
-        style: {},
-        contentDocument: null,
-        isConnected: false,
-        srcdoc: "",
-      };
-      const doc = g.addon.data.ui.syncHistory.document;
-      doc.getElementById = () => ({ appendChild: () => undefined });
-      doc.createElementNS = () => iframe;
       showResults([
         {
           success: true,

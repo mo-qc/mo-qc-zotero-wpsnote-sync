@@ -60,10 +60,8 @@ export function isWindowClosed(win: Window | null): boolean {
 export function refreshSyncHistory() {
   const syncHistoryWindow = addon.data.ui.syncHistory ?? null;
   if (isWindowClosed(syncHistoryWindow)) return;
-  const iframe = syncHistoryWindow!.document.querySelector<HTMLIFrameElement>(
-    "#zws-history-host iframe",
-  );
-  if (iframe) loadHistoryFrame(iframe);
+  const host = syncHistoryWindow!.document.getElementById("zws-history-host");
+  if (host) loadHistory(host, syncHistoryWindow!);
 }
 import { getNoteProfile } from "../../utils/noteProfile";
 
@@ -275,11 +273,8 @@ async function rebindCraftFromHistory(itemKey: string) {
   }
 }
 
-export function bindHistoryActions(iframe: HTMLIFrameElement): () => void {
-  // Zotero 10 的 XUL 文档用 innerHTML 解析时会丢弃 input/button 等表单控件，
-  // 因此历史窗口内容写在 HTML iframe 文档里，事件也绑定在 iframe 上
-  const win = iframe.contentWindow!;
-  const doc = iframe.contentDocument!;
+function bindHistoryActions(win: Window): () => void {
+  const doc = win.document;
   type ListenerEntry = {
     target: EventTarget;
     type: string;
@@ -583,46 +578,39 @@ html, body { margin: 0; background: var(--zws-page-bg); }
 </body></html>`;
 }
 
-function loadHistoryFrame(iframe: HTMLIFrameElement) {
-  const previous = iframe.contentDocument;
-  const previousWindow = iframe.contentWindow;
-  const filter =
-    (previousWindow as (Window & { __zwsHistoryFilter?: string }) | null)
-      ?.__zwsHistoryFilter || "all";
+const historyBindings = new WeakMap<Window, () => void>();
+
+function loadHistory(host: Element, win: Window) {
+  const doc = host.ownerDocument;
+  if (!doc) return;
   const search =
-    (previous?.getElementById("zws-history-search") as HTMLInputElement | null)
+    (doc.getElementById("zws-history-search") as HTMLInputElement | null)
       ?.value || "";
-  iframe.srcdoc = renderHistoryDocument();
-  let attempts = 0;
-  const bind = () => {
-    if (!iframe.isConnected) return;
-    const current = iframe.contentDocument;
-    if (
-      current !== previous &&
-      current?.getElementById("zws-history-refresh")
-    ) {
-      bindHistoryActions(iframe);
-      const win = iframe.contentWindow;
-      const input = current.getElementById(
-        "zws-history-search",
-      ) as HTMLInputElement | null;
-      if (!win || !input) return;
-      input.value = search;
-      (win as Window & { __zwsHistoryFilter?: string }).__zwsHistoryFilter =
-        filter;
-      for (const button of current.querySelectorAll<HTMLElement>(
-        "[data-history-filter]",
-      )) {
-        const active = button.dataset.historyFilter === filter;
-        button.classList.toggle("active", active);
-        button.setAttribute("aria-pressed", String(active));
-      }
-      applyHistoryFilter(win, search.trim());
-    } else if (++attempts < 100) {
-      setTimeout(bind, 50);
-    }
-  };
-  bind();
+  const historyWindow = win as Window & { __zwsHistoryFilter?: string };
+  const filter = historyWindow.__zwsHistoryFilter || "all";
+  // Parse as HTML to preserve form controls in a Zotero chrome dialog.
+  const rendered = new DOMParser().parseFromString(
+    renderHistoryDocument(),
+    "text/html",
+  );
+  const style = rendered.querySelector("style");
+  const main = rendered.querySelector("main");
+  if (!style || !main) return;
+  historyBindings.get(win)?.();
+  host.replaceChildren(doc.importNode(style, true), doc.importNode(main, true));
+  historyBindings.set(win, bindHistoryActions(win));
+  const input = doc.getElementById(
+    "zws-history-search",
+  ) as HTMLInputElement | null;
+  if (input) input.value = search;
+  for (const button of host.querySelectorAll<HTMLElement>(
+    "[data-history-filter]",
+  )) {
+    const active = button.dataset.historyFilter === filter;
+    button.classList.toggle("active", active);
+    button.setAttribute("aria-pressed", String(active));
+  }
+  applyHistoryFilter(win, search.trim());
 }
 
 export function openSyncHistory() {
@@ -638,16 +626,9 @@ export function openSyncHistory() {
   dialog.setDialogData({
     loadCallback: () => {
       if (dialog.window !== ui.syncHistory || !addon.data.alive) return;
-      const doc = dialog.window?.document;
-      const host = doc?.getElementById("zws-history-host");
-      if (!doc || !host) return;
-      const iframe = doc.createElementNS(
-        "http://www.w3.org/1999/xhtml",
-        "iframe",
-      ) as HTMLIFrameElement;
-      iframe.style.cssText = "width:100%;height:100%;border:0;margin:0;";
-      host.appendChild(iframe);
-      loadHistoryFrame(iframe);
+      const win = dialog.window;
+      const host = win?.document.getElementById("zws-history-host");
+      if (host && win) loadHistory(host, win);
     },
     unloadCallback: () => {
       if (ui.syncHistory === dialog.window) delete ui.syncHistory;
@@ -662,7 +643,7 @@ export function openSyncHistory() {
         width: "100%",
         height: "480px",
         padding: "0",
-        overflow: "hidden",
+        overflow: "auto",
       },
     })
     .open(getString("sync-history-title"), {

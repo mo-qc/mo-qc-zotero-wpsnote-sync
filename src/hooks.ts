@@ -27,6 +27,7 @@ import {
   type ConflictResolution,
 } from "./modules/syncEngine";
 import { consumeSelfSaveEvent } from "./utils/selfSave";
+import { removeOperationStatus } from "./modules/ui/operationNotice";
 import { closeReadingPreview } from "./modules/ui/previewWindow";
 import {
   startChangePoller,
@@ -104,6 +105,7 @@ async function onStartup() {
     "zotero-wpsnote-sync",
   );
 
+  registerMenus();
   await Promise.all(
     Zotero.getMainWindows().map((win) => onMainWindowLoad(win)),
   );
@@ -184,7 +186,6 @@ async function onMainWindowLoad(win: _ZoteroTypes.MainWindow): Promise<void> {
   );
 
   registerStyleSheet(win);
-  registerMenus(win);
 
   // 启动 WPS 改动轮询提醒（内部防多窗口重复启动）
   startChangePoller();
@@ -197,9 +198,7 @@ async function onMainWindowUnload(win: Window): Promise<void> {
     link.parentNode.removeChild(link);
     styleSheetRegistry.delete(win);
   }
-  unregisterMenus(win);
-  // 这里只清理当前窗口的资源：ztoolkit.unregisterAll() 会把其它仍存活
-  // 主窗口的菜单/样式一并注销，全局清理只应在 onShutdown 做一次
+  removeOperationStatus(win);
 }
 
 async function onShutdown(): Promise<void> {
@@ -256,6 +255,7 @@ async function onShutdown(): Promise<void> {
     await import("./modules/ui/candidateWindow");
   closeCandidateWindows();
   unregisterMenus();
+  for (const win of Zotero.getMainWindows()) removeOperationStatus(win);
   ztoolkit.unregisterAll();
   addon.data.alive = false;
   // @ts-expect-error - Plugin instance is not typed

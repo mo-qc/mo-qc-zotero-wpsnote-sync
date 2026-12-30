@@ -1,8 +1,8 @@
 # Zotero → WPS/Craft Notes Sync
 
-[![zotero target version](https://img.shields.io/badge/Zotero-10%2B-green?style=flat-square&logo=zotero&logoColor=CC2936)](https://www.zotero.org) [![Zotero Plugins grade](https://zoteroplugins.org/badge/mo-qc-zotero-wpsnote-sync.svg)](https://zoteroplugins.org/p/mo-qc-zotero-wpsnote-sync)
+[![zotero target version](https://img.shields.io/badge/Zotero-10%20%7C%2011-green?style=flat-square&logo=zotero&logoColor=CC2936)](https://www.zotero.org) [![Zotero Plugins grade](https://zoteroplugins.org/badge/mo-qc-zotero-wpsnote-sync.svg)](https://zoteroplugins.org/p/mo-qc-zotero-wpsnote-sync)
 
-A Zotero 10+ plugin that syncs literature items, notes, PDF links, and annotations to **WPS Notes** via the WPS MCP (Model Context Protocol) endpoint, with controlled two-way sync back into Zotero.
+A plugin for Zotero 10 and 11 that syncs literature items, notes, PDF links, and annotations to WPS Notes and Craft, with controlled imports back into Zotero.
 
 [English](README.md) | [简体中文](doc/README-zhCN.md) | [Architecture](doc/HANDOFF.md)
 
@@ -25,14 +25,14 @@ A Zotero 10+ plugin that syncs literature items, notes, PDF links, and annotatio
 - **Rich semantic output**: Content is rendered with WPS-native blocks (highlight blocks, columns, tables, quotes, code blocks) rather than flattened text.
 - **Auto-sync triggers**: Sync by tag, or automatically re-sync an item a few seconds after its metadata/annotations/child notes change (child-note edits from AI tools are picked up too).
 - **Concurrency control**: Batch sync runs with a configurable worker count to stay within WPS rate limits.
-- **MCP Server endpoint**: The plugin serves a local MCP endpoint at `http://127.0.0.1:23119/wpsnote/mcp` (Streamable HTTP) so external AI clients (Claude, llm-for-zotero, ...) can read sync status, poll WPS changes, and — when explicitly enabled in preferences — trigger sync/pull. Write tools are off by default and also require a non-empty access token (a generate button is provided in preferences); only loopback `Host` headers are accepted, and Zotero 10's built-in browser-request blocking is left enabled.
+- **MCP Server endpoint**: The plugin serves a local MCP endpoint at `http://127.0.0.1:23119/wpsnote/mcp` (Streamable HTTP) so external AI clients (Claude, llm-for-zotero, ...) can read sync status, poll WPS changes, and — when explicitly enabled in preferences — trigger sync/pull. Write tools are off by default and also require a non-empty access token (a generate button is provided in preferences); only loopback `Host` headers are accepted, and Zotero’s built-in browser-request blocking is left enabled.
 - **AI chat-driven sync**: Registers `wps_sync_status`, `wps_poll_changes`, `wps_sync_item`, and `wps_pull_note` as agent tools in llm-for-zotero, so you can ask your AI to sync or pull items conversationally (use the plugin for confirmed writes). Item keys may be passed as `libraryID:itemKey` for group libraries; `wps_poll_changes` is strictly read-only (no mapping cleanup, no dialogs).
 - **Durable mapping storage**: The item-key → note-id mapping is keyed by `libraryID:itemKey` and persisted to `zotero-wpsnote-sync-state.json` in the Zotero data directory (atomic writes + backup), so routine syncs no longer rewrite a large preference string; prefs keep only a fallback snapshot.
 - **Better Notes link conversion**: Child notes containing Better Notes `zotero://note/u/<KEY>/` links are rewritten to the target note's WPS URL; unmapped or dead links degrade to plain text.
 
 ## Requirements
 
-- Zotero 10+ (older 7.x code paths were removed; `strict_min_version` is `10.0`)
+- Zotero 10.0 or 11.x
 - Node.js LTS (development / build only)
 - A WPS Notes MCP API key (cloud or local streamable_http endpoint) and/or a Craft API token
 - Optional: the llm-for-zotero plugin **3.9.22+** for companion analysis and supported transport commands
